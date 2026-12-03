@@ -1,5 +1,9 @@
 extends Node2D
 
+const PLAYER_SPRITE_FRAMES: SpriteFrames = preload("res://assets/sprites/player_taoist_frames.tres")
+const PLAYER_FRAME_SIZE := 192.0
+const PLAYER_FRAME_BASELINE := 180.0
+const PLAYER_FRAME_BODY_HEIGHT := 170.0
 const WORLD_MIN := Vector2(48.0, 48.0)
 const WORLD_MAX := Vector2(2352.0, 1552.0)
 const DEFAULT_CHARACTER_PORTRAIT: Texture2D = preload("res://assets/sprites/hud_portrait_player.webp")
@@ -23,8 +27,8 @@ const CAST_DURATION := 0.40
 const CAST_TALISMAN_REACH := 7.0
 const PLAYER_CAST_FRAMES = [0, 1, 2, 3, 4, 5]
 
-# Idle/attack/hit currently use the approved directional stills. Walking uses four dedicated
-# 8-frame row atlases in front/left/back/right order; all views keep the sheathed sword visible.
+# Legacy resources and frame counts remain available for fallback and timing compatibility.
+# Runtime drawing uses PLAYER_SPRITE_FRAMES for independent directional poses.
 const PLAYER_IDLE_FRAMES = [PLAYER_FRONT_TEXTURE, PLAYER_FRONT_TEXTURE, PLAYER_FRONT_TEXTURE, PLAYER_FRONT_TEXTURE]
 const PLAYER_WALK_FRAMES = [0, 1, 2, 3, 4, 5, 6, 7]
 const PLAYER_ATTACK_FRAMES = [PLAYER_FRONT_TEXTURE, PLAYER_FRONT_TEXTURE, PLAYER_FRONT_TEXTURE, PLAYER_FRONT_TEXTURE]
@@ -144,19 +148,21 @@ static func cast_element_for_skill(skill_id: String) -> String:
 
 
 func _cast_hand_anchor_local(direction: Vector2) -> Vector2:
-	# The seal sits at the leading hand for the selected four-way facing.
-	if absf(direction.x) >= absf(direction.y) * 1.05:
-		return Vector2(signf(direction.x) * 8.0, -6.5)
+	# Measured palm anchors of the new empty-hand preparation and release sprites.
+	# Only the effect origin changes; targeting, cooldowns and damage are unchanged.
+	var released := animation_frame_index in [2, 3]
+	if absf(direction.y) < absf(direction.x) * 1.15:
+		if direction.x < 0.0:
+			return Vector2(-21.2, -21.6) if released else Vector2(-10.6, -19.1)
+		return Vector2(21.6, -20.0) if released else Vector2(8.0, -19.5)
 	if direction.y >= 0.0:
-		return Vector2(7.0, -2.5)
-	return Vector2(-7.0, -8.0)
+		return Vector2(-7.0, -15.3) if released else Vector2(-2.1, -17.4)
+	return Vector2(19.9, -25.0) if released else Vector2(11.4, -19.1)
 
 
 func cast_hand_world_position(direction: Vector2) -> Vector2:
 	var aim := direction.normalized() if direction.length_squared() > 0.001 else facing.normalized()
-	var progress := 1.0 - clampf(cast_animation_timer / CAST_DURATION, 0.0, 1.0)
-	var reach := lerpf(1.0, CAST_TALISMAN_REACH, smoothstep(0.08, 0.62, progress))
-	return global_position + _cast_hand_anchor_local(aim) + aim * reach
+	return global_position + _cast_hand_anchor_local(aim) + aim * 2.0
 
 
 func trigger_cast(direction: Vector2, duration: float = CAST_DURATION, element: String = "neutral") -> void:
@@ -180,7 +186,7 @@ func trigger_attack(direction: Vector2) -> void:
 
 
 func _player_sprite_texture() -> Texture2D:
-	return _directional_texture()
+	return PLAYER_SPRITE_FRAMES.get_frame_texture("idle_" + _sprite_direction_name(), 0)
 
 
 func _directional_texture() -> Texture2D:
@@ -240,7 +246,20 @@ func _animation_frame_duration(state: String) -> float:
 			return 0.18
 
 
+func _sprite_direction_name() -> String:
+	return ["south", "west", "north", "east"][_walk_direction_row()]
+
+
+func _sprite_animation_name() -> String:
+	return "death" if animation_state == "death" else animation_state + "_" + _sprite_direction_name()
+
+
 func _current_animation_texture() -> Texture2D:
+	var name := _sprite_animation_name()
+	if PLAYER_SPRITE_FRAMES.has_animation(name):
+		var count := PLAYER_SPRITE_FRAMES.get_frame_count(name)
+		if count > 0:
+			return PLAYER_SPRITE_FRAMES.get_frame_texture(name, clampi(animation_frame_index, 0, count - 1))
 	if animation_state == "death":
 		return PLAYER_DEATH_FRAMES[clampi(animation_frame_index, 0, PLAYER_DEATH_FRAMES.size() - 1)] as Texture2D
 	return _directional_texture()
@@ -310,8 +329,10 @@ func _draw_cast_pose() -> void:
 	var direction := cast_direction.normalized()
 	var side := Vector2(-direction.y, direction.x)
 	var hand_anchor := _cast_hand_anchor_local(direction)
-	var reach := lerpf(1.0, CAST_TALISMAN_REACH, smoothstep(0.08, 0.62, progress))
-	var talisman_center := hand_anchor + direction * reach
+	# The final recovery frame has the hand lowered; do not leave a detached prop.
+	if animation_frame_index >= 5:
+		return
+	var talisman_center := hand_anchor + direction * 2.0
 	var pulse := sin(progress * PI)
 	var paper_alpha := 0.9 - progress * 0.08
 	if not cast_uses_paper(cast_element):
@@ -395,14 +416,14 @@ func _draw() -> void:
 	var gait := absf(sin(gait_phase))
 	# Walking is driven by real leg/robe frames. Keep the torso at a stable height instead
 	# of adding the old sine-wave bob, squash and lean that made the character look airborne.
-	var bob := 0.0 if is_moving else sin(animation_time * 2.1) * 0.28
-	if animation_state == "death":
-		bob = 0.0
-	var sprite_tilt := 0.0 if is_moving else sin(animation_time * 0.8) * 0.004
+	var bob := 0.0
+	var sprite_tilt := 0.0
 	var attack_ratio := clampf(attack_pulse / 0.18, 0.0, 1.0)
 	var attack_offset := attack_direction * attack_ratio * 2.4 if animation_state == "attack" else Vector2.ZERO
-	var sprite_size := PLAYER_DEATH_DRAW_SIZE if animation_state == "death" else (PLAYER_WALK_DRAW_SIZE if animation_state == "walk" else PLAYER_DRAW_SIZE)
-	var sprite_rect := Rect2(-sprite_size * 0.5, sprite_size)
+	# Same approved 72-world-pixel body height; square cells are not stretched.
+	var frame_scale := PLAYER_DRAW_SIZE.y / PLAYER_FRAME_BODY_HEIGHT
+	var extent := PLAYER_FRAME_SIZE * frame_scale
+	var sprite_rect := Rect2(Vector2(-extent * 0.5, PLAYER_DRAW_SIZE.y * 0.47 - PLAYER_FRAME_BASELINE * frame_scale), Vector2(extent, extent))
 	var tint := Color("#eee5d0")
 	if hit_flash > 0.0:
 		tint = Color("#fff0d0")
@@ -429,10 +450,7 @@ func _draw() -> void:
 
 	# Directional artwork is already oriented; never mirror the sword onto the wrong shoulder.
 	draw_set_transform(attack_offset + Vector2(0.0, bob), sprite_tilt, Vector2.ONE)
-	if animation_state == "walk":
-		draw_texture_rect_region(_walk_atlas_for_direction(), sprite_rect, _walk_frame_region(), tint, false)
-	else:
-		draw_texture_rect(_current_animation_texture(), sprite_rect, false, tint)
+	draw_texture_rect(_current_animation_texture(), sprite_rect, false, tint)
 	if animation_state == "cast":
 		_draw_cast_pose()
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

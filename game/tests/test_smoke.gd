@@ -158,16 +158,16 @@ func _test_sprite_assets(main: Variant) -> void:
 	_check(portrait != null and portrait.get_size() == Vector2(48.0, 48.0), "背剑主角 64×64 HUD 头像可加载")
 	_check(front != null and side_left != null and back != null and side_right != null, "主角四向背剑 AtlasTexture 资源全部可加载")
 	_check(front.get_size() == Vector2(48.0, 86.0) and side_left.get_size() == Vector2(48.0, 86.0) and back.get_size() == Vector2(48.0, 86.0) and side_right.get_size() == Vector2(48.0, 86.0), "高清主角四向视图使用统一 48×86 区域")
-	_check(main.player.PLAYER_IDLE_TEXTURE == front and main.player.PLAYER_WALK_TEXTURE == side_right, "主角运行时引用新背剑视图，而非旧 SVG")
+	_check(main.player.PLAYER_SPRITE_FRAMES.get_animation_names().size() == 21, "主角运行时引用新背剑 SpriteFrames，共21个动作")
 	_check(main.player.PLAYER_DRAW_SIZE.x >= 50.0 and main.player.PLAYER_DRAW_SIZE.x <= 54.0 and main.player.PLAYER_DRAW_SIZE.y >= 70.0 and main.player.PLAYER_DRAW_SIZE.y <= 74.0, "主角绘制尺寸略小于普通行尸且保持统一比例")
 	main.player.facing = Vector2.DOWN
-	_check(main.player._player_sprite_texture() == front, "向下朝向选择主角正面")
+	_check(main.player._player_sprite_texture() == main.player.PLAYER_SPRITE_FRAMES.get_frame_texture("idle_south", 0), "向下朝向选择主角正面")
 	main.player.facing = Vector2.LEFT
-	_check(main.player._player_sprite_texture() == side_left, "向左朝向选择左侧面且不镜像剑柄")
+	_check(main.player._player_sprite_texture() == main.player.PLAYER_SPRITE_FRAMES.get_frame_texture("idle_west", 0), "向左朝向选择左侧面且不镜像剑柄")
 	main.player.facing = Vector2.UP
-	_check(main.player._player_sprite_texture() == back, "向上朝向选择主角背面")
+	_check(main.player._player_sprite_texture() == main.player.PLAYER_SPRITE_FRAMES.get_frame_texture("idle_north", 0), "向上朝向选择主角背面")
 	main.player.facing = Vector2.RIGHT
-	_check(main.player._player_sprite_texture() == side_right, "向右朝向选择右侧面")
+	_check(main.player._player_sprite_texture() == main.player.PLAYER_SPRITE_FRAMES.get_frame_texture("idle_east", 0), "向右朝向选择右侧面")
 	main.player.facing = Vector2.DOWN
 	var walker: Variant = ENEMY_SCRIPT.new()
 	root.add_child(walker)
@@ -809,36 +809,40 @@ func _test_player() -> void:
 func _test_player_animation_frames() -> void:
 	var player: Variant = PLAYER_SCRIPT.new()
 	root.add_child(player)
-	_check(player.PLAYER_IDLE_FRAMES.size() == 4, "主角待机状态保留 4 帧节奏槽，画面由四向视图决定")
-	_check(player.PLAYER_WALK_FRAMES.size() == 8 and player.PLAYER_WALK_ATLASES.size() == 4, "主角移动状态接入四向独立八帧行走图集")
-	var walk_atlases_valid := true
-	for walk_atlas in player.PLAYER_WALK_ATLASES:
-		if walk_atlas == null or walk_atlas.get_size() != Vector2(384.0, 64.0):
-			walk_atlases_valid = false
-	_check(walk_atlases_valid, "四个方向各自拥有 8 帧、48×64 的透明行走图集")
-	player.animation_frame_index = 6
-	player.facing = Vector2.DOWN
-	_check(player._walk_atlas_for_direction() == player.PLAYER_WALK_ATLASES[0] and player._walk_frame_region() == Rect2(288.0, 0.0, 48.0, 64.0), "朝下移动选取保留背剑的正面第七帧")
-	player.facing = Vector2.LEFT
-	_check(player._walk_atlas_for_direction() == player.PLAYER_WALK_ATLASES[1] and player._walk_frame_region() == Rect2(288.0, 0.0, 48.0, 64.0), "朝左移动选取保留背剑的左侧第七帧")
-	player.facing = Vector2.UP
-	_check(player._walk_atlas_for_direction() == player.PLAYER_WALK_ATLASES[2] and player._walk_frame_region() == Rect2(288.0, 0.0, 48.0, 64.0), "朝上移动选取保留背剑的背面第七帧")
-	player.facing = Vector2.RIGHT
-	_check(player._walk_atlas_for_direction() == player.PLAYER_WALK_ATLASES[3] and player._walk_frame_region() == Rect2(288.0, 0.0, 48.0, 64.0), "朝右移动选取保留背剑的右侧第七帧")
+	var frames: SpriteFrames = player.PLAYER_SPRITE_FRAMES
+	var all_directional_frames_valid := true
+	for direction in [Vector2.DOWN, Vector2.LEFT, Vector2.UP, Vector2.RIGHT]:
+		player.facing = direction
+		for state in ["idle", "walk", "cast", "hit", "attack"]:
+			player.animation_state = state
+			player.animation_frame_index = 0
+			var name: String = player._sprite_animation_name()
+			var expected: int = {"idle": 4, "walk": 8, "cast": 6, "hit": 3, "attack": 4}[state]
+			_check(frames.has_animation(name) and frames.get_frame_count(name) == expected, "主角四向独立动画 " + name)
+			var first_frame: Texture2D = player._current_animation_texture()
+			player.animation_frame_index = expected - 1
+			var last_frame: Texture2D = player._current_animation_texture()
+			_check(first_frame != last_frame and first_frame == frames.get_frame_texture(name, 0) and last_frame == frames.get_frame_texture(name, expected - 1), "主角动作选择实际对应帧：" + name)
+			for frame_index in range(expected):
+				if frames.get_frame_texture(name, frame_index).get_size() != Vector2(192.0, 192.0):
+					all_directional_frames_valid = false
+	_check(all_directional_frames_valid, "主角所有方向动作采用统一192×192透明帧")
+	player.animation_state = "death"
+	_check(frames.get_frame_count("death") == 6 and not frames.get_animation_loop("death"), "主角新六帧真实倒地动画非循环")
 	var walker_size: Vector2 = ENEMY_SCRIPT.WALKER_DRAW_SIZE
 	_check(player.PLAYER_DRAW_SIZE.x < walker_size.x and player.PLAYER_DRAW_SIZE.y < walker_size.y, "主角绘制尺寸略小于普通行尸")
 	_check(player.PLAYER_WALK_DRAW_SIZE == player.PLAYER_DRAW_SIZE, "待机与行走尺寸完全一致，切换时不缩放跳变")
 	_check(player.PLAYER_ATTACK_FRAMES.size() == 4, "主角旧攻击节奏槽保留兼容")
 	_check(player.PLAYER_CAST_FRAMES.size() == 6 and player.CAST_DURATION >= 0.38, "主角技能施放状态具有独立六段动作节奏")
 	_check(player.CAST_TALISMAN_REACH <= 8.0, "施法符纸限制在手部附近，不再绘制从身体伸出的长臂火把")
-	_check(player.PLAYER_HIT_FRAMES.size() == 3, "主角受击状态保留 3 帧节奏槽，匹配动作帧待制作")
-	_check(player.PLAYER_DEATH_FRAMES.size() == 6, "主角临时保留 6 帧旧倒地动画")
+	_check(player.PLAYER_HIT_FRAMES.size() == 3, "主角受击状态保持 3 帧节奏")
+	_check(player.PLAYER_DEATH_FRAMES.size() == 6, "主角倒地状态保留 6 帧节奏")
 	var all_frames_load := true
-	for frames in [player.PLAYER_IDLE_FRAMES, player.PLAYER_ATTACK_FRAMES, player.PLAYER_HIT_FRAMES, player.PLAYER_DEATH_FRAMES]:
-		for texture in frames:
+	for legacy_frames in [player.PLAYER_IDLE_FRAMES, player.PLAYER_ATTACK_FRAMES, player.PLAYER_HIT_FRAMES, player.PLAYER_DEATH_FRAMES]:
+		for texture in legacy_frames:
 			if texture == null or texture.get_width() <= 0 or texture.get_height() <= 0:
 				all_frames_load = false
-	_check(all_frames_load and walk_atlases_valid, "主角待机/攻击/受击/倒地帧及行走图集均可加载")
+	_check(all_frames_load and all_directional_frames_valid, "主角旧回退资源与新四向动作均可加载")
 	player.facing = Vector2.DOWN
 	player.animation_state = "idle"
 	player.animation_frame_index = 0
