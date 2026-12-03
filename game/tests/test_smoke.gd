@@ -198,7 +198,7 @@ func _test_sprite_assets(main: Variant) -> void:
 		walker.is_moving = false
 		_check(walker.WALKER_FRAMES.get_frame_count(walker._sprite_animation_name()) == 4, "行尸四向四帧待机")
 		walker.is_moving = true
-	_check(walker._sprite_texture_for_kind("armored") == concept_armored, "铁甲尸移动时保持独立重甲概念形象")
+	_check(walker._sprite_texture_for_kind("armored") != concept_armored, "铁甲尸移动时切换独立重甲动画")
 	walker.boss_phase = 2
 	_check(walker._sprite_texture_for_kind("boss") == concept_boss, "尸王二阶段保持独立尸王概念形象并由动态赤焰细节区分")
 	walker.queue_free()
@@ -218,6 +218,21 @@ func _test_sprite_assets(main: Variant) -> void:
 			poses.append(jumper._sprite_texture_for_kind("jumper"))
 		_check(poses[0] != poses[1] and poses[1] != poses[2] and poses[2] != poses[3], "跳跃各阶段使用不同姿势而不是静态位移")
 	jumper.queue_free()
+	var armored: Variant = ENEMY_SCRIPT.new()
+	root.add_child(armored)
+	armored.setup("armored")
+	for direction in [Vector2.RIGHT, Vector2.UP, Vector2.DOWN, Vector2.LEFT]:
+		armored.facing_direction = direction
+		armored.is_moving = false
+		_check(armored.ARMORED_FRAMES.get_frame_count(armored._sprite_animation_name()) == 4, "铁甲尸四向待机")
+		armored.is_moving = true
+		var name: String = armored._sprite_animation_name()
+		_check(armored.ARMORED_FRAMES.get_frame_count(name) == 4 and armored.ARMORED_FRAMES.get_animation_speed(name) < 8, "铁甲尸四向重步动画：" + name)
+		armored.gait_phase = 0.0
+		var initial: Texture2D = armored._sprite_texture_for_kind("armored")
+		armored.gait_phase = PI
+		_check(armored._sprite_texture_for_kind("armored") != initial, "铁甲尸重步随实际步态相位推进")
+	armored.queue_free()
 
 	var fire_profile: Dictionary = PROJECTILE_SCRIPT.visual_profile_for_skill("fire_talisman")
 	var thunder_profile: Dictionary = PROJECTILE_SCRIPT.visual_profile_for_skill("thunder_talisman")

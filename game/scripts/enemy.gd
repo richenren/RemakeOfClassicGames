@@ -1,5 +1,6 @@
 extends Node2D
 
+const ARMORED_FRAMES: SpriteFrames = preload("res://assets/sprites/enemy_armored_frames.tres")
 const JUMPER_FRAMES: SpriteFrames = preload("res://assets/sprites/enemy_jumper_frames.tres")
 const WALKER_FRAMES: SpriteFrames = preload("res://assets/sprites/enemy_walker_frames.tres")
 const ENEMY_FRAME_SIZE := 192.0
@@ -282,6 +283,8 @@ func apply_burn(duration: float, damage_per_second: float) -> void:
 
 
 func _animated_frames_for_kind(enemy_kind: String) -> SpriteFrames:
+	if enemy_kind == "armored":
+		return ARMORED_FRAMES
 	if enemy_kind == "jumper":
 		return JUMPER_FRAMES
 	if enemy_kind == "walker":
@@ -311,6 +314,8 @@ func _animated_frame_texture(frames: SpriteFrames, enemy_kind: String) -> Textur
 		# Crouch, airborne tuck, landing, upright recovery follow the movement cycle.
 		var cycle := fposmod(gait_phase, TAU) / TAU
 		index = 0 if cycle < 0.10 else (1 if cycle < 0.48 else (2 if cycle < 0.70 else 3))
+	elif enemy_kind == "armored" and is_moving:
+		index = clampi(floori(fposmod(gait_phase, TAU) / TAU * count), 0, count - 1)
 	return frames.get_frame_texture(animation, index)
 
 
