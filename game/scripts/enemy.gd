@@ -1,5 +1,7 @@
 extends Node2D
 
+const BOSS_PHASE1_FRAMES: SpriteFrames = preload("res://assets/sprites/enemy_boss_phase1_frames.tres")
+const BOSS_PHASE2_FRAMES: SpriteFrames = preload("res://assets/sprites/enemy_boss_phase2_frames.tres")
 const ARMORED_FRAMES: SpriteFrames = preload("res://assets/sprites/enemy_armored_frames.tres")
 const JUMPER_FRAMES: SpriteFrames = preload("res://assets/sprites/enemy_jumper_frames.tres")
 const WALKER_FRAMES: SpriteFrames = preload("res://assets/sprites/enemy_walker_frames.tres")
@@ -283,6 +285,8 @@ func apply_burn(duration: float, damage_per_second: float) -> void:
 
 
 func _animated_frames_for_kind(enemy_kind: String) -> SpriteFrames:
+	if enemy_kind == "boss":
+		return BOSS_PHASE2_FRAMES if boss_phase >= 2 else BOSS_PHASE1_FRAMES
 	if enemy_kind == "armored":
 		return ARMORED_FRAMES
 	if enemy_kind == "jumper":
@@ -300,6 +304,16 @@ func _sprite_direction_name() -> String:
 
 func _sprite_animation_name(enemy_kind: String = "") -> String:
 	var active_kind := kind if enemy_kind.is_empty() else enemy_kind
+	if active_kind == "boss":
+		match boss_action:
+			"charge_windup", "charge":
+				return "charge_" + _sprite_direction_name()
+			"slam_windup":
+				return "slam_" + _sprite_direction_name()
+			"zone_windup", "phase_shift":
+				return "zone_" + _sprite_direction_name()
+			"recovery":
+				return "idle_" + _sprite_direction_name()
 	var action := "hop_" if active_kind == "jumper" else "walk_"
 	return (action if is_moving else "idle_") + _sprite_direction_name()
 
@@ -314,7 +328,7 @@ func _animated_frame_texture(frames: SpriteFrames, enemy_kind: String) -> Textur
 		# Crouch, airborne tuck, landing, upright recovery follow the movement cycle.
 		var cycle := fposmod(gait_phase, TAU) / TAU
 		index = 0 if cycle < 0.10 else (1 if cycle < 0.48 else (2 if cycle < 0.70 else 3))
-	elif enemy_kind == "armored" and is_moving:
+	elif enemy_kind in ["armored", "boss"] and animation.begins_with("walk_"):
 		index = clampi(floori(fposmod(gait_phase, TAU) / TAU * count), 0, count - 1)
 	return frames.get_frame_texture(animation, index)
 
@@ -515,7 +529,7 @@ func _draw() -> void:
 		draw_circle(Vector2(0.0, 4.0), collision_radius * 0.72, Color(0.95, 0.36, 0.12, 0.12))
 
 	var tint := Color("#fff0d0") if hit_flash > 0.0 else Color("#eee5d0")
-	if is_boss and boss_phase == 2 and hit_flash <= 0.0:
+	if is_boss and boss_phase == 2 and hit_flash <= 0.0 and not uses_frames:
 		tint = Color(1.0, 0.84, 0.78, 1.0)
 	draw_set_transform(attack_offset + Vector2(0.0, bob), sprite_tilt, Vector2(flip_x * squash_x, stretch_y))
 	draw_texture_rect(_sprite_texture_for_kind(kind), sprite_rect, false, tint)

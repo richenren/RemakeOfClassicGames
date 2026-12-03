@@ -200,7 +200,7 @@ func _test_sprite_assets(main: Variant) -> void:
 		walker.is_moving = true
 	_check(walker._sprite_texture_for_kind("armored") != concept_armored, "铁甲尸移动时切换独立重甲动画")
 	walker.boss_phase = 2
-	_check(walker._sprite_texture_for_kind("boss") == concept_boss, "尸王二阶段保持独立尸王概念形象并由动态赤焰细节区分")
+	_check(walker._sprite_texture_for_kind("boss") != concept_boss, "尸王二阶段切换独立暴走素材")
 	walker.queue_free()
 	var jumper: Variant = ENEMY_SCRIPT.new()
 	root.add_child(jumper)
@@ -233,6 +233,33 @@ func _test_sprite_assets(main: Variant) -> void:
 		armored.gait_phase = PI
 		_check(armored._sprite_texture_for_kind("armored") != initial, "铁甲尸重步随实际步态相位推进")
 	armored.queue_free()
+	var sprite_boss: Variant = ENEMY_SCRIPT.new()
+	root.add_child(sprite_boss)
+	sprite_boss.setup("boss")
+	for direction in [Vector2.RIGHT, Vector2.UP, Vector2.DOWN, Vector2.LEFT]:
+		sprite_boss.facing_direction = direction
+		sprite_boss.is_moving = false
+		sprite_boss.boss_phase = 1
+		sprite_boss.boss_action = "idle"
+		var phase_one: Texture2D = sprite_boss._sprite_texture_for_kind("boss")
+		sprite_boss.boss_phase = 2
+		_check(sprite_boss._sprite_texture_for_kind("boss") != phase_one, "尸王四向二阶段独立素材")
+		for phase in [1, 2]:
+			sprite_boss.boss_phase = phase
+			var frames: SpriteFrames = sprite_boss._animated_frames_for_kind("boss")
+			sprite_boss.boss_action = "idle"
+			sprite_boss.is_moving = true
+			_check(frames.get_frame_count(sprite_boss._sprite_animation_name()) == 4, "尸王两阶段四向步态")
+			sprite_boss.is_moving = false
+			var poses: Array[Texture2D] = []
+			for action in ["charge_windup", "slam_windup", "zone_windup"]:
+				sprite_boss.boss_action = action
+				_check(frames.has_animation(sprite_boss._sprite_animation_name()), "尸王技能独立动作：" + action)
+				poses.append(sprite_boss._sprite_texture_for_kind("boss"))
+			_check(poses[0] != poses[1] and poses[1] != poses[2] and poses[0] != poses[2], "尸王三个技能使用独立姿势")
+			sprite_boss.boss_action = "phase_shift"
+			_check(sprite_boss._sprite_texture_for_kind("boss") == poses[2], "尸王转阶段映射施法姿态")
+	sprite_boss.queue_free()
 
 	var fire_profile: Dictionary = PROJECTILE_SCRIPT.visual_profile_for_skill("fire_talisman")
 	var thunder_profile: Dictionary = PROJECTILE_SCRIPT.visual_profile_for_skill("thunder_talisman")
