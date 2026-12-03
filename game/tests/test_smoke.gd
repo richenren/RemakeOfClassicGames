@@ -178,7 +178,7 @@ func _test_sprite_assets(main: Variant) -> void:
 	var concept_armored: Texture2D = walker._sprite_texture_for_kind("armored")
 	var concept_boss: Texture2D = walker._sprite_texture_for_kind("boss")
 	_check(concept_walker != null and concept_walker.get_size() == Vector2(192.0, 192.0), "行尸使用独立透明序列帧")
-	_check(concept_jumper != null and concept_armored != null and concept_boss != null, "跳僵、铁甲尸和尸王均使用独立概念图集区域")
+	_check(concept_jumper != null and concept_armored != null and concept_boss != null, "跳僵、铁甲尸和尸王均使用独立素材")
 	_check(concept_walker != concept_jumper and concept_jumper != concept_armored and concept_armored != concept_boss, "四类怪物引用互不混淆的独立 AtlasTexture")
 	_check(walker._sprite_draw_size_for_kind("walker").y >= 70.0, "普通行尸恢复可辨认的全身比例")
 	_check(walker._sprite_draw_size_for_kind("armored").y >= 76.0, "铁甲尸保留独立且更厚重的绘制比例")
@@ -202,6 +202,22 @@ func _test_sprite_assets(main: Variant) -> void:
 	walker.boss_phase = 2
 	_check(walker._sprite_texture_for_kind("boss") == concept_boss, "尸王二阶段保持独立尸王概念形象并由动态赤焰细节区分")
 	walker.queue_free()
+	var jumper: Variant = ENEMY_SCRIPT.new()
+	root.add_child(jumper)
+	jumper.setup("jumper")
+	for direction in [Vector2.RIGHT, Vector2.UP, Vector2.DOWN, Vector2.LEFT]:
+		jumper.facing_direction = direction
+		jumper.is_moving = false
+		_check(jumper.JUMPER_FRAMES.get_frame_count(jumper._sprite_animation_name()) == 4, "跳僵四向待机")
+		jumper.is_moving = true
+		var name: String = jumper._sprite_animation_name()
+		_check(jumper.JUMPER_FRAMES.get_frame_count(name) == 4, "跳僵四向四姿势跳跃：" + name)
+		var poses: Array[Texture2D] = []
+		for phase in [0.0, TAU * 0.25, TAU * 0.6, TAU * 0.85]:
+			jumper.gait_phase = phase
+			poses.append(jumper._sprite_texture_for_kind("jumper"))
+		_check(poses[0] != poses[1] and poses[1] != poses[2] and poses[2] != poses[3], "跳跃各阶段使用不同姿势而不是静态位移")
+	jumper.queue_free()
 
 	var fire_profile: Dictionary = PROJECTILE_SCRIPT.visual_profile_for_skill("fire_talisman")
 	var thunder_profile: Dictionary = PROJECTILE_SCRIPT.visual_profile_for_skill("thunder_talisman")

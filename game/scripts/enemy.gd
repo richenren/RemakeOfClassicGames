@@ -1,5 +1,6 @@
 extends Node2D
 
+const JUMPER_FRAMES: SpriteFrames = preload("res://assets/sprites/enemy_jumper_frames.tres")
 const WALKER_FRAMES: SpriteFrames = preload("res://assets/sprites/enemy_walker_frames.tres")
 const ENEMY_FRAME_SIZE := 192.0
 const ENEMY_FRAME_FOOT_Y := 180.0
@@ -281,6 +282,8 @@ func apply_burn(duration: float, damage_per_second: float) -> void:
 
 
 func _animated_frames_for_kind(enemy_kind: String) -> SpriteFrames:
+	if enemy_kind == "jumper":
+		return JUMPER_FRAMES
 	if enemy_kind == "walker":
 		return WALKER_FRAMES
 	return null
@@ -292,23 +295,29 @@ func _sprite_direction_name() -> String:
 	return "south" if facing_direction.y > 0.0 else "north"
 
 
-func _sprite_animation_name() -> String:
-	return ("walk_" if is_moving else "idle_") + _sprite_direction_name()
+func _sprite_animation_name(enemy_kind: String = "") -> String:
+	var active_kind := kind if enemy_kind.is_empty() else enemy_kind
+	var action := "hop_" if active_kind == "jumper" else "walk_"
+	return (action if is_moving else "idle_") + _sprite_direction_name()
 
 
-func _animated_frame_texture(frames: SpriteFrames) -> Texture2D:
-	var animation := _sprite_animation_name()
+func _animated_frame_texture(frames: SpriteFrames, enemy_kind: String) -> Texture2D:
+	var animation := _sprite_animation_name(enemy_kind)
 	var count := frames.get_frame_count(animation)
 	if count <= 0:
 		return null
 	var index := posmod(floori(animation_time * frames.get_animation_speed(animation)), count)
+	if enemy_kind == "jumper" and is_moving:
+		# Crouch, airborne tuck, landing, upright recovery follow the movement cycle.
+		var cycle := fposmod(gait_phase, TAU) / TAU
+		index = 0 if cycle < 0.10 else (1 if cycle < 0.48 else (2 if cycle < 0.70 else 3))
 	return frames.get_frame_texture(animation, index)
 
 
 func _sprite_texture_for_kind(enemy_kind: String) -> Texture2D:
 	var frames := _animated_frames_for_kind(enemy_kind)
 	if frames != null:
-		var animated_texture := _animated_frame_texture(frames)
+		var animated_texture := _animated_frame_texture(frames, enemy_kind)
 		if animated_texture != null:
 			return animated_texture
 	var concept_texture := _concept_texture_for_kind(enemy_kind)
@@ -443,7 +452,7 @@ func _draw() -> void:
 	var sprite_tilt := clampf(facing_direction.x * 0.11, -0.11, 0.11) + gait_lean if is_moving else sin(animation_time * 0.8) * 0.009
 	if uses_frames:
 		# Baked directional poses already contain the motion. No synthetic bob/tilt or mirroring.
-		bob = 0.0
+		bob = -hop_height if kind == "jumper" else 0.0
 		squash_x = 1.0
 		stretch_y = 1.0
 		sprite_tilt = 0.0
