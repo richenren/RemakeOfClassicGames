@@ -177,7 +177,7 @@ func _test_sprite_assets(main: Variant) -> void:
 	var concept_jumper: Texture2D = walker._sprite_texture_for_kind("jumper")
 	var concept_armored: Texture2D = walker._sprite_texture_for_kind("armored")
 	var concept_boss: Texture2D = walker._sprite_texture_for_kind("boss")
-	_check(concept_walker != null and concept_walker.get_size() == Vector2(64.0, 80.0), "高清怪物概念图集成功裁切为独立行尸纹理")
+	_check(concept_walker != null and concept_walker.get_size() == Vector2(192.0, 192.0), "行尸使用独立透明序列帧")
 	_check(concept_jumper != null and concept_armored != null and concept_boss != null, "跳僵、铁甲尸和尸王均使用独立概念图集区域")
 	_check(concept_walker != concept_jumper and concept_jumper != concept_armored and concept_armored != concept_boss, "四类怪物引用互不混淆的独立 AtlasTexture")
 	_check(walker._sprite_draw_size_for_kind("walker").y >= 70.0, "普通行尸恢复可辨认的全身比例")
@@ -185,9 +185,19 @@ func _test_sprite_assets(main: Variant) -> void:
 	_check(walker._sprite_draw_size_for_kind("boss").y > walker._sprite_draw_size_for_kind("walker").y, "尸王仍保持独立的精英体型")
 	_check(walker.has_method("_draw_enemy_signature"), "怪物绘制包含分类型眼部/符纹/材质识别细节")
 	walker.is_moving = false
-	_check(walker._sprite_texture_for_kind("walker") == concept_walker, "行尸静止时使用高清概念纹理")
+	_check(walker._sprite_texture_for_kind("walker") == concept_walker, "行尸静止时使用四向待机帧")
 	walker.is_moving = true
-	_check(walker._sprite_texture_for_kind("walker") == concept_walker, "行尸移动时保持统一的高清角色形象")
+	_check(walker._sprite_texture_for_kind("walker") != concept_walker, "行尸移动时切换行走序列帧")
+	for direction in [Vector2.RIGHT, Vector2.UP, Vector2.DOWN, Vector2.LEFT]:
+		walker.facing_direction = direction
+		var animation_name: String = walker._sprite_animation_name()
+		_check(walker.WALKER_FRAMES.has_animation(animation_name) and walker.WALKER_FRAMES.get_frame_count(animation_name) == 8, "行尸四向独立八帧行走：" + animation_name)
+		var initial_frame: Texture2D = walker._sprite_texture_for_kind("walker")
+		walker.animation_time += 0.125
+		_check(walker._sprite_texture_for_kind("walker") != initial_frame, "行尸动画随时间推进：" + animation_name)
+		walker.is_moving = false
+		_check(walker.WALKER_FRAMES.get_frame_count(walker._sprite_animation_name()) == 4, "行尸四向四帧待机")
+		walker.is_moving = true
 	_check(walker._sprite_texture_for_kind("armored") == concept_armored, "铁甲尸移动时保持独立重甲概念形象")
 	walker.boss_phase = 2
 	_check(walker._sprite_texture_for_kind("boss") == concept_boss, "尸王二阶段保持独立尸王概念形象并由动态赤焰细节区分")

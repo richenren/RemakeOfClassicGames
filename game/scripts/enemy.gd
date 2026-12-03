@@ -1,5 +1,9 @@
 extends Node2D
 
+const WALKER_FRAMES: SpriteFrames = preload("res://assets/sprites/enemy_walker_frames.tres")
+const ENEMY_FRAME_SIZE := 192.0
+const ENEMY_FRAME_FOOT_Y := 180.0
+const ENEMY_FRAME_BODY_HEIGHT := 170.0
 const WALKER_IDLE_TEXTURE: Texture2D = preload("res://assets/sprites/enemy_walker.svg")
 const WALKER_WALK_TEXTURE: Texture2D = preload("res://assets/sprites/enemy_walker_walk.svg")
 const JUMPER_TEXTURE: Texture2D = preload("res://assets/sprites/enemy_jumper.svg")
@@ -276,7 +280,37 @@ func apply_burn(duration: float, damage_per_second: float) -> void:
 	queue_redraw()
 
 
+func _animated_frames_for_kind(enemy_kind: String) -> SpriteFrames:
+	if enemy_kind == "walker":
+		return WALKER_FRAMES
+	return null
+
+
+func _sprite_direction_name() -> String:
+	if absf(facing_direction.x) > absf(facing_direction.y):
+		return "east" if facing_direction.x > 0.0 else "west"
+	return "south" if facing_direction.y > 0.0 else "north"
+
+
+func _sprite_animation_name() -> String:
+	return ("walk_" if is_moving else "idle_") + _sprite_direction_name()
+
+
+func _animated_frame_texture(frames: SpriteFrames) -> Texture2D:
+	var animation := _sprite_animation_name()
+	var count := frames.get_frame_count(animation)
+	if count <= 0:
+		return null
+	var index := posmod(floori(animation_time * frames.get_animation_speed(animation)), count)
+	return frames.get_frame_texture(animation, index)
+
+
 func _sprite_texture_for_kind(enemy_kind: String) -> Texture2D:
+	var frames := _animated_frames_for_kind(enemy_kind)
+	if frames != null:
+		var animated_texture := _animated_frame_texture(frames)
+		if animated_texture != null:
+			return animated_texture
 	var concept_texture := _concept_texture_for_kind(enemy_kind)
 	if concept_texture != null:
 		return concept_texture
@@ -386,6 +420,12 @@ func _sprite_draw_size_for_kind(enemy_kind: String) -> Vector2:
 func _draw() -> void:
 	var sprite_size := _sprite_draw_size_for_kind(kind)
 	var sprite_rect := Rect2(-sprite_size * 0.5, sprite_size)
+	var uses_frames := _animated_frames_for_kind(kind) != null
+	if uses_frames:
+		# Keep the approved body height and existing ground shadow; avoid square-cell distortion.
+		var frame_scale := sprite_size.y / ENEMY_FRAME_BODY_HEIGHT
+		var frame_extent := ENEMY_FRAME_SIZE * frame_scale
+		sprite_rect = Rect2(Vector2(-frame_extent * 0.5, sprite_size.y * 0.40 - ENEMY_FRAME_FOOT_Y * frame_scale), Vector2(frame_extent, frame_extent))
 	var stride := sin(gait_phase) if is_moving else sin(animation_time * 1.6) * 0.12
 	var bob := -hop_height
 	if kind == "walker":
@@ -401,8 +441,14 @@ func _draw() -> void:
 	var stretch_y := 1.0 - absf(stride) * 0.016 * speed_ratio
 	var gait_lean := sin(gait_phase) * 0.035 * speed_ratio if is_moving else 0.0
 	var sprite_tilt := clampf(facing_direction.x * 0.11, -0.11, 0.11) + gait_lean if is_moving else sin(animation_time * 0.8) * 0.009
+	if uses_frames:
+		# Baked directional poses already contain the motion. No synthetic bob/tilt or mirroring.
+		bob = 0.0
+		squash_x = 1.0
+		stretch_y = 1.0
+		sprite_tilt = 0.0
 	var attack_offset := facing_direction * attack_pose * 2.6
-	var flip_x := -1.0 if facing_direction.x < -0.1 else 1.0
+	var flip_x := -1.0 if not uses_frames and facing_direction.x < -0.1 else 1.0
 
 	# A separate ground shadow and small body inertia make the sprite sit inside the scene.
 	var shadow_radius := 30.0 if is_boss else (21.0 if kind == "armored" else (18.5 if kind == "jumper" else 16.5))
@@ -459,7 +505,8 @@ func _draw() -> void:
 		tint = Color(1.0, 0.84, 0.78, 1.0)
 	draw_set_transform(attack_offset + Vector2(0.0, bob), sprite_tilt, Vector2(flip_x * squash_x, stretch_y))
 	draw_texture_rect(_sprite_texture_for_kind(kind), sprite_rect, false, tint)
-	_draw_enemy_signature()
+	if not uses_frames:
+		_draw_enemy_signature()
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 	if hit_flash > 0.0:
