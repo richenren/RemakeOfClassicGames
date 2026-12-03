@@ -1,12 +1,19 @@
 ; Engine configuration file.
-; 《镇邪录》 playable prototype - Godot 4.x / GDScript.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
+
 config_version=5
 
 [application]
 
 config/name="镇邪录"
-run/main_scene="res://scenes/main.tscn"
 config/description="A 2D top-down Chinese folk-horror survivor roguelite prototype."
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.5")
 
 [display]
 
@@ -21,5 +28,4 @@ window/stretch/aspect="expand"
 
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
-textures/default_filters/use_nearest_mipmap_filter=false
 environment/defaults/default_clear_color=Color(0.09, 0.08, 0.07, 1)
