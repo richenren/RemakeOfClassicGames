@@ -11,7 +11,7 @@ const METAL_VFX_SCRIPT = preload("res://scripts/metal_vfx.gd")
 const EARTH_THUNDER_VFX_SCRIPT = preload("res://scripts/earth_thunder_vfx.gd")
 const GROUND_AREA_VFX_SCRIPT = preload("res://scripts/ground_area_vfx.gd")
 const FIRE_WATER_VFX_SCRIPT = preload("res://scripts/fire_water_vfx.gd")
-# Organic fire field: independent flame components, no outlined ground disc.
+# Dense animated sea of flames with natural edges and separate evolved waves.
 const FIRE_FIELD_VFX_SCRIPT = preload("res://scripts/fire_field_vfx.gd")
 
 const WORLD_SIZE := Vector2(2400.0, 1600.0)
@@ -1732,9 +1732,7 @@ func _spawn_fire_zone(center: Vector2, skill_level: int, evolved_burst: bool = f
 		"tick_timer": 0.25,
 		"damage": damage,
 		"evolved_visual": evolved_burst,
-		"visual_seed": visual_seed,
-		"visual_clusters": FIRE_FIELD_VFX_SCRIPT.cluster_layout(visual_seed, evolved_burst),
-		"visual_streams": FIRE_FIELD_VFX_SCRIPT.flow_layout(visual_seed) if evolved_burst else []
+		"visual_seed": visual_seed
 	})
 	if fire_zones.size() > 4:
 		fire_zones.remove_at(0)
