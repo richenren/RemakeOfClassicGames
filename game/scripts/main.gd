@@ -1441,13 +1441,12 @@ func _cast_thunder_strike(target, damage: float, branch: String, evolved: String
 		strike_target.wet_timer = 0.0
 	var direction: Vector2 = (strike_target.position - player.position).normalized()
 	var hand_origin: Vector2 = player.cast_hand_world_position(direction)
-	_spawn_chain_effect(hand_origin, _metal_hit_center(strike_target), 0.22)
+	# The actual hit is still resolved instantly against the original target.
+	# Only the visual origin moves from the caster to the sky.
+	_spawn_thunder_contact(strike_target, evolved == "five_thunder", true, 0.0, 48.0 if evolved == "five_thunder" else (45.0 if branch == "heaven" else 38.0))
 	if evolved == "five_thunder":
-		_spawn_skill_effect("five_thunder", _metal_hit_center(strike_target), 48.0, 0.4)
 		if _artifact_level("thunder_seal") > 0:
 			_spawn_skill_effect("thunder_seal", hand_origin, 24.0, 0.32)
-	else:
-		_spawn_skill_effect("lightning", _metal_hit_center(strike_target), 45.0 if branch == "heaven" else 38.0, 0.36 if branch == "heaven" else 0.32)
 	if _cultivation_level("thunder") > 0:
 		_spawn_cultivation_feedback("thunder", strike_target.position, 26.0)
 	var chain_count := 0
@@ -1460,7 +1459,7 @@ func _cast_thunder_strike(target, damage: float, branch: String, evolved: String
 	if branch == "heaven" and evolved != "five_thunder":
 		chain_count = 0
 	var chain_multiplier := 0.58 * (1.0 + 0.1 * float(_cultivation_level("thunder")))
-	_apply_chain_damage(strike_target, damage * chain_multiplier, chain_count)
+	_apply_chain_damage(strike_target, damage * chain_multiplier, chain_count, "five_thunder" if evolved == "five_thunder" else "lightning")
 
 func _schedule_area_attack(center: Vector2, radius: float, damage: float, knockback: float, evolved: bool = false, visual_branch: String = "") -> void:
 	if pending_area_attacks.size() >= 24:
@@ -1643,9 +1642,30 @@ func _apply_chain_damage(origin_enemy, damage: float, max_targets: int, chain_st
 			_spawn_chain_effect(origin_enemy.position, next_target.position, 0.22, "wood_chain")
 			_spawn_skill_effect("wood", next_target.position, 22.0, 0.2)
 		else:
-			var visual_delay := EARTH_THUNDER_VFX_SCRIPT.CHAIN_STAGGER * float(i + 1)
-			_spawn_chain_effect(_metal_hit_center(origin_enemy), _metal_hit_center(next_target), 0.26, "lightning_chain", visual_delay)
-			_spawn_skill_effect("lightning", _metal_hit_center(next_target), 28.0, 0.24, 0.0, visual_delay)
+			var evolved := chain_style == "five_thunder"
+			var strike_delay := EARTH_THUNDER_VFX_SCRIPT.EVOLVED_STAGGER * float(i + 1) if evolved else EARTH_THUNDER_VFX_SCRIPT.CHAIN_START + EARTH_THUNDER_VFX_SCRIPT.CHAIN_STAGGER * float(i)
+			# Evolved lightning descends onto each already-resolved chain target.
+			# Delay is presentation only, never another damage or target-selection step.
+			_spawn_thunder_contact(next_target, evolved, evolved, strike_delay, 38.0 if evolved else 28.0)
+			var arc_delay := strike_delay + EARTH_THUNDER_VFX_SCRIPT.STRIKE_CONTACT_TIME if evolved else strike_delay
+			_spawn_chain_effect(_metal_hit_center(origin_enemy), _metal_hit_center(next_target), 0.20, "lightning_chain", arc_delay)
+			skill_effects.back()["source_ref"] = weakref(origin_enemy)
+			skill_effects.back()["target_ref"] = weakref(next_target)
+
+# Visual-only sky strike and two impact layers share the actual resolved recipient.
+func _spawn_thunder_contact(target, evolved: bool, sky: bool, visual_delay: float, radius: float) -> void:
+	var body := _metal_hit_center(target)
+	var body_size: Vector2 = target._sprite_draw_size_for_kind(target.kind)
+	var height := clampf(body_size.y * (3.7 if evolved else 3.4), 180.0, 320.0)
+	_spawn_skill_effect("five_thunder" if evolved else "lightning", body, radius, 0.36 if sky else 0.24, 0.0, visual_delay)
+	var effect: Dictionary = skill_effects.back()
+	effect["sky_strike"] = sky
+	effect["target_ref"] = weakref(target)
+	effect["body_size"] = body_size
+	effect["ground_position"] = target.position + Vector2(0.0, body_size.y * 0.4)
+	effect["sky_height"] = height
+	effect["from"] = body - Vector2(0.0, height)
+	effect["to"] = body
 
 # Visual contact tracks the airborne jumper's visible body without moving the collision.
 func _metal_hit_center(target) -> Vector2:

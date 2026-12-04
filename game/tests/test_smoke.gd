@@ -298,7 +298,7 @@ func _test_sprite_assets(main: Variant) -> void:
 		_check(orb.get_size() == Vector2(192, 192) and orb_image.get_used_rect().has_area() and orb_image.get_pixel(0, 0).a == 0.0, "火球和水球采用独立透明绘画素材")
 
 	var terrain_vfx = main.EARTH_THUNDER_VFX_SCRIPT
-	var element_atlases: Array = [[terrain_vfx.EARTH_WARNING, 4, 2], [terrain_vfx.EARTH_SPIKE, 8, 4], [terrain_vfx.EARTH_SEAL, 8, 4], [terrain_vfx.EARTH_HIT, 8, 4], [terrain_vfx.THUNDER_HIT, 8, 4]]
+	var element_atlases: Array = [[terrain_vfx.EARTH_WARNING, 4, 2], [terrain_vfx.EARTH_SPIKE, 8, 4], [terrain_vfx.EARTH_SEAL, 8, 4], [terrain_vfx.EARTH_HIT, 8, 4], [terrain_vfx.THUNDER_HIT, 8, 4], [terrain_vfx.THUNDER_GROUND, 8, 4]]
 	for atlas_info in element_atlases:
 		var texture: Texture2D = atlas_info[0]
 		var image := texture.get_image()
@@ -313,6 +313,12 @@ func _test_sprite_assets(main: Variant) -> void:
 	var bolt: PackedVector2Array = terrain_vfx.bolt_points(Vector2(20, 40), Vector2(312, 121), 0.0)
 	var bolt_next: PackedVector2Array = terrain_vfx.bolt_points(Vector2(20, 40), Vector2(312, 121), 0.07)
 	_check(bolt[0] == Vector2(20, 40) and bolt[-1] == Vector2(312, 121) and bolt != bolt_next and bolt_next[0] == bolt[0] and bolt_next[-1] == bolt[-1], "动态雷弧闪烁但起终点始终锁定实际目标")
+	var sky_end := Vector2(180.0, 260.0)
+	var sky_paths: Array = terrain_vfx.sky_bolt_paths(sky_end, 220.0, 0.04)
+	var next_sky: Array = terrain_vfx.sky_bolt_paths(sky_end, 220.0, 0.09)
+	var sky_trunk: PackedVector2Array = sky_paths[0]
+	_check(sky_paths.size() == 6 and sky_trunk[0].y == sky_end.y - 220.0 and sky_trunk[-1] == sky_end and sky_paths != next_sky, "天雷从高空下击、主干与多级分支自然闪烁且终点固定")
+	_check(terrain_vfx.STRIKE_DURATION <= 0.15 and terrain_vfx.STRIKE_CONTACT_TIME < terrain_vfx.CHAIN_START and terrain_vfx.EVOLVED_STAGGER > terrain_vfx.STRIKE_CONTACT_TIME, "短促落雷先触达，再产生错峰连锁")
 
 	_check(PROJECTILE_SCRIPT.METAL_SWORD_DRAW_SIZE.x < PLAYER_SCRIPT.PLAYER_DRAW_SIZE.x and PROJECTILE_SCRIPT.METAL_SWORD_DRAW_SIZE.y < PLAYER_SCRIPT.PLAYER_DRAW_SIZE.y, "御剑素材保持小于主角的克制战斗比例")
 	_check(not PLAYER_SCRIPT.cast_uses_paper("metal") and PLAYER_SCRIPT.cast_uses_paper("fire") and PLAYER_SCRIPT.cast_uses_paper("lightning"), "金系改用御剑起手，不绘制纸符；其他元素符箓不变")
@@ -1157,22 +1163,26 @@ func _test_combat_visuals(main: Variant) -> void:
 	_check(main.projectiles.size() == projectiles_before_thunder, "雷符采用瞬时雷击，不生成普通飞行弹体")
 	_check(main.player.cast_element == "lightning", "雷系瞬时攻击也触发通用施法动作")
 	_check(temp_enemy.hp < temp_enemy.max_hp, "瞬时主雷击命中首个目标并造成伤害")
-	var saw_thunder_arc := false
-	var saw_primary_thunder_arc := false
+	var sky_count := 0
+	var saw_primary_sky := false
 	var saw_delayed_chain := false
+	var saw_hand_arc := false
 	var expected_hand_origin: Vector2 = main.player.cast_hand_world_position((temp_enemy.position - main.player.position).normalized())
 	for effect in main.skill_effects:
+		if bool(effect.get("sky_strike", false)):
+			sky_count += 1
+			var sky_origin: Vector2 = effect["from"]
+			var sky_target: Vector2 = effect["to"]
+			saw_primary_sky = sky_origin.y < sky_target.y - 170.0 and absf(sky_origin.x - sky_target.x) < 0.1 and sky_target.distance_to(temp_enemy.position) < 0.1 and effect.has("ground_position")
 		if str(effect.get("kind", "")) != "lightning_chain":
 			continue
-		saw_thunder_arc = true
 		var arc_origin: Vector2 = effect.get("from", Vector2.ZERO)
 		var arc_target: Vector2 = effect.get("to", Vector2.ZERO)
-		if arc_origin.distance_to(expected_hand_origin) < 0.1 and arc_target.distance_to(temp_enemy.position) < 0.1:
-			saw_primary_thunder_arc = true
+		if arc_origin.distance_to(expected_hand_origin) < 0.1:
+			saw_hand_arc = true
 		if arc_origin.distance_to(temp_enemy.position) < 0.1 and arc_target.distance_to(splash_enemy.position) < 0.1 and float(effect.get("delay", 0.0)) > 0.0:
 			saw_delayed_chain = true
-	_check(saw_thunder_arc, "雷符主雷击绘制从施法者连接到实际命中目标的电弧")
-	_check(saw_primary_thunder_arc, "雷符主电弧从手持符纸位置起始并准确连接主雷击目标")
+	_check(sky_count == 1 and saw_primary_sky and not saw_hand_arc, "普通雷符仅主雷从空中劈向实际命中目标，不从玩家手部发射")
 	_check(saw_delayed_chain and splash_enemy.hp < splash_enemy.max_hp, "连锁雷击立即结算实际伤害，仅显示错峰电弧")
 	_check(main.player.cast_element == "lightning", "雷符触发主角通用施法动作并使用雷系聚气表现")
 
@@ -1300,6 +1310,55 @@ func _test_combat_visuals(main: Variant) -> void:
 	temp_enemy.hp = temp_enemy.max_hp
 	main._cast_auto_skill("thunder_talisman", temp_enemy)
 	_check(_has_skill_effect(main, "five_thunder") and _has_skill_effect(main, "thunder_seal"), "五雷敕令具有五雷主效与天雷法印反馈")
+	# Isolate the target set so each staggered bolt corresponds to a real damage recipient.
+	var saved_enemies: Array = main.enemies.duplicate()
+	var saved_target_position: Vector2 = temp_enemy.position
+	var saved_target_wet: float = temp_enemy.wet_timer
+	var extra_targets: Array = []
+	main.enemies.clear()
+	temp_enemy.position = main.player.position + Vector2(100.0, 0.0)
+	temp_enemy.hp = temp_enemy.max_hp
+	temp_enemy.wet_timer = 0.0
+	main.enemies.append(temp_enemy)
+	for i in range(6):
+		var candidate = ENEMY_SCRIPT.new()
+		candidate.setup("walker")
+		candidate.position = temp_enemy.position + Vector2(25.0 + float(i) * 9.0, 30.0)
+		main.add_child(candidate)
+		main.enemies.append(candidate)
+		extra_targets.append(candidate)
+	for wet in [false, true]:
+		main.skill_effects.clear()
+		temp_enemy.hp = temp_enemy.max_hp
+		temp_enemy.wet_timer = 1.0 if wet else 0.0
+		for candidate in extra_targets:
+			candidate.hp = candidate.max_hp
+		main._cast_thunder_strike(temp_enemy, 10.0, "chain", "five_thunder")
+		var struck: Array = []
+		var actual_hits := 0
+		var sky_delays: Array = []
+		var arc_count := 0
+		for effect in main.skill_effects:
+			if bool(effect.get("sky_strike", false)):
+				var target_ref: WeakRef = effect["target_ref"]
+				struck.append(target_ref.get_ref())
+				sky_delays.append(effect["delay"])
+			elif effect.get("kind", "") == "lightning_chain":
+				arc_count += 1
+		for candidate in extra_targets:
+			if candidate.hp < candidate.max_hp:
+				actual_hits += 1
+				_check(struck.has(candidate) and is_equal_approx(candidate.max_hp - candidate.hp, 5.8), "进化落雷仅显示给实际受伤目标且不重复结算")
+		var chain_limit := 5 if wet else 4
+		_check(actual_hits == chain_limit and struck.size() == chain_limit + 1 and arc_count == chain_limit, "五雷敕令天雷次数与实际连锁目标上限一致（湿润:%s）" % wet)
+		_check(sky_delays[0] == 0.0 and is_equal_approx(float(sky_delays[-1]), chain_limit * main.EARTH_THUNDER_VFX_SCRIPT.EVOLVED_STAGGER), "五雷逐目标错峰从天而降")
+		_check(is_equal_approx(temp_enemy.max_hp - temp_enemy.hp, 13.5 if wet else 10.0) and temp_enemy.wet_timer == 0.0, "主雷击保留湿润增伤与消耗规则")
+	for candidate in extra_targets:
+		candidate.queue_free()
+	main.enemies.assign(saved_enemies)
+	temp_enemy.position = saved_target_position
+	temp_enemy.wet_timer = saved_target_wet
+	main.skill_effects.clear()
 
 	for old_projectile in main.projectiles:
 		old_projectile.queue_free()
@@ -1443,6 +1502,8 @@ func _test_round_area_boundaries(main: Variant) -> void:
 
 func _test_combat_ranges(main: Variant, temp_enemy: Variant, splash_enemy: Variant) -> void:
 	var saved_enemies: Array = main.enemies.duplicate()
+	var saved_target_position: Vector2 = temp_enemy.position
+	var saved_target_wet: float = temp_enemy.wet_timer
 	var saved_projectiles: Array = main.projectiles.duplicate()
 	var saved_skills: Dictionary = main.skills.duplicate(true)
 	var saved_cooldowns: Dictionary = main.skill_cooldowns.duplicate(true)

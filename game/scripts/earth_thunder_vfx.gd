@@ -7,10 +7,15 @@ const EARTH_SPIKE: Texture2D = preload("res://assets/sprites/earth_spike_frames.
 const EARTH_SEAL: Texture2D = preload("res://assets/sprites/earth_seal_frames.png")
 const EARTH_HIT: Texture2D = preload("res://assets/sprites/earth_hit_frames.png")
 const THUNDER_HIT: Texture2D = preload("res://assets/sprites/thunder_hit_frames.png")
+const THUNDER_GROUND: Texture2D = preload("res://assets/sprites/thunder_ground_contact_frames.png")
 const FRAME_SIZE := Vector2(192.0, 192.0)
 const EARTH_WARNING_DURATION := 0.18
 const EARTH_HIT_DURATION := 0.32
 const CHAIN_STAGGER := 0.025
+const CHAIN_START := 0.085
+const EVOLVED_STAGGER := 0.065
+const STRIKE_CONTACT_TIME := 0.022
+const STRIKE_DURATION := 0.15
 const MAX_EARTH_HIT_SPRITES := 20
 
 var main_ref
@@ -39,6 +44,88 @@ static func bolt_points(start: Vector2, end: Vector2, age: float) -> PackedVecto
 		result.append(start + axis * t + normal * jitter_limit * sin(t * PI) * wave)
 	result.append(end)
 	return result
+
+# Exact end point, irregular sky trunk and several tapered offshoots.
+# Geometry is deterministic and never consumes combat RNG.
+static func sky_bolt_paths(end: Vector2, height: float, age: float) -> Array[PackedVector2Array]:
+	var phase := floorf(age * 36.0)
+	var start := end + Vector2(sin(end.x * 0.043 + end.y * 0.061 + phase * 1.7) * height * 0.07, -height)
+	# Irregular sharp bends rather than a smooth vertical laser; the center
+	# line stays close to the target, while the branches flare away from it.
+	var segments := clampi(ceili(height / 15.0), 12, 24)
+	var trunk := PackedVector2Array([start])
+	var seed := end.x * 0.071 + end.y * 0.039 + phase * 2.17
+	for i in range(1, segments):
+		var noise := fposmod(sin(float(i) * 127.1 + seed * 311.7) * 43758.5453, 1.0) * 2.0 - 1.0
+		var t := (float(i) + noise * 0.28) / float(segments)
+		var bend := (noise * 0.64 + sin(t * 8.8 + seed) * 0.36) * minf(23.0, height * 0.085) * sin(t * PI)
+		trunk.append(start.lerp(end, t) + Vector2(bend, 0.0))
+	trunk.append(end)
+	var paths: Array[PackedVector2Array] = [trunk]
+	for i in range(3):
+		var index := clampi(roundi(float(trunk.size() - 1) * (0.24 + float(i) * 0.22)), 1, trunk.size() - 2)
+		var origin := trunk[index]
+		var side := -1.0 if (i + int(phase)) % 2 == 0 else 1.0
+		var branch_end := origin + Vector2(side * height * (0.13 + 0.04 * sin(float(i) + phase)), height * (0.19 + 0.04 * cos(float(i) * 3.2)))
+		paths.append(bolt_points(origin, branch_end, age + float(i) * 0.027))
+	for i in range(1, 3):
+		var parent := paths[i]
+		var fork := parent[parent.size() / 2]
+		var side := signf(parent[-1].x - parent[0].x)
+		paths.append(bolt_points(fork, fork + Vector2(side * height * 0.075, height * 0.09), age + float(i) * 0.05))
+	# Add fine uneven kinks to the broad silhouette, retaining the exact
+	# original joins and anchors. This reads as electricity rather than wire.
+	for p in range(paths.size()):
+		var old := paths[p]
+		var refined := PackedVector2Array([old[0]])
+		for i in range(1, old.size()):
+			var segment := old[i] - old[i - 1]
+			var perpendicular := Vector2(-segment.y, segment.x).normalized()
+			var ripple := sin(seed * 7.1 + float(i) * 12.7 + float(p) * 4.3)
+			refined.append(old[i - 1].lerp(old[i], 0.45) + perpendicular * minf(3.0, segment.length() * 0.17) * ripple)
+			refined.append(old[i])
+		paths[p] = refined
+	return paths
+
+static func contact_position(reference: Variant, fallback: Vector2, ground: bool = false) -> Vector2:
+	if reference is WeakRef:
+		var enemy = reference.get_ref()
+		if is_instance_valid(enemy) and enemy.is_inside_tree() and enemy.hp > 0.0:
+			if ground:
+				var size: Vector2 = enemy._sprite_draw_size_for_kind(enemy.kind)
+				return enemy.position + Vector2(0.0, size.y * 0.4)
+			return enemy.position - Vector2(0.0, enemy.hop_height if enemy.kind == "jumper" else 0.0)
+	return fallback
+
+func _draw_sky_bolt(end: Vector2, height: float, age: float, evolved: bool) -> void:
+	if age < 0.0 or age >= STRIKE_DURATION:
+		return
+	var paths := sky_bolt_paths(end, height, age)
+	var alpha := (1.0 - smoothstep(0.048, STRIKE_DURATION, age)) * (0.88 + 0.12 * cos(floorf(age * 36.0) * 2.8))
+	var reveal := clampf(age / STRIKE_CONTACT_TIME, 0.16, 1.0)
+	for i in range(paths.size()):
+		if i > 0 and reveal < 1.0:
+			continue
+		var path := paths[i]
+		if i == 0 and reveal < 1.0:
+			var count := clampi(ceili(float(path.size()) * reveal), 2, path.size())
+			path = path.slice(0, count)
+		var width := (3.1 if evolved else 2.5) if i == 0 else (0.92 if i <= 3 else 0.55)
+		var strength := alpha if i == 0 else alpha * 0.82
+		draw_polyline(path, Color("#b9d8ef", strength * 0.15), width * 3.6, true)
+		draw_polyline(path, Color("#e3f0ff", strength * 0.76), width * 1.65, true)
+		draw_polyline(path, Color("#ffffff", strength), width, true)
+
+func _draw_body_arcs(center: Vector2, size: Vector2, age: float) -> void:
+	if age < 0.0 or age >= 0.18:
+		return
+	var alpha := (1.0 - smoothstep(0.045, 0.18, age)) * 0.82
+	for side in [-1.0, 1.0]:
+		var start := center + Vector2(size.x * 0.19 * side, -size.y * 0.29)
+		var end := center + Vector2(size.x * 0.12 * side, size.y * 0.25)
+		var path := bolt_points(start, end, age + 0.03 * side)
+		draw_polyline(path, Color("#d5ebff", alpha * 0.24), 3.2, true)
+		draw_polyline(path, Color("#ffffff", alpha), 1.0, true)
 
 func _draw_bolt(start: Vector2, end: Vector2, age: float, duration: float) -> void:
 	if start.distance_squared_to(end) < 1.0:
@@ -91,13 +178,35 @@ func _draw() -> void:
 					_atlas(texture, ground, size, progress, 8, 4, Vector2(0.5, 0.73), fade)
 				"formation_seal":
 					_atlas(EARTH_WARNING, ground, Vector2.ONE * radius * 1.8, 1.0, 4, 2, Vector2(0.5, 0.5), 0.62 * (1.0 - progress))
+				"lightning", "five_thunder":
+					if not effect.has("ground_position"):
+						continue
+					var impact_age := age - (STRIKE_CONTACT_TIME if bool(effect.get("sky_strike", false)) else 0.0)
+					if impact_age < 0.0 or impact_age >= 0.24:
+						continue
+					var foot: Vector2 = contact_position(effect.get("target_ref"), effect["ground_position"], true)
+					_atlas(THUNDER_GROUND, foot, Vector2(radius * 2.0, radius * 1.30), impact_age / 0.24, 8, 4, Vector2(0.5, 0.5), 1.0 - smoothstep(0.16, 0.24, impact_age))
 		else:
 			match kind:
 				"lightning_chain":
 					var start: Vector2 = effect.get("from", center)
 					var end: Vector2 = effect.get("to", center)
+					start = contact_position(effect.get("source_ref"), start)
+					end = contact_position(effect.get("target_ref"), end)
 					_draw_bolt(start, end, age, duration)
 				"lightning", "five_thunder", "cultivation_thunder", "thunder_seal":
+					if effect.has("sky_strike"):
+						center = contact_position(effect.get("target_ref"), center)
+						var sky := bool(effect["sky_strike"])
+						if sky:
+							_draw_sky_bolt(center, float(effect["sky_height"]), age, kind == "five_thunder")
+						var impact_age := age - (STRIKE_CONTACT_TIME if sky else 0.0)
+						if impact_age < 0.0:
+							continue
+						progress = clampf(impact_age / 0.24, 0.0, 1.0)
+						if impact_age >= 0.24:
+							continue
+						_draw_body_arcs(center, effect["body_size"], impact_age)
 					var size := radius * (2.2 if kind == "five_thunder" else 2.0)
 					if kind in ["cultivation_thunder", "thunder_seal"]:
 						size *= 0.72
