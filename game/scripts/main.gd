@@ -1437,21 +1437,20 @@ func _cast_wood_vines(target, damage: float, level: int, branch: String, evolved
 			break
 		targets.append(next_target)
 	var direction: Vector2 = (target.position - player.position).normalized()
-	var root_origin: Vector2 = player.position + direction * 28.0 + Vector2(0, 22)
+	var cast_origin: Vector2 = player.position + direction * 28.0 + Vector2(0, 22)
 	for i in range(targets.size()):
 		if wood_vines.size() >= WOOD_VFX_SCRIPT.MAX_VINES:
 			break
 		var enemy = targets[i]
-		var origin := root_origin + (direction.orthogonal() * 34.0 if i >= 2 else Vector2.ZERO)
 		var size: Vector2 = enemy._sprite_draw_size_for_kind(enemy.kind)
 		var foot: Vector2 = enemy.position + Vector2(0, size.y * 0.4)
 		var strength := damage * (1.0 if i == 0 else (0.65 if evolved else 0.58))
 		if branch == "guardian":
 			strength *= 1.25
-		var grow := clampf(origin.distance_to(foot) / 680.0, 0.14, 0.68)
+		var grow := WOOD_VFX_SCRIPT.GROW_TIME
 		var bound := 0.34 if enemy.is_boss else minf(0.92, 0.60 + float(level - 1) * 0.055)
-		wood_vines.append({"target": weakref(enemy), "origin": origin, "foot": foot, "size": size,
-			"age": -0.055 * float(i), "grow": grow, "bound": bound, "damage": strength,
+		wood_vines.append({"target": weakref(enemy), "cast_origin": cast_origin + (direction.orthogonal() * 34.0 if i >= 2 else Vector2.ZERO), "foot": foot, "size": size,
+			"age": -WOOD_VFX_SCRIPT.WINDUP_TIME - 0.055 * float(i), "grow": grow, "bound": bound, "damage": strength,
 			"drain": branch == "guardian", "evolved": evolved, "hit": false, "pulse": false,
 			"fade": 0.0, "seed": float(i) * 2.17 + direction.angle()})
 	if evolved and _artifact_level("body_jade") > 0:
@@ -1483,12 +1482,12 @@ func _tick_wood_vines(delta: float) -> void:
 		var bound := float(vine["bound"])
 		if float(vine["fade"]) > 0.0:
 			vine["fade"] = float(vine["fade"]) + delta
-		elif not is_instance_valid(enemy) or enemy.hp <= 0.0 or not enemies.has(enemy) or (not bool(vine["hit"]) and Vector2(vine["origin"]).distance_to(enemy.position) > AUTO_SKILL_PROJECTILE_MAX_RANGE):
+		elif not is_instance_valid(enemy) or enemy.hp <= 0.0 or not enemies.has(enemy) or (not bool(vine["hit"]) and Vector2(vine["cast_origin"]).distance_to(enemy.position) > AUTO_SKILL_PROJECTILE_MAX_RANGE):
 			vine["fade"] = maxf(0.001, delta)
 		else:
 			vine["age"] = age
 			var size: Vector2 = vine["size"]
-			vine["foot"] = enemy.position + Vector2(0, size.y * 0.4 - enemy.hop_height)
+			vine["foot"] = enemy.position + Vector2(0, size.y * 0.4)
 			if age >= grow and not bool(vine["hit"]):
 				vine["hit"] = true
 				_wood_damage(enemy, float(vine["damage"]) * 0.75, bool(vine["drain"]))

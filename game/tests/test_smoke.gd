@@ -71,17 +71,40 @@ func _test_wood_runtime() -> void:
 	_check(main.wood_vines.size() == 4 and main.projectiles.is_empty(), "万藤锁魂真实捕获四个不同目标")
 	var roots: Array[Vector2] = []
 	for vine in main.wood_vines:
-		var origin: Vector2 = vine["origin"]
-		if not roots.has(origin):
-			roots.append(origin)
-	_check(roots.size() == 2, "进阶藤蔓从两个独立萌芽点生长")
-	_check(main.wood_ground_vfx_layer.z_index < player.z_index and main.wood_bind_vfx_layer.z_index > player.z_index, "藤蔓地面与缠绕图层分离")
-	var path: PackedVector2Array = main.WOOD_VFX_SCRIPT.growth_path(Vector2.ZERO, Vector2(200, 20), 1.0, 1.2)
-	var maximum_bend := 0.0
-	for point in path:
-		maximum_bend = maxf(maximum_bend, absf(point.cross(Vector2(200, 20).normalized())))
-	_check(path[0].is_equal_approx(Vector2.ZERO) and path[-1].is_equal_approx(Vector2(200, 20)) and path.size() > 10 and maximum_bend > 5.0, "真实藤蔓曲线路径首尾精确且有自然弯曲")
-	for texture in [main.WOOD_VFX_SCRIPT.STRIP, main.WOOD_VFX_SCRIPT.SEED, main.WOOD_VFX_SCRIPT.LEAF, main.WOOD_VFX_SCRIPT.ICON]:
+		var foot: Vector2 = vine["foot"]
+		var enemy: Variant = vine["target"].get_ref()
+		_check(foot.is_equal_approx(enemy.position + Vector2(0, vine["size"].y * 0.4)), "每株枝条从独立目标脚下发芽")
+		if not roots.has(foot):
+			roots.append(foot)
+	_check(roots.size() == 4, "进阶四个目标拥有四个独立根点")
+	var player_pos: Vector2 = player.position
+	var target_pos: Vector2 = target.position
+	player.position += Vector2(-20, 10)
+	target.position += Vector2(13, -6)
+	target.hop_height = 20.0
+	main._tick_wood_vines(0.02)
+	_check(main.wood_vines[0]["foot"].is_equal_approx(roots[0] + Vector2(13, -6)), "枝条只跟随目标地面足点，不随施法者移动或跳跃离地")
+	player.position = player_pos
+	target.position = target_pos
+	target.hop_height = 0.0
+
+	_check(main.wood_ground_vfx_layer.z_index < player.z_index and main.wood_bind_vfx_layer.z_index > player.z_index, "木系枝条前后景分层")
+	var vfx = main.WOOD_VFX_SCRIPT
+	_check(vfx.visual_weights(-0.01, 0.0, false) == Vector4.ZERO, "起手预备期不绘制地面长藤")
+	_check(vfx.visual_weights(0.05, 0.0, false) == Vector4(1, 0, 0, 0), "萌芽阶段")
+	_check(vfx.visual_weights(0.2, 0.0, false).is_equal_approx(Vector4(0, 1, 0, 0)), "生长阶段")
+	_check(vfx.visual_weights(0.3, 0.0, true) == Vector4(0, 0, 1, 0), "命中成熟阶段")
+	_check(vfx.visual_weights(0.4, 0.12, true) == Vector4(0, 0, 0, 1), "命中后枯萎阶段")
+	_check(vfx.visual_weights(0.05, 0.12, false) == Vector4(1, 0, 0, 0), "提前取消只淡出萌芽而非突然长成枯枝")
+	var foot := Vector2(200, 100)
+	for age in [0.0, 0.05, 0.2, 0.3, 0.7]:
+		var rect: Rect2 = vfx.branch_rect(foot, Vector2(56, 76), age, 0.0, false)
+		_check((rect.position + rect.size * vfx.FOOT_PIVOT).is_equal_approx(foot) and rect.size.x < 90.0, "枝条始终固定于目标足底且限制为局部特效")
+	var basic_rect: Rect2 = vfx.branch_rect(foot, Vector2(56, 76), 0.4, 0.0, false)
+	var evolved_rect: Rect2 = vfx.branch_rect(foot, Vector2(56, 76), 0.4, 0.0, true)
+	_check(evolved_rect.size.x > basic_rect.size.x and evolved_rect.size.y > basic_rect.size.y, "进阶枝条轮廓更强但仍局限于目标脚下")
+	_check(vfx.frame_region(2, true).position == Vector2(384, 0) and vfx.frame_region(2, false).position == Vector2(384, 192), "成熟枝条前后层使用不同帧")
+	for texture in [vfx.BRANCH_ATLAS, vfx.LEAF, vfx.ICON]:
 		var image: Image = texture.get_image()
 		_check(not image.is_empty() and image.detect_alpha() != Image.ALPHA_NONE, "木系正式组件具备有效透明通道")
 	# Exercise the real draw callbacks during growth, bind, tightening and fading.
@@ -1359,12 +1382,14 @@ func _test_combat_visuals(main: Variant) -> void:
 	main._cast_auto_skill("peachwood_sword", temp_enemy)
 	_check(main.wood_vines.size() == 2 and main.projectiles.is_empty(), "蔓生只生成两条独立追踪藤蔓，不生成飞剑")
 	_check(temp_enemy.hp == temp_enemy.max_hp and splash_enemy.hp == splash_enemy.max_hp, "青藤生长期间不提前结算伤害")
-	var origin: Vector2 = main.wood_vines[0]["origin"]
+	var cast_origin: Vector2 = main.wood_vines[0]["cast_origin"]
 	var old_foot: Vector2 = main.wood_vines[0]["foot"]
 	temp_enemy.position += Vector2(12, 15)
 	main._tick_wood_vines(0.05)
-	_check(main.wood_vines[0]["origin"] == origin and main.wood_vines[0]["foot"] != old_foot, "藤根固定并追踪移动目标")
-	main._tick_wood_vines(0.3)
+	_check(main.wood_vines[0]["cast_origin"] == cast_origin and main.wood_vines[0]["foot"].is_equal_approx(old_foot + Vector2(12, 15)), "目标脚下根点追踪移动目标，施法原点仅用于范围检查")
+	main._tick_wood_vines(0.35)
+	_check(temp_enemy.hp == temp_enemy.max_hp and splash_enemy.hp == splash_enemy.max_hp, "枝条成熟前不结算伤害")
+	main._tick_wood_vines(0.12)
 	_check(temp_enemy.hp < temp_enemy.max_hp and splash_enemy.hp < splash_enemy.max_hp, "蔓生触达两名不同敌人后分别伤害")
 	_check(temp_enemy.wood_bind_timer > 0.0 and temp_enemy.freeze_timer == 0.0, "青藤施加独立缚足状态，不借用冰冻状态")
 	var after_contact: float = temp_enemy.hp
