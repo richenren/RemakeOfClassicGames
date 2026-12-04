@@ -6,13 +6,13 @@ const PROJECTILE_SCRIPT = preload("res://scripts/projectile.gd")
 const XP_ORB_SCRIPT = preload("res://scripts/xp_orb.gd")
 const HUD_SCRIPT = preload("res://scripts/hud.gd")
 const GRAVEYARD_BACKGROUND: Texture2D = preload("res://assets/sprites/graveyard_background.svg")
-const FIRE_FIELD_TEXTURE: Texture2D = preload("res://assets/sprites/fire_field_prototype.png")
 # Isolated contact animations render above actors; other elements keep their existing layer.
 const METAL_VFX_SCRIPT = preload("res://scripts/metal_vfx.gd")
 const EARTH_THUNDER_VFX_SCRIPT = preload("res://scripts/earth_thunder_vfx.gd")
-# Sixteen 160x128 frames from the approved artwork. The ground silhouette, alpha and palette stay stable.
-const FIRE_FIELD_ANIMATION: Texture2D = preload("res://assets/sprites/fire_field_animation_sheet.png")
-const FIRE_FIELD_ANIMATION_FRAME_SIZE := Vector2(160.0, 128.0)
+const FIRE_WATER_VFX_SCRIPT = preload("res://scripts/fire_water_vfx.gd")
+# Sixteen newly painted, transparent 192x192 frames, retaining the previous playback rate.
+const FIRE_FIELD_ANIMATION: Texture2D = preload("res://assets/sprites/fire_field_frames_v2.png")
+const FIRE_FIELD_ANIMATION_FRAME_SIZE := Vector2(192.0, 192.0)
 const FIRE_FIELD_ANIMATION_FRAME_COUNT := 16
 const FIRE_FIELD_ANIMATION_FPS := 12.0
 
@@ -29,6 +29,8 @@ var gameplay_camera: Camera2D
 var metal_vfx_layer: Node2D
 var earth_ground_vfx_layer: Node2D
 var earth_thunder_hit_vfx_layer: Node2D
+var fire_water_ground_vfx_layer: Node2D
+var fire_water_hit_vfx_layer: Node2D
 var enemies: Array = []
 var projectiles: Array = []
 var xp_orbs: Array = []
@@ -167,6 +169,17 @@ func _ready() -> void:
 	earth_thunder_hit_vfx_layer.main_ref = self
 	earth_thunder_hit_vfx_layer.z_index = 33
 	add_child(earth_thunder_hit_vfx_layer)
+	fire_water_ground_vfx_layer = FIRE_WATER_VFX_SCRIPT.new()
+	fire_water_ground_vfx_layer.name = "FireWaterGroundVFX"
+	fire_water_ground_vfx_layer.main_ref = self
+	fire_water_ground_vfx_layer.ground_layer = true
+	fire_water_ground_vfx_layer.z_index = 11
+	add_child(fire_water_ground_vfx_layer)
+	fire_water_hit_vfx_layer = FIRE_WATER_VFX_SCRIPT.new()
+	fire_water_hit_vfx_layer.name = "FireWaterHitVFX"
+	fire_water_hit_vfx_layer.main_ref = self
+	fire_water_hit_vfx_layer.z_index = 34
+	add_child(fire_water_hit_vfx_layer)
 
 	# Create the screen-space UI and opening wave before activating the camera.
 	# This keeps the game playable even if a camera API behaves differently on a local engine build.
@@ -1292,7 +1305,7 @@ func _spawn_skill_projectile(target, skill_id: String, damage: float):
 	var direction: Vector2 = (target.position - player.position).normalized()
 	player.facing = direction
 	projectile.position = player.position + direction * 18.0
-	if skill_id == "copper_coin_sword" and direction.length_squared() > 0.001:
+	if skill_id in ["copper_coin_sword", "fire_talisman", "water_array"] and direction.length_squared() > 0.001:
 		projectile.rotation = direction.angle() + PI * 0.5
 	projectile.max_travel_distance = AUTO_SKILL_PROJECTILE_MAX_RANGE
 	add_child(projectile)
@@ -1548,14 +1561,14 @@ func _resolve_projectile_hit(projectile) -> void:
 						continue
 					if splash_target.position.distance_to(target.position) <= splash_radius:
 						splash_target.take_damage(damage * float(projectile.splash_damage_ratio))
-				_spawn_skill_effect("fire", target.position, splash_radius, 0.3)
+				_spawn_skill_effect("fire", _metal_hit_center(target), splash_radius, 0.3)
 				if branch == "flame":
 					target.apply_burn(2.8 + 0.2 * float(_cultivation_level("fire")), 2.8 + float(skill_data.get("level", 1)) * 0.55 + 0.35 * float(_cultivation_level("fire")))
 				else:
 					target.apply_burn(1.35 + 0.15 * float(_cultivation_level("fire")), 1.7 + 0.3 * float(_cultivation_level("fire")))
 			if evolved == "heavenfire_array":
 				_spawn_fire_zone(target.position, int(skill_data.get("level", 5)), true)
-				_spawn_skill_effect("heavenfire_impact", target.position, splash_radius, 0.36)
+				_spawn_skill_effect("heavenfire_impact", _metal_hit_center(target), splash_radius, 0.36)
 				if _artifact_level("talisman_scroll") > 0:
 					_spawn_skill_effect("talisman_seal", target.position, splash_radius * 0.72, 0.32)
 			if _cultivation_level("fire") > 0:
@@ -1664,6 +1677,7 @@ func _spawn_chain_effect(start_position: Vector2, end_position: Vector2, duratio
 	_queue_element_vfx_redraw()
 
 func _tick_fire_zones(delta: float) -> void:
+	var had_fire_zones := not fire_zones.is_empty()
 	if skills.has("fire_talisman"):
 		fire_zone_timer -= delta
 		if fire_zone_timer <= 0.0:
@@ -1695,7 +1709,7 @@ func _tick_fire_zones(delta: float) -> void:
 					enemy.apply_burn(0.7, tick_damage * 0.3)
 			zone["tick_timer"] = 0.5
 		fire_zones[i] = zone
-	if not fire_zones.is_empty():
+	if had_fire_zones or not fire_zones.is_empty():
 		queue_redraw()
 
 
@@ -1736,7 +1750,7 @@ func _tick_skill_effects(delta: float) -> void:
 
 
 func _queue_element_vfx_redraw() -> void:
-	for layer in [metal_vfx_layer, earth_ground_vfx_layer, earth_thunder_hit_vfx_layer]:
+	for layer in [metal_vfx_layer, earth_ground_vfx_layer, earth_thunder_hit_vfx_layer, fire_water_ground_vfx_layer, fire_water_hit_vfx_layer]:
 		if is_instance_valid(layer):
 			layer.queue_redraw()
 
@@ -1750,46 +1764,6 @@ func _draw_skill_effects() -> void:
 		var radius := float(effect.get("radius", 32.0)) * (0.82 + progress * 0.18)
 		var kind := str(effect.get("kind", ""))
 		match kind:
-			"water":
-				_draw_water_formation_effect(center, radius, life, progress, false)
-			"ice":
-				_draw_water_formation_effect(center, radius, life, progress, true)
-			"water_splash":
-				_draw_water_splash(center, radius, life, progress, false)
-			"ice_splash":
-				_draw_water_splash(center, radius, life, progress, true)
-			"water_field", "ice_field":
-				_draw_water_field(center, radius, life, progress, kind == "ice_field")
-			"steam":
-				draw_circle(center, radius * (0.65 + progress * 0.35), Color(0.82, 0.83, 0.76, life * 0.16))
-				draw_arc(center, radius, 0.0, TAU, 40, Color(0.8, 0.82, 0.78, life * 0.4), 1.5)
-			"fire":
-				var burst_radius := radius * (0.25 + progress * 1.0)
-				draw_circle(center, burst_radius * 0.62, Color(0.94, 0.24, 0.06, life * 0.3))
-				draw_arc(center, burst_radius, 0.0, TAU, 36, Color(1.0, 0.48, 0.14, life * 0.78), 2.6)
-				for i in range(7):
-					var angle := TAU * float(i) / 7.0 + progress * 0.42
-					var direction := Vector2(cos(angle), sin(angle))
-					var tangent := Vector2(-direction.y, direction.x)
-					var inner := radius * (0.12 + progress * 0.12)
-					var outer := radius * (0.45 + progress * 0.68)
-					draw_line(center + direction * inner, center + direction * outer, Color(1.0, 0.72, 0.32, life), 2.2, true)
-					var flame_base := center + direction * burst_radius * 0.42
-					var flame_tip := center + direction * (burst_radius * 0.42 + radius * (0.14 + 0.12 * sin(progress * 12.0 + float(i))))
-					draw_colored_polygon(PackedVector2Array([flame_base - tangent * 4.0, flame_tip, flame_base + tangent * 4.0]), Color(1.0, 0.34, 0.06, life * 0.82))
-					draw_line(flame_base, flame_tip, Color(1.0, 0.84, 0.42, life * 0.88), 1.4, true)
-			"heavenfire_impact":
-				var flame_radius := radius * (0.3 + progress * 0.7)
-				draw_circle(center, flame_radius * 0.52, Color(0.8, 0.12, 0.025, life * 0.26))
-				draw_arc(center, flame_radius * 0.88, 0.0, TAU, 48, Color(1.0, 0.42, 0.08, life * 0.9), 3.0)
-				for i in range(9):
-					var angle := TAU * float(i) / 9.0 + progress * 0.25
-					var direction := Vector2(cos(angle), sin(angle))
-					var tangent := Vector2(-direction.y, direction.x)
-					var base := center + direction * flame_radius * 0.42
-					var tip := center + direction * flame_radius * (0.78 + 0.14 * sin(elapsed_seconds * 8.0 + float(i)))
-					draw_colored_polygon(PackedVector2Array([base - tangent * 4.0, tip, base + tangent * 4.0]), Color(1.0, 0.34, 0.04, life * 0.78))
-					draw_line(base, tip, Color(1.0, 0.84, 0.42, life * 0.9), 1.5, true)
 			"hit":
 				draw_circle(center, radius * (0.25 + progress * 0.45), Color(1.0, 0.88, 0.62, life * 0.35))
 				draw_arc(center, radius * (0.35 + progress * 0.55), 0.0, TAU, 24, Color(1.0, 0.78, 0.45, life * 0.75), 1.6)
@@ -1838,9 +1812,9 @@ func _draw_skill_effects() -> void:
 				elif kind == "wood_chain":
 					draw_line(chain_start, chain_end, Color(0.14, 0.52, 0.29, life * 0.78), 4.0, true)
 					draw_line(chain_start, chain_end, Color(0.72, 0.96, 0.61, life), 1.4, true)
-			"talisman_seal", "sword_manual", "body_jade", "cold_relic":
+			"sword_manual", "body_jade":
 				_draw_artifact_sigil(center, radius, life, kind)
-			"cultivation_metal", "cultivation_wood", "cultivation_water", "cultivation_fire":
+			"cultivation_metal", "cultivation_wood":
 				_draw_cultivation_feedback(center, radius, life, kind.trim_prefix("cultivation_"))
 			"control":
 				_draw_support_array(center, radius, life, progress)
@@ -1857,24 +1831,12 @@ func _draw_artifact_sigil(center: Vector2, radius: float, life: float, kind: Str
 		points.append(center + Vector2(cos(angle), sin(angle)) * radius * 0.48)
 	draw_polyline(points, gold, 1.2, true)
 	match kind:
-		"talisman_seal":
-			draw_rect(Rect2(center + Vector2(-radius * 0.15, -radius * 0.42), Vector2(radius * 0.3, radius * 0.84)), gold, false, 1.8)
-			draw_line(center + Vector2(0.0, -radius * 0.3), center + Vector2(0.0, radius * 0.3), pale, 1.5, true)
-			draw_line(center + Vector2(-radius * 0.1, -radius * 0.05), center + Vector2(radius * 0.1, radius * 0.08), pale, 1.2, true)
 		"sword_manual":
 			draw_line(center + Vector2(-radius * 0.42, radius * 0.28), center + Vector2(radius * 0.38, -radius * 0.4), pale, 3.0, true)
 			draw_line(center + Vector2(-radius * 0.1, radius * 0.42), center + Vector2(radius * 0.46, -radius * 0.12), gold, 1.8, true)
 		"body_jade":
 			draw_colored_polygon(PackedVector2Array([center + Vector2(0.0, -radius * 0.42), center + Vector2(radius * 0.28, 0.0), center + Vector2(0.0, radius * 0.42), center + Vector2(-radius * 0.28, 0.0)]), Color(0.3, 0.72, 0.43, life * 0.26))
 			draw_polyline(PackedVector2Array([center + Vector2(0.0, -radius * 0.42), center + Vector2(radius * 0.28, 0.0), center + Vector2(0.0, radius * 0.42), center + Vector2(-radius * 0.28, 0.0), center + Vector2(0.0, -radius * 0.42)]), Color(0.67, 0.95, 0.62, life * 0.92), 1.8, true)
-		"cold_relic":
-			for i in range(6):
-				var angle := TAU * float(i) / 6.0
-				var direction := Vector2(cos(angle), sin(angle))
-				draw_line(center + direction * radius * 0.12, center + direction * radius * 0.44, pale, 1.5, true)
-				var tip := center + direction * radius * 0.5
-				var tangent := Vector2(-direction.y, direction.x)
-				draw_colored_polygon(PackedVector2Array([tip, tip - direction * 6.0 + tangent * 2.5, tip - direction * 6.0 - tangent * 2.5]), Color(0.65, 0.9, 1.0, life * 0.9))
 
 
 func _draw_cultivation_feedback(center: Vector2, radius: float, life: float, element_id: String) -> void:
@@ -1889,195 +1851,7 @@ func _draw_cultivation_feedback(center: Vector2, radius: float, life: float, ele
 				var tangent := Vector2(-direction.y, direction.x)
 				var leaf_center := center + direction * radius * 0.48
 				draw_colored_polygon(PackedVector2Array([leaf_center - tangent * 3.0, leaf_center + direction * 7.0, leaf_center + tangent * 3.0]), Color(0.38, 0.86, 0.47, life * 0.84))
-		"water":
-			draw_arc(center, radius * 0.68, 0.0, TAU, 32, Color(0.34, 0.82, 1.0, life * 0.78), 1.8)
-			for i in range(4):
-				var angle := TAU * float(i) / 4.0 + elapsed_seconds * 0.7
-				draw_circle(center + Vector2(cos(angle), sin(angle)) * radius * 0.45, 1.8, Color(0.82, 0.97, 1.0, life * 0.9))
-		"fire":
-			for i in range(5):
-				var angle := TAU * float(i) / 5.0 + elapsed_seconds * 0.4
-				var direction := Vector2(cos(angle), sin(angle))
-				draw_line(center + direction * radius * 0.18, center + direction * radius * 0.58, Color(1.0, 0.52, 0.16, life * 0.9), 1.8, true)
 
-
-
-func _draw_water_splash(center: Vector2, radius: float, life: float, progress: float, frozen: bool) -> void:
-	# A low, connected splash spreads unevenly; avoid a perfect ring and evenly spaced droplets.
-	var pale := Color(0.84, 0.97, 1.0, life * 0.92)
-	var burst_radius := radius * (0.22 + progress * 0.78)
-	var pool_outline := PackedVector2Array()
-	for point_index in range(49):
-		var angle := TAU * float(point_index) / 48.0
-		var edge_wave := 1.0 + 0.052 * sin(angle * 3.0 + progress * 3.2) + 0.026 * sin(angle * 6.0 - progress * 2.1)
-		var x_scale := 1.0 + 0.018 * sin(angle * 2.0 + progress)
-		var y_scale := 1.0 + 0.025 * cos(angle * 4.0 - progress * 1.3)
-		pool_outline.append(center + Vector2(cos(angle) * burst_radius * 0.78 * edge_wave * x_scale, sin(angle) * burst_radius * 0.43 * edge_wave * y_scale))
-	pool_outline.append(pool_outline[0])
-	var inner_outline := PackedVector2Array()
-	for point in pool_outline:
-		inner_outline.append(center + (point - center) * 0.78 + Vector2(-2.0, -1.0))
-	draw_colored_polygon(pool_outline, Color(0.012, 0.15, 0.23, life * 0.3))
-	draw_colored_polygon(inner_outline, Color(0.045, 0.38, 0.52, life * 0.24))
-
-	# Broken, offset wave fronts spread in different directions instead of forming concentric rings.
-	var wave_centers := PackedVector2Array([Vector2(-0.2, -0.08), Vector2(0.24, 0.18)])
-	for wave_index in range(wave_centers.size()):
-		var wave_center := center + Vector2(wave_centers[wave_index].x * burst_radius * 0.62, wave_centers[wave_index].y * burst_radius * 0.42)
-		var wave_radius := burst_radius * (0.22 + progress * 0.24 + float(wave_index) * 0.12)
-		var start_angle := -PI * (0.58 if wave_index == 0 else 0.18) + progress * 0.22
-		var arc_span := PI * (0.72 if wave_index == 0 else 0.94)
-		var wave_points := PackedVector2Array()
-		for step in range(23):
-			var t := float(step) / 22.0
-			var angle := start_angle + t * arc_span
-			var wobble := sin(angle * 2.7 + elapsed_seconds * 2.0 + float(wave_index)) * 1.5
-			wave_points.append(wave_center + Vector2(cos(angle) * (wave_radius + wobble), sin(angle) * (wave_radius * 0.42 + wobble * 0.34)))
-		draw_polyline(wave_points, Color(0.52, 0.88, 1.0, life * (0.42 if wave_index == 0 else 0.28)), 1.45 if wave_index == 0 else 1.0, true)
-
-	# Splash droplets are deliberately irregular in position and size, not placed on a circular clock face.
-	var drop_offsets := PackedVector2Array([
-		Vector2(-0.82, -0.28), Vector2(-0.48, 0.52), Vector2(-0.08, -0.76),
-		Vector2(0.36, 0.58), Vector2(0.78, -0.12), Vector2(0.28, -0.48)
-	])
-	for drop_index in range(drop_offsets.size()):
-		var offset := drop_offsets[drop_index]
-		var drift := sin(elapsed_seconds * 3.8 + float(drop_index) * 1.9) * 0.035
-		var drop_position := center + Vector2((offset.x + drift) * burst_radius * 0.86, offset.y * burst_radius * 0.48)
-		var drop_alpha := life * (0.7 + 0.2 * sin(elapsed_seconds * 4.0 + float(drop_index)))
-		draw_circle(drop_position, 1.0 + float(drop_index % 3) * 0.28, Color(pale.r, pale.g, pale.b, drop_alpha))
-		if frozen and drop_index % 2 == 0:
-			var direction := offset.normalized()
-			var tangent := Vector2(-direction.y, direction.x)
-			var tip := drop_position + direction * 5.5
-			draw_colored_polygon(PackedVector2Array([drop_position - tangent * 2.2, tip, drop_position + tangent * 2.2]), Color(0.65, 0.9, 1.0, life * 0.72))
-			draw_line(drop_position, tip, pale, 1.0, true)
-
-func _water_field_outline(center: Vector2, half_extents: Vector2, phase: float, inset: float = 0.0) -> PackedVector2Array:
-	# An asymmetric, softly undulating pond edge; no rounded-rectangle corners or regular tile geometry.
-	var points := PackedVector2Array()
-	var safe_extents := Vector2(maxf(2.0, half_extents.x - inset), maxf(2.0, half_extents.y - inset * 0.72))
-	for point_index in range(64):
-		var angle := TAU * float(point_index) / 64.0
-		var radial_wave := 1.0 + 0.048 * sin(angle * 3.0 + phase * 0.38) + 0.028 * sin(angle * 5.0 - phase * 0.26) + 0.014 * sin(angle * 8.0 + phase * 0.22)
-		var asym_x := 1.0 + 0.018 * sin(angle * 2.0 + phase * 0.17)
-		var asym_y := 1.0 + 0.018 * cos(angle * 3.0 - phase * 0.19)
-		points.append(center + Vector2(cos(angle) * safe_extents.x * radial_wave * asym_x, sin(angle) * safe_extents.y * radial_wave * asym_y))
-	return points
-
-func _draw_water_field(center: Vector2, radius: float, life: float, progress: float, frozen: bool) -> void:
-	# A shallow organic pool with blended depth, broken currents and partial ripples.
-	var fade := clampf(life * 1.4, 0.0, 1.0)
-	var phase := elapsed_seconds * 0.58 + progress * 0.32
-	var half_extents := Vector2(clampf(radius * 1.34, 96.0, 126.0), clampf(radius * 0.58, 44.0, 56.0))
-	var shadow := _water_field_outline(center + Vector2(0.0, 4.0), half_extents + Vector2(8.0, 6.0), phase)
-	draw_colored_polygon(shadow, Color(0.003, 0.022, 0.034, fade * 0.34))
-	var outer_water := _water_field_outline(center, half_extents + Vector2(3.0, 2.0), phase + 0.12)
-	draw_colored_polygon(outer_water, Color(0.008, 0.12, 0.19, fade * 0.48))
-	var pool := _water_field_outline(center + Vector2(0.0, -1.0), half_extents, phase + 0.28)
-	draw_colored_polygon(pool, Color(0.025, 0.27, 0.38, fade * 0.56))
-	var inner_surface := _water_field_outline(center + Vector2(-3.0, -3.0), Vector2(half_extents.x * 0.82, half_extents.y * 0.76), phase + 0.72, 1.5)
-	draw_colored_polygon(inner_surface, Color(0.075, 0.42, 0.52, fade * 0.3))
-	var soft_highlight := _water_field_outline(center + Vector2(-9.0, -5.0), Vector2(half_extents.x * 0.54, half_extents.y * 0.48), phase + 1.05, 1.0)
-	draw_colored_polygon(soft_highlight, Color(0.19, 0.62, 0.7, fade * 0.1))
-
-	# Three curved currents of different lengths and directions make the surface feel connected and flowing.
-	var current_paths := [
-		PackedVector2Array([Vector2(-0.82, -0.12), Vector2(-0.48, -0.42), Vector2(-0.12, 0.2), Vector2(0.2, 0.02)]),
-		PackedVector2Array([Vector2(-0.54, 0.48), Vector2(-0.2, 0.18), Vector2(0.18, 0.62), Vector2(0.58, 0.26)]),
-		PackedVector2Array([Vector2(0.12, -0.58), Vector2(0.36, -0.24), Vector2(0.62, -0.58), Vector2(0.84, -0.22)])
-	]
-	for path_index in range(current_paths.size()):
-		var controls: PackedVector2Array = current_paths[path_index]
-		var current_points := PackedVector2Array()
-		for step in range(27):
-			var t := float(step) / 26.0
-			var inverse_t := 1.0 - t
-			var local_point := controls[0] * (inverse_t * inverse_t * inverse_t) + controls[1] * (3.0 * inverse_t * inverse_t * t) + controls[2] * (3.0 * inverse_t * t * t) + controls[3] * (t * t * t)
-			local_point.y += sin(t * TAU + phase + float(path_index) * 1.4) * 0.018
-			current_points.append(center + Vector2(local_point.x * half_extents.x, local_point.y * half_extents.y))
-		draw_polyline(current_points, Color(0.42, 0.82, 0.92, fade * 0.2), 1.0, true)
-
-	# Partial, offset ripples replace repeated concentric ellipses.
-	var ripple_centers := PackedVector2Array([Vector2(-0.48, -0.1), Vector2(0.14, 0.34), Vector2(0.56, -0.26), Vector2(-0.12, -0.48)])
-	for ripple_index in range(ripple_centers.size()):
-		var ripple_center := center + Vector2(ripple_centers[ripple_index].x * half_extents.x, ripple_centers[ripple_index].y * half_extents.y)
-		var pulse := sin(elapsed_seconds * 1.8 + float(ripple_index) * 1.63 + progress)
-		var ripple_radius := 7.0 + float(ripple_index % 3) * 2.2 + pulse * 1.2
-		var start_angle := -PI * 0.42 + float(ripple_index) * 0.71
-		var arc_span := PI * (0.62 + 0.12 * sin(float(ripple_index) + phase))
-		var ripple_points := PackedVector2Array()
-		for step in range(17):
-			var t := float(step) / 16.0
-			var angle := start_angle + t * arc_span
-			var wobble := sin(angle * 2.2 + phase + float(ripple_index)) * 0.9
-			ripple_points.append(ripple_center + Vector2(cos(angle) * (ripple_radius + wobble), sin(angle) * (ripple_radius * 0.42 + wobble * 0.3)))
-		draw_polyline(ripple_points, Color(0.65, 0.92, 1.0, fade * 0.28), 1.0, true)
-
-	# Short moving glints catch the light without looking like regularly spaced beads.
-	var glint_offsets := PackedVector2Array([Vector2(-0.34, -0.3), Vector2(0.22, -0.12), Vector2(0.52, 0.22), Vector2(-0.12, 0.52), Vector2(-0.62, 0.2)])
-	for glint_index in range(glint_offsets.size()):
-		var glint_phase := elapsed_seconds * 1.25 + float(glint_index) * 1.77
-		var glint_center := center + Vector2(glint_offsets[glint_index].x * half_extents.x, glint_offsets[glint_index].y * half_extents.y)
-		var glint_points := PackedVector2Array()
-		for step in range(5):
-			var t := float(step) / 4.0
-			var x := (t - 0.5) * (4.0 + 2.0 * (0.5 + 0.5 * sin(glint_phase)))
-			var y := sin(t * PI) * 0.8 + sin(glint_phase) * 0.25
-			glint_points.append(glint_center + Vector2(x, y))
-		draw_polyline(glint_points, Color(0.78, 0.96, 1.0, fade * 0.36), 0.9, true)
-
-	if frozen:
-		var ice_offsets := PackedVector2Array([Vector2(-0.82, -0.34), Vector2(-0.36, 0.76), Vector2(0.42, -0.74), Vector2(0.84, 0.2)])
-		for ice_index in range(ice_offsets.size()):
-			var offset := ice_offsets[ice_index]
-			var outward := Vector2(offset.x, offset.y * 0.9).normalized()
-			var tangent := Vector2(-outward.y, outward.x)
-			var crystal_base := center + Vector2(offset.x * half_extents.x, offset.y * half_extents.y)
-			var crystal_tip := crystal_base + outward * (9.0 + 2.0 * sin(elapsed_seconds * 3.0 + float(ice_index)))
-			var crystal := PackedVector2Array([crystal_base - tangent * 3.2, crystal_tip, crystal_base + tangent * 3.2])
-			draw_colored_polygon(crystal, Color(0.68, 0.9, 1.0, fade * 0.7))
-			draw_line(crystal_base, crystal_tip, Color(0.92, 0.98, 1.0, fade * 0.88), 1.15, true)
-
-func _draw_water_formation_effect(center: Vector2, radius: float, life: float, progress: float, frozen: bool) -> void:
-	var cyan := Color(0.32, 0.82, 1.0, life * 0.82)
-	var pale := Color(0.78, 0.95, 1.0, life * 0.92)
-	var deep := Color(0.04, 0.22, 0.38, life * 0.2)
-	var spin := elapsed_seconds * (-1.15 if frozen else 0.9)
-	draw_circle(center, radius * (0.68 + progress * 0.08), deep)
-	for ring_index in range(3):
-		var ring_radius := radius * (0.96 - float(ring_index) * 0.22)
-		var ring_spin := spin * (1.0 if ring_index % 2 == 0 else -0.72)
-		draw_arc(center, ring_radius, ring_spin, ring_spin + TAU * 0.86, 72, cyan if ring_index == 0 else Color(0.48, 0.82, 1.0, life * 0.56), 2.8 if ring_index == 0 else 1.5)
-	for i in range(12):
-		var angle := TAU * float(i) / 12.0 + spin * 0.42
-		var direction := Vector2(cos(angle), sin(angle))
-		draw_line(center + direction * radius * 0.76, center + direction * radius * (0.93 if frozen else 0.88), pale, 1.7 if frozen else 1.2, true)
-		draw_circle(center + direction * radius * 0.95, 1.6 if frozen else 1.2, cyan)
-	for arm in range(2):
-		var points := PackedVector2Array()
-		for step in range(28):
-			var t := float(step) / 27.0
-			var angle := spin + float(arm) * PI + t * TAU * 1.55
-			var spiral_radius := radius * (0.12 + t * 0.64)
-			points.append(center + Vector2(cos(angle), sin(angle)) * spiral_radius)
-		draw_polyline(points, Color(0.48, 0.84, 1.0, life * 0.72), 2.4 if frozen else 1.8, true)
-	if frozen:
-		for i in range(8):
-			var angle := TAU * float(i) / 8.0 + progress * 0.24
-			var direction := Vector2(cos(angle), sin(angle))
-			var tangent := Vector2(-direction.y, direction.x)
-			var base := center + direction * radius * 0.78
-			var tip := center + direction * radius * (1.02 + 0.04 * sin(elapsed_seconds * 4.0 + float(i)))
-			draw_colored_polygon(PackedVector2Array([base - tangent * 4.0, tip, base + tangent * 4.0]), Color(0.66, 0.9, 1.0, life * 0.8))
-			draw_line(base, tip, pale, 1.2, true)
-	var core_radius := maxf(5.0, radius * 0.12)
-	draw_circle(center, core_radius, Color(0.04, 0.13, 0.23, life * 0.92))
-	draw_arc(center, core_radius, 0.0, TAU, 36, pale, 1.5)
-	draw_circle(center + Vector2(0.0, -core_radius * 0.42), core_radius * 0.42, pale)
-	draw_circle(center + Vector2(0.0, core_radius * 0.42), core_radius * 0.42, Color(0.04, 0.13, 0.23, life * 0.95))
-	draw_circle(center + Vector2(0.0, -core_radius * 0.42), core_radius * 0.12, Color(0.04, 0.13, 0.23, life))
-	draw_circle(center + Vector2(0.0, core_radius * 0.42), core_radius * 0.12, pale)
 
 
 func _draw_support_array(center: Vector2, radius: float, life: float, progress: float) -> void:
@@ -2106,9 +1880,9 @@ func _ground_effect_cells(_effect_kind: String) -> PackedVector2Array:
 
 
 func _fire_sprite_rect(center: Vector2, radius: float) -> Rect2:
-	# Keep the approved one-piece flame prototype centered on the original attack area.
-	var width := clampf(radius * 2.28, 160.0, 235.0)
-	var size := Vector2(width, width * 0.8)
+	# Painted connected fire patch scales with the original attack radius.
+	var width := radius * 2.45
+	var size := Vector2(width, width * 0.82)
 	return Rect2(center - size * 0.5, size)
 
 
@@ -2122,7 +1896,7 @@ func _fire_field_frame_index(zone: Dictionary) -> int:
 
 func _fire_field_frame_region(frame_index: int) -> Rect2:
 	return Rect2(
-		Vector2(float(frame_index) * FIRE_FIELD_ANIMATION_FRAME_SIZE.x, 0.0),
+		Vector2(frame_index % 4, floori(float(frame_index) / 4.0)) * FIRE_FIELD_ANIMATION_FRAME_SIZE,
 		FIRE_FIELD_ANIMATION_FRAME_SIZE
 	)
 
@@ -2131,15 +1905,14 @@ func _draw_fire_zones() -> void:
 	for zone in fire_zones:
 		var center: Vector2 = zone.get("position", Vector2.ZERO)
 		var radius := float(zone.get("radius", 78.0))
-		# Keep the approved silhouette and proportions; smoothly animate the internal bright flames.
-		# The entire effect fades as a unit during the last 0.15s, exactly as before.
+		# Painted flame tips roll continuously; retain the original final 0.15s fade.
 		var fade := clampf(float(zone.get("time", 0.0)) / 0.15, 0.0, 1.0)
 		var frame_index := _fire_field_frame_index(zone)
 		draw_texture_rect_region(
 			FIRE_FIELD_ANIMATION,
 			_fire_sprite_rect(center, radius),
 			_fire_field_frame_region(frame_index),
-			Color(1.0, 1.0, 1.0, fade)
+			Color(1.0, 1.0, 1.0, fade), false, true
 		)
 
 

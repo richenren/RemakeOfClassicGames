@@ -3,6 +3,8 @@ extends Node2D
 # Gold-school weapon art is an independent summoned coin-sword, not a paper talisman.
 const METAL_SWORD_TEXTURE: Texture2D = preload("res://assets/sprites/metal_coin_sword_v2.png")
 const METAL_SWORD_DRAW_SIZE := Vector2(24.0, 44.0)
+const FIRE_ORB_TEXTURE: Texture2D = preload("res://assets/sprites/fire_orb_v2.png")
+const WATER_ORB_TEXTURE: Texture2D = preload("res://assets/sprites/water_orb_v2.png")
 
 const PROJECTILE_HIT_RADIUS := 4.0
 const DEFAULT_MAX_TRAVEL_DISTANCE := 540.0
@@ -291,6 +293,16 @@ func _draw_metal_sword_trail() -> void:
 		draw_line(start, finish, Color("#fff0b5", 0.08 + strength * 0.56), 0.55 + strength * 0.85, true)
 
 
+func _draw_element_droplet_trail(primary: Color, core: Color) -> void:
+	for i in range(trail_history.size()):
+		var progress := float(i + 1) / float(trail_history.size() + 1)
+		var point := (trail_history[i] - position).rotated(-rotation)
+		var side := sin(float(i) * 2.7 + age * 18.0) * 3.0
+		point.x += side
+		draw_circle(point, 0.65 + progress * 1.45, Color(primary.r, primary.g, primary.b, progress * 0.43))
+		draw_circle(point, 0.45 + progress * 0.45, Color(core.r, core.g, core.b, progress * 0.68))
+
+
 func _draw() -> void:
 	var profile: Dictionary = visual_profile_for_skill(skill_id)
 	var primary: Color = profile["primary"]
@@ -307,27 +319,15 @@ func _draw() -> void:
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE * PROJECTILE_VISUAL_SCALE * skill_scale * pulse_scale)
 	if skill_id == "copper_coin_sword":
 		_draw_metal_sword_trail()
+	elif skill_id in ["fire_talisman", "water_array"]:
+		_draw_element_droplet_trail(primary, core)
 	else:
 		_draw_motion_trail(primary, core)
 	match skill_id:
 		"fire_talisman":
-			draw_line(Vector2(0.0, 7.0), Vector2(0.0, 23.0), Color(1.0, 0.28, 0.05, 0.66), 6.5, true)
-			draw_line(Vector2(-2.0, 10.0), Vector2(-7.0, 21.0), Color(1.0, 0.58, 0.12, 0.78), 2.8, true)
-			draw_line(Vector2(2.0, 9.0), Vector2(7.0, 19.0), Color(1.0, 0.44, 0.08, 0.68), 2.3, true)
-			draw_circle(Vector2.ZERO, 12.5, Color(primary.r, primary.g, primary.b, 0.30))
-			draw_circle(Vector2.ZERO, 9.5, primary)
-			draw_circle(Vector2(-1.6, -1.8), 5.5, core)
-			draw_arc(Vector2.ZERO, 10.0, -2.8, 1.1, 24, Color("#ffb64f"), 1.6, true)
-			draw_circle(Vector2(4.8, 4.5), 1.4, Color("#fff0bd"))
+			draw_texture_rect(FIRE_ORB_TEXTURE, Rect2(Vector2(-20, -17), Vector2(40, 46)), false)
 		"water_array":
-			draw_line(Vector2(-2.0, 8.0), Vector2(-6.0, 20.0), Color(0.23, 0.77, 1.0, 0.58), 2.6, true)
-			draw_line(Vector2(2.0, 8.0), Vector2(7.0, 18.0), Color(0.23, 0.77, 1.0, 0.52), 2.2, true)
-			draw_circle(Vector2.ZERO, 12.5, Color(primary.r, primary.g, primary.b, 0.26))
-			draw_circle(Vector2.ZERO, 9.4, Color(0.08, 0.48, 0.72, 0.96))
-			draw_arc(Vector2.ZERO, 9.4, 0.3, 4.8, 28, primary, 2.5, true)
-			draw_arc(Vector2(-1.0, -1.0), 6.0, 3.5, 5.7, 18, core, 2.0, true)
-			draw_circle(Vector2(-2.6, -3.0), 1.9, core)
-			draw_circle(Vector2(4.4, 3.2), 1.1, Color("#8cecff"))
+			draw_texture_rect(WATER_ORB_TEXTURE, Rect2(Vector2(-20, -17), Vector2(40, 46)), false)
 		"thunder_talisman", "five_thunder":
 			draw_circle(Vector2.ZERO, 9.0, Color(primary.r, primary.g, primary.b, 0.24))
 			draw_arc(Vector2.ZERO, 8.0, 0.0, TAU, 28, Color(primary.r, primary.g, primary.b, 0.9), 1.6, true)

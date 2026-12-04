@@ -281,6 +281,21 @@ func _test_sprite_assets(main: Variant) -> void:
 		_check(Rect2(Vector2.ZERO, metal_slash.get_size()).encloses(region) and frame_image.get_used_rect().has_area() and frame_image.get_pixel(0, 0).a <= 0.02, "金系第%d帧范围有效、非空且透明" % frame)
 	_check(main.METAL_VFX_SCRIPT.SECOND_STRIKE_DELAY > 0.0 and main.METAL_VFX_SCRIPT.SECOND_STRIKE_DELAY + main.METAL_VFX_SCRIPT.IMPACT_DURATION <= main.METAL_VFX_SCRIPT.EVOLVED_DURATION, "金锋剑阵两次斩光错峰且完整播放")
 	_check(gilded_sword.get_image().get_pixel(0, 0).a == 0.0, "铜钱剑透明边缘")
+	var fluid_vfx = main.FIRE_WATER_VFX_SCRIPT
+	for fluid_atlas in [fluid_vfx.FIRE_HIT, fluid_vfx.WATER_HIT, fluid_vfx.WATER_FIELD, fluid_vfx.ICE_FIELD, fluid_vfx.STEAM, fluid_vfx.ICE_STATUS, fluid_vfx.BURN_STATUS]:
+		var texture: Texture2D = fluid_atlas
+		var fluid_image := texture.get_image()
+		_check(texture.get_size() == Vector2(768, 384), "火水特效为统一8帧透明图集")
+		for frame in range(8):
+			var region: Rect2 = fluid_vfx.frame_region(frame)
+			var piece := fluid_image.get_region(Rect2i(region))
+			_check(Rect2(Vector2.ZERO, texture.get_size()).encloses(region) and piece.get_used_rect().has_area() and piece.get_pixel(0, 0).a <= 0.02, "火水图集第%d帧范围有效、非空、透明" % frame)
+	_check(fluid_vfx.frame_index(0.0) == 0 and fluid_vfx.frame_index(1.0) == 7 and fluid_vfx.status_frame(8.1 / 12.0) == 0, "非循环命中末帧及灼烧状态循环正确")
+	_check(main.fire_water_ground_vfx_layer.z_index < 20 and main.fire_water_hit_vfx_layer.z_index > 30, "水域位于演员下层且火水命中位于受击上层")
+	for orb in [PROJECTILE_SCRIPT.FIRE_ORB_TEXTURE, PROJECTILE_SCRIPT.WATER_ORB_TEXTURE]:
+		var orb_image: Image = orb.get_image()
+		_check(orb.get_size() == Vector2(192, 192) and orb_image.get_used_rect().has_area() and orb_image.get_pixel(0, 0).a == 0.0, "火球和水球采用独立透明绘画素材")
+
 	var terrain_vfx = main.EARTH_THUNDER_VFX_SCRIPT
 	var element_atlases: Array = [[terrain_vfx.EARTH_WARNING, 4, 2], [terrain_vfx.EARTH_SPIKE, 8, 4], [terrain_vfx.EARTH_SEAL, 8, 4], [terrain_vfx.EARTH_HIT, 8, 4], [terrain_vfx.THUNDER_HIT, 8, 4]]
 	for atlas_info in element_atlases:
@@ -1009,83 +1024,34 @@ func _test_combat_visuals(main: Variant) -> void:
 	main.fire_zones.clear()
 	main._tick_fire_zones(0.02)
 	_check(main.fire_zones.size() == 1, "火符按固定间隔自动生成持续火焰区域")
-	_check(main.has_method("_draw_fire_zones") and main.has_method("_draw_water_field"), "火场与寒潮水域使用独立的持续效果绘制器")
+	_check(main.has_method("_draw_fire_zones") and is_instance_valid(main.fire_water_ground_vfx_layer), "火场与寒潮水域拥有独立的持续效果绘制层")
 	var fire_cells: PackedVector2Array = main._ground_effect_cells("fire")
-	var fire_sprite: Texture2D = main.FIRE_FIELD_TEXTURE
 	var fire_sheet: Texture2D = main.FIRE_FIELD_ANIMATION
 	var world_fire_center := Vector2(420.0, 260.0)
 	var prototype_rect: Rect2 = main._fire_sprite_rect(world_fire_center, 78.0)
-	_check(fire_cells.is_empty() and fire_sprite != null and fire_sprite.get_size() == Vector2(160.0, 128.0), "保留已确认的单张火焰原型和形状，不回退到程序绘制")
-	_check(prototype_rect.has_point(world_fire_center) and prototype_rect.size.x > prototype_rect.size.y and prototype_rect.size.x > 170.0, "火焰原型以非零世界坐标居中，保持横向覆盖的整体火场")
-	_check(fire_sheet != null and fire_sheet.get_size() == Vector2(2560.0, 128.0) and main.FIRE_FIELD_ANIMATION_FRAME_COUNT == 16 and main.FIRE_FIELD_ANIMATION_FPS == 12.0, "火系16帧贴图正确导入，每帧160x128，以12FPS播放")
-	var frame_regions_valid := true
+	_check(fire_cells.is_empty() and fire_sheet != null, "新火场使用透明连续绘画贴图，不回退到程序绘制")
+	_check(prototype_rect.has_point(world_fire_center) and prototype_rect.size.x > prototype_rect.size.y and prototype_rect.size.x > 170.0, "火场在非零世界坐标保持横向覆盖")
+	_check(fire_sheet.get_size() == Vector2(768.0, 768.0) and main.FIRE_FIELD_ANIMATION_FRAME_COUNT == 16 and main.FIRE_FIELD_ANIMATION_FPS == 12.0, "火系重制为16帧192x192贴图，仍以12FPS播放")
+	var fire_animation_pixels: Image = fire_sheet.get_image()
+	var first_frame: Image = fire_animation_pixels.get_region(Rect2i(main._fire_field_frame_region(0)))
+	var changed_frames := 0
 	for frame_index in range(main.FIRE_FIELD_ANIMATION_FRAME_COUNT):
 		var region: Rect2 = main._fire_field_frame_region(frame_index)
-		frame_regions_valid = frame_regions_valid and region.position == Vector2(float(frame_index) * 160.0, 0.0) and region.size == Vector2(160.0, 128.0)
-	_check(frame_regions_valid, "16帧贴图区域连续且完全一致，不会出现火场缩放与错位")
+		var frame: Image = fire_animation_pixels.get_region(Rect2i(region))
+		_check(region.position == Vector2(frame_index % 4, floori(float(frame_index) / 4.0)) * 192 and region.size == Vector2(192, 192) and frame.get_used_rect().has_area(), "火场第%d帧区域有效且非空" % frame_index)
+		_check(frame.get_pixel(0, 0).a <= 0.02 and frame.get_pixel(191, 191).a <= 0.02, "火场第%d帧透明外边缘" % frame_index)
+		if frame.get_data() != first_frame.get_data():
+			changed_frames += 1
+	_check(changed_frames >= 12, "持续火场各帧自然变化，并非重复静态图")
 	var sample_fire: Dictionary = {"position": world_fire_center, "radius": 78.0, "duration": 3.0, "time": 3.0}
-	var sample_frame_0: int = main._fire_field_frame_index(sample_fire)
-	sample_fire["time"] = 3.0 - 4.1 / 12.0
-	var sample_frame_4: int = main._fire_field_frame_index(sample_fire)
-	sample_fire["time"] = 3.0 - 8.1 / 12.0
-	var sample_frame_8: int = main._fire_field_frame_index(sample_fire)
-	sample_fire["time"] = 3.0 - 15.1 / 12.0
-	var sample_frame_15: int = main._fire_field_frame_index(sample_fire)
-	sample_fire["time"] = 3.0 - 16.1 / 12.0
-	var sample_frame_loop: int = main._fire_field_frame_index(sample_fire)
-	_check(sample_frame_0 == 0 and sample_frame_4 == 4 and sample_frame_8 == 8 and sample_frame_15 == 15 and sample_frame_loop == 0, "火场16帧按12FPS持续循环，不会分阶段跳变")
-	# Validate that the new frames really change bright flame details, rather than duplicating a still image.
-	var fire_animation_pixels: Image = fire_sheet.get_image()
-	var fire_motion_samples := 0
-	var fire_sample_count := 0
-	var fire_alpha_stable := true
-	for sample_y in range(20, 108, 8):
-		for sample_x in range(24, 136, 8):
-			var pixel_a: Color = fire_animation_pixels.get_pixel(sample_x, sample_y)
-			var pixel_b: Color = fire_animation_pixels.get_pixel(sample_x + 640, sample_y)
-			if pixel_a.a > 0.5:
-				fire_sample_count += 1
-				var delta_color := absf(pixel_a.r - pixel_b.r) + absf(pixel_a.g - pixel_b.g) + absf(pixel_a.b - pixel_b.b)
-				if delta_color > 12.0 / 255.0:
-					fire_motion_samples += 1
-			if absf(pixel_a.a - pixel_b.a) > 2.0 / 255.0:
-				fire_alpha_stable = false
-	_check(fire_sample_count > 80 and fire_motion_samples > 20, "火焰内部亮部在不同帧中明显流动，而非单张静态贴图重复16次")
-	_check(fire_alpha_stable, "火场各帧的边缘透明度保持一致，避免焦黑外轮廓跳动")
-	var cleared_fire_shadow := true
-	var visible_fire_preserved := true
-	for shadow_frame in range(main.FIRE_FIELD_ANIMATION_FRAME_COUNT):
-		var frame_x := shadow_frame * 160
-		# The original art had an almost opaque brown matte at these points outside the flames.
-		# It must be transparent, otherwise it appears as a large dark oval around the fire.
-		cleared_fire_shadow = cleared_fire_shadow and fire_animation_pixels.get_pixel(frame_x + 20, 67).a < 0.06
-		cleared_fire_shadow = cleared_fire_shadow and fire_animation_pixels.get_pixel(frame_x + 140, 69).a < 0.06
-		# The actual orange and yellow flame body must remain opaque.
-		visible_fire_preserved = visible_fire_preserved and fire_animation_pixels.get_pixel(frame_x + 40, 75).a > 0.9
-		visible_fire_preserved = visible_fire_preserved and fire_animation_pixels.get_pixel(frame_x + 100, 100).a > 0.9
-	_check(cleared_fire_shadow, "火焰外侧的深褐色不透明阴影已去除，16帧均不会出现黑色外圈")
-	_check(visible_fire_preserved, "清理阴影时保留橙黄火焰本体的透明度与亮度")
+	var loop_valid := true
+	for frame_index in range(17):
+		sample_fire["time"] = 3.0 - (float(frame_index) + 0.1) / 12.0
+		loop_valid = loop_valid and main._fire_field_frame_index(sample_fire) == frame_index % 16
+	_check(loop_valid, "火场16帧按12FPS持续循环")
 	var water_cells: PackedVector2Array = main._ground_effect_cells("water")
-	var water_outline: PackedVector2Array = main._water_field_outline(Vector2.ZERO, Vector2(112.0, 48.0), 0.0)
-	var water_radius_min := 1.0e20
-	var water_radius_max := -1.0e20
-	for water_point in water_outline:
-		var normalized_radius := Vector2(water_point.x / 112.0, water_point.y / 48.0).length()
-		water_radius_min = minf(water_radius_min, normalized_radius)
-		water_radius_max = maxf(water_radius_max, normalized_radius)
-	var water_min_x := 1.0e20
-	var water_max_x := -1.0e20
-	var water_min_y := 1.0e20
-	var water_max_y := -1.0e20
-	for water_point in water_outline:
-		water_min_x = minf(water_min_x, water_point.x)
-		water_max_x = maxf(water_max_x, water_point.x)
-		water_min_y = minf(water_min_y, water_point.y)
-		water_max_y = maxf(water_max_y, water_point.y)
-	var water_width := water_max_x - water_min_x
-	var water_height := water_max_y - water_min_y
 	var earth_cells: PackedVector2Array = main._ground_effect_cells("earth")
-	_check(water_cells.is_empty() and water_outline.size() == 64 and water_width > water_height * 1.8 and water_radius_max - water_radius_min > 0.06, "水域使用横向舒展的自然不规则水面轮廓")
+	_check(water_cells.is_empty() and main.FIRE_WATER_VFX_SCRIPT.WATER_FIELD.get_size() == Vector2(768, 384), "水域替换为自然不规则透明水面图集")
 	_check(earth_cells.is_empty(), "土系地刺改用自然多裂纹与岩刺贴图，不使用平铺格子")
 	_check(main.AUTO_SKILL_DEFS.has("earth_formation") and main.AUTO_SKILL_DEFS["earth_formation"].get("name", "") == "地刺", "土系保留内部技能 ID 并将显示名称调整为地刺")
 	_check(main.has_method("_draw_support_array"), "通用辅助阵拥有独立的金色几何阵纹绘制器")

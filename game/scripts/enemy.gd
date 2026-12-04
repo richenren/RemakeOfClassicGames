@@ -1,5 +1,7 @@
 extends Node2D
 
+const FIRE_WATER_STATUS = preload("res://scripts/fire_water_vfx.gd")
+
 const BOSS_PHASE1_FRAMES: SpriteFrames = preload("res://assets/sprites/enemy_boss_phase1_frames.tres")
 const BOSS_PHASE2_FRAMES: SpriteFrames = preload("res://assets/sprites/enemy_boss_phase2_frames.tres")
 const ARMORED_FRAMES: SpriteFrames = preload("res://assets/sprites/enemy_armored_frames.tres")
@@ -512,21 +514,8 @@ func _draw() -> void:
 	elif kind == "armored":
 		draw_circle(Vector2(0.0, 12.0), 18.0, Color(0.45, 0.40, 0.29, 0.10))
 
-	if slow_timer > 0.0:
+	if slow_timer > 0.0 and wet_timer <= 0.0 and freeze_timer <= 0.0:
 		draw_arc(Vector2(0.0, 9.0), collision_radius + 6.0, 0.0, TAU, 36, Color(0.45, 0.74, 0.62, 0.72), 1.7)
-	if wet_timer > 0.0:
-		draw_arc(Vector2(0.0, 12.0), collision_radius + 4.0, PI * 0.1, PI * 0.9, 24, Color(0.35, 0.72, 0.88, 0.65), 1.6)
-	if freeze_timer > 0.0:
-		var freeze_alpha := clampf(freeze_timer * 1.8, 0.25, 0.8)
-		draw_arc(Vector2(0.0, 10.0), collision_radius + 7.0, 0.0, TAU, 32, Color(0.65, 0.9, 1.0, freeze_alpha), 2.0)
-		for shard in range(4):
-			var shard_angle := TAU * float(shard) / 4.0 + animation_time * 0.5
-			var shard_direction := Vector2(cos(shard_angle), sin(shard_angle))
-			var shard_center := shard_direction * (collision_radius + 5.0)
-			var shard_tangent := Vector2(-shard_direction.y, shard_direction.x)
-			draw_colored_polygon(PackedVector2Array([shard_center - shard_tangent * 2.5, shard_center + shard_direction * 4.5, shard_center + shard_tangent * 2.5]), Color(0.72, 0.94, 1.0, freeze_alpha))
-	if burn_timer > 0.0:
-		draw_circle(Vector2(0.0, 4.0), collision_radius * 0.72, Color(0.95, 0.36, 0.12, 0.12))
 
 	var tint := Color("#fff0d0") if hit_flash > 0.0 else Color("#eee5d0")
 	if is_boss and boss_phase == 2 and hit_flash <= 0.0 and not uses_frames:
@@ -536,6 +525,23 @@ func _draw() -> void:
 	if not uses_frames:
 		_draw_enemy_signature()
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+	# Independent body-bound status effects follow the actor, including a jumping corpse.
+	var status_center := attack_offset + Vector2(0.0, bob)
+	if wet_timer > 0.0 and freeze_timer <= 0.0:
+		for i in range(3):
+			var phase := fposmod(animation_time * 2.0 + float(i) * 0.33, 1.0)
+			var drop := status_center + Vector2((float(i) - 1.0) * sprite_size.x * 0.23, sprite_size.y * (-0.1 + phase * 0.37))
+			draw_circle(drop, 1.15, Color("#a4d5d5", (1.0 - phase) * 0.7))
+	if burn_timer > 0.0:
+		var size := Vector2(sprite_size.x * 0.83, sprite_size.y * 0.76)
+		var center := status_center + Vector2(0.0, sprite_size.y * 0.14)
+		draw_texture_rect_region(FIRE_WATER_STATUS.BURN_STATUS, Rect2(center - size * 0.5, size), FIRE_WATER_STATUS.frame_region(FIRE_WATER_STATUS.status_frame(animation_time)), Color(1.0, 1.0, 1.0, minf(0.92, burn_timer * 4.0)), false, true)
+	if freeze_timer > 0.0:
+		var size := Vector2(sprite_size.x * 1.08, sprite_size.y * 0.60)
+		var center := status_center + Vector2(0.0, sprite_size.y * 0.29)
+		var phase := 1.0 - clampf(freeze_timer / 0.55, 0.0, 1.0)
+		draw_texture_rect_region(FIRE_WATER_STATUS.ICE_STATUS, Rect2(center - size * 0.5, size), FIRE_WATER_STATUS.frame_region(FIRE_WATER_STATUS.frame_index(phase)), Color(1, 1, 1, minf(0.94, freeze_timer * 6.0)), false, true)
 
 	if hit_flash > 0.0:
 		draw_arc(Vector2(0.0, 8.0), collision_radius + 3.0, 0.0, TAU, 28, Color(1.0, 0.82, 0.66, hit_flash * 3.0), 1.4)
