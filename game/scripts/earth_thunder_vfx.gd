@@ -1,5 +1,7 @@
 extends Node2D
 
+const GROUND_AREA = preload("res://scripts/ground_area_vfx.gd")
+
 const EARTH_WARNING: Texture2D = preload("res://assets/sprites/earth_warning_frames.png")
 const EARTH_SPIKE: Texture2D = preload("res://assets/sprites/earth_spike_frames.png")
 const EARTH_SEAL: Texture2D = preload("res://assets/sprites/earth_seal_frames.png")
@@ -67,22 +69,26 @@ func _draw() -> void:
 			continue
 		var progress := clampf(age / duration, 0.0, 1.0)
 		if ground_layer:
-			# Entity positions are body centers; ground art is anchored near the feet.
-			var ground := center + Vector2(0.0, 24.0)
+			# Warning/impact footprint always matches the actual radial damage.
+			# Only the vertical rock silhouette uses its artistic pivot.
+			var ground := center
 			match kind:
 				"earth_telegraph":
-					_atlas(EARTH_WARNING, ground, Vector2.ONE * radius * 2.45, progress, 4, 2, Vector2(0.5, 0.5))
+					GROUND_AREA.draw_footprint(self, ground, radius, Color("#8b704c", 0.18), Color("#b39a72", 0.72))
+					_atlas(EARTH_WARNING, ground, Vector2.ONE * radius * 2.0, progress, 4, 2, Vector2(0.5, 0.5))
 				"earth_spike", "earth_seal":
 					var texture := EARTH_SEAL if kind == "earth_seal" else EARTH_SPIKE
-					var size := Vector2(radius * 2.35, clampf(radius * 1.4, 96.0, 180.0))
+					var size := Vector2(radius * 2.0, clampf(radius * 1.4, 96.0, 180.0))
 					var branch := str(effect.get("visual_branch", ""))
 					if kind == "earth_spike":
 						if branch == "earthspike":
 							size *= Vector2(0.94, 1.15)
 						elif branch == "mountain":
 							size *= Vector2(1.04, 0.93)
-					# Long rock silhouettes stay behind actors while debris is drawn above them.
-					_atlas(texture, ground, size, progress, 8, 4, Vector2(0.5, 0.73), 1.0 - smoothstep(0.76, 1.0, progress))
+					# The circular ground footprint is separate from the upright rock silhouettes.
+					var fade := 1.0 - smoothstep(0.76, 1.0, progress)
+					GROUND_AREA.draw_footprint(self, ground, radius, Color("#70543d", fade * 0.22), Color("#aa8b62", fade * 0.5))
+					_atlas(texture, ground, size, progress, 8, 4, Vector2(0.5, 0.73), fade)
 				"formation_seal":
 					_atlas(EARTH_WARNING, ground, Vector2.ONE * radius * 1.8, 1.0, 4, 2, Vector2(0.5, 0.5), 0.62 * (1.0 - progress))
 		else:

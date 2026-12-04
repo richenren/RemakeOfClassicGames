@@ -9,9 +9,10 @@ const GRAVEYARD_BACKGROUND: Texture2D = preload("res://assets/sprites/graveyard_
 # Isolated contact animations render above actors; other elements keep their existing layer.
 const METAL_VFX_SCRIPT = preload("res://scripts/metal_vfx.gd")
 const EARTH_THUNDER_VFX_SCRIPT = preload("res://scripts/earth_thunder_vfx.gd")
+const GROUND_AREA_VFX_SCRIPT = preload("res://scripts/ground_area_vfx.gd")
 const FIRE_WATER_VFX_SCRIPT = preload("res://scripts/fire_water_vfx.gd")
 # Sixteen newly painted, transparent 192x192 frames, retaining the previous playback rate.
-const FIRE_FIELD_ANIMATION: Texture2D = preload("res://assets/sprites/fire_field_frames_v2.png")
+const FIRE_FIELD_ANIMATION: Texture2D = preload("res://assets/sprites/fire_field_circle_frames.png")
 const FIRE_FIELD_ANIMATION_FRAME_SIZE := Vector2(192.0, 192.0)
 const FIRE_FIELD_ANIMATION_FRAME_COUNT := 16
 const FIRE_FIELD_ANIMATION_FPS := 12.0
@@ -1528,6 +1529,8 @@ func _apply_area_damage(center: Vector2, radius: float, damage: float, effect_ki
 				push_direction = Vector2.UP
 			enemy.position += push_direction.normalized() * knockback
 	_spawn_skill_effect(effect_kind, center, radius, 0.48)
+	if effect_kind == "steam":
+		skill_effects.back()["area_center"] = center
 	if not earth_contacts.is_empty():
 		_spawn_skill_effect("earth_hits", center, radius, EARTH_THUNDER_VFX_SCRIPT.EARTH_HIT_DURATION)
 		skill_effects.back()["points"] = earth_contacts
@@ -1562,6 +1565,7 @@ func _resolve_projectile_hit(projectile) -> void:
 					if splash_target.position.distance_to(target.position) <= splash_radius:
 						splash_target.take_damage(damage * float(projectile.splash_damage_ratio))
 				_spawn_skill_effect("fire", _metal_hit_center(target), splash_radius, 0.3)
+				skill_effects.back()["area_center"] = target.position
 				if branch == "flame":
 					target.apply_burn(2.8 + 0.2 * float(_cultivation_level("fire")), 2.8 + float(skill_data.get("level", 1)) * 0.55 + 0.35 * float(_cultivation_level("fire")))
 				else:
@@ -1761,24 +1765,25 @@ func _draw_skill_effects() -> void:
 		var duration := maxf(0.01, float(effect.get("duration", 0.4)))
 		var life := clampf(float(effect.get("time", 0.0)) / duration, 0.0, 1.0)
 		var progress := 1.0 - life
-		var radius := float(effect.get("radius", 32.0)) * (0.82 + progress * 0.18)
+		var area_radius := float(effect.get("radius", 32.0))
+		var radius := area_radius * (0.82 + progress * 0.18)
 		var kind := str(effect.get("kind", ""))
 		match kind:
 			"hit":
 				draw_circle(center, radius * (0.25 + progress * 0.45), Color(1.0, 0.88, 0.62, life * 0.35))
 				draw_arc(center, radius * (0.35 + progress * 0.55), 0.0, TAU, 24, Color(1.0, 0.78, 0.45, life * 0.75), 1.6)
 			"boss_slam":
-				var slam_radius := radius * (0.18 + progress * 0.82)
+				GROUND_AREA_VFX_SCRIPT.draw_footprint(self, center, area_radius, Color("#911b17", life * 0.12), Color("#e64a31", life * 0.65))
+				var slam_radius := area_radius * (0.18 + progress * 0.82)
 				draw_circle(center, slam_radius, Color(0.58, 0.08, 0.06, life * 0.16))
 				draw_arc(center, slam_radius, 0.0, TAU, 48, Color(0.92, 0.28, 0.16, life * 0.86), 4.0)
 				for i in range(8):
 					var angle := TAU * float(i) / 8.0
 					draw_line(center + Vector2(cos(angle), sin(angle)) * slam_radius * 0.65, center + Vector2(cos(angle), sin(angle)) * slam_radius, Color(0.92, 0.44, 0.24, life * 0.7), 2.0)
 			"boss_zone":
-				draw_circle(center, radius, Color(0.72, 0.08, 0.07, life * 0.12))
-				draw_arc(center, radius, 0.0, TAU, 48, Color(0.98, 0.22, 0.12, life * 0.9), 3.0)
+				GROUND_AREA_VFX_SCRIPT.draw_footprint(self, center, area_radius, Color(0.72, 0.08, 0.07, life * 0.12), Color(0.98, 0.22, 0.12, life * 0.9))
 			"wood":
-				draw_arc(center, radius, 0.0, TAU, 40, Color(0.7, 0.73, 0.5, life * 0.7), 2.0)
+				draw_arc(center, maxf(0.0, area_radius - 0.8), 0.0, TAU, 64, Color(0.7, 0.73, 0.5, life * 0.7), 1.6, true)
 			"wood_guardian":
 				for i in range(3):
 					var angle := elapsed_seconds * 2.8 + TAU * float(i) / 3.0
@@ -1817,7 +1822,7 @@ func _draw_skill_effects() -> void:
 			"cultivation_metal", "cultivation_wood":
 				_draw_cultivation_feedback(center, radius, life, kind.trim_prefix("cultivation_"))
 			"control":
-				_draw_support_array(center, radius, life, progress)
+				_draw_support_array(center, area_radius, life, progress)
 
 func _draw_artifact_sigil(center: Vector2, radius: float, life: float, kind: String) -> void:
 	var gold := Color(0.9, 0.7, 0.35, life * 0.82)
@@ -1854,9 +1859,9 @@ func _draw_cultivation_feedback(center: Vector2, radius: float, life: float, ele
 
 
 
-func _draw_support_array(center: Vector2, radius: float, life: float, progress: float) -> void:
+func _draw_support_array(center: Vector2, radius: float, life: float, _progress: float) -> void:
 	# Calm gold geomancy array used by the general support/control skill, not the earth attack.
-	var outer_radius := radius * (0.9 + progress * 0.04)
+	var outer_radius := maxf(0.0, radius - 1.0)
 	var gold := Color(0.78, 0.64, 0.39, life * 0.72)
 	var pale := Color(0.93, 0.81, 0.55, life * 0.82)
 	draw_arc(center, outer_radius, 0.0, TAU, 72, gold, 2.0)
@@ -1880,10 +1885,8 @@ func _ground_effect_cells(_effect_kind: String) -> PackedVector2Array:
 
 
 func _fire_sprite_rect(center: Vector2, radius: float) -> Rect2:
-	# Painted connected fire patch scales with the original attack radius.
-	var width := radius * 2.45
-	var size := Vector2(width, width * 0.82)
-	return Rect2(center - size * 0.5, size)
+	# Square UV cell maps directly to the circular damage footprint.
+	return GROUND_AREA_VFX_SCRIPT.diameter_rect(center, radius)
 
 
 func _fire_field_frame_index(zone: Dictionary) -> int:
@@ -1908,6 +1911,7 @@ func _draw_fire_zones() -> void:
 		# Painted flame tips roll continuously; retain the original final 0.15s fade.
 		var fade := clampf(float(zone.get("time", 0.0)) / 0.15, 0.0, 1.0)
 		var frame_index := _fire_field_frame_index(zone)
+		GROUND_AREA_VFX_SCRIPT.draw_footprint(self, center, radius, Color("#602915", fade * 0.30), Color("#b8612d", fade * 0.38))
 		draw_texture_rect_region(
 			FIRE_FIELD_ANIMATION,
 			_fire_sprite_rect(center, radius),

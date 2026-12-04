@@ -44,6 +44,7 @@ func _run_tests() -> void:
 	if main.player != null and not main.enemies.is_empty():
 		_test_combat_and_progression(main)
 	_test_combat_visuals(main)
+	_test_round_area_boundaries(main)
 
 	main.queue_free()
 	await process_frame
@@ -1030,7 +1031,7 @@ func _test_combat_visuals(main: Variant) -> void:
 	var world_fire_center := Vector2(420.0, 260.0)
 	var prototype_rect: Rect2 = main._fire_sprite_rect(world_fire_center, 78.0)
 	_check(fire_cells.is_empty() and fire_sheet != null, "新火场使用透明连续绘画贴图，不回退到程序绘制")
-	_check(prototype_rect.has_point(world_fire_center) and prototype_rect.size.x > prototype_rect.size.y and prototype_rect.size.x > 170.0, "火场在非零世界坐标保持横向覆盖")
+	_check(prototype_rect.get_center().is_equal_approx(world_fire_center) and prototype_rect.size.is_equal_approx(Vector2.ONE * 156.0), "火场绘制中心与实际伤害中心一致，正方形图格直径为2R")
 	_check(fire_sheet.get_size() == Vector2(768.0, 768.0) and main.FIRE_FIELD_ANIMATION_FRAME_COUNT == 16 and main.FIRE_FIELD_ANIMATION_FPS == 12.0, "火系重制为16帧192x192贴图，仍以12FPS播放")
 	var fire_animation_pixels: Image = fire_sheet.get_image()
 	var first_frame: Image = fire_animation_pixels.get_region(Rect2i(main._fire_field_frame_region(0)))
@@ -1040,6 +1041,7 @@ func _test_combat_visuals(main: Variant) -> void:
 		var frame: Image = fire_animation_pixels.get_region(Rect2i(region))
 		_check(region.position == Vector2(frame_index % 4, floori(float(frame_index) / 4.0)) * 192 and region.size == Vector2(192, 192) and frame.get_used_rect().has_area(), "火场第%d帧区域有效且非空" % frame_index)
 		_check(frame.get_pixel(0, 0).a <= 0.02 and frame.get_pixel(191, 191).a <= 0.02, "火场第%d帧透明外边缘" % frame_index)
+		_check(_is_round_area_frame(frame), "火场第%d帧中心实心且16方向覆盖圆形，圆外透明" % frame_index)
 		if frame.get_data() != first_frame.get_data():
 			changed_frames += 1
 	_check(changed_frames >= 12, "持续火场各帧自然变化，并非重复静态图")
@@ -1051,7 +1053,12 @@ func _test_combat_visuals(main: Variant) -> void:
 	_check(loop_valid, "火场16帧按12FPS持续循环")
 	var water_cells: PackedVector2Array = main._ground_effect_cells("water")
 	var earth_cells: PackedVector2Array = main._ground_effect_cells("earth")
-	_check(water_cells.is_empty() and main.FIRE_WATER_VFX_SCRIPT.WATER_FIELD.get_size() == Vector2(768, 384), "水域替换为自然不规则透明水面图集")
+	_check(water_cells.is_empty() and main.FIRE_WATER_VFX_SCRIPT.WATER_FIELD.get_size() == Vector2(768, 384), "水域替换为圆形透明水面图集")
+	for round_texture in [main.FIRE_WATER_VFX_SCRIPT.WATER_FIELD, main.FIRE_WATER_VFX_SCRIPT.ICE_FIELD]:
+		var round_image: Image = round_texture.get_image()
+		for round_index in range(8):
+			var round_frame: Image = round_image.get_region(Rect2i(main.FIRE_WATER_VFX_SCRIPT.frame_region(round_index)))
+			_check(_is_round_area_frame(round_frame), "水域/冰域第%d帧完整圆盘、圆外透明" % round_index)
 	_check(earth_cells.is_empty(), "土系地刺改用自然多裂纹与岩刺贴图，不使用平铺格子")
 	_check(main.AUTO_SKILL_DEFS.has("earth_formation") and main.AUTO_SKILL_DEFS["earth_formation"].get("name", "") == "地刺", "土系保留内部技能 ID 并将显示名称调整为地刺")
 	_check(main.has_method("_draw_support_array"), "通用辅助阵拥有独立的金色几何阵纹绘制器")
@@ -1211,8 +1218,8 @@ func _test_combat_visuals(main: Variant) -> void:
 	var saw_earth_telegraph := false
 	for effect in main.skill_effects:
 		if str(effect.get("kind", "")) == "earth_telegraph":
-			saw_earth_telegraph = is_equal_approx(float(effect.get("duration", 0.0)), float(main.pending_area_attacks[0]["timer"]))
-	_check(saw_earth_telegraph, "土系地裂预兆时长与原伤害延迟一致，不使用圆形符阵")
+			saw_earth_telegraph = is_equal_approx(float(effect.get("duration", 0.0)), float(main.pending_area_attacks[0]["timer"])) and Vector2(effect["position"]).is_equal_approx(main.pending_area_attacks[0]["position"]) and is_equal_approx(float(effect["radius"]), float(main.pending_area_attacks[0]["radius"]))
+	_check(saw_earth_telegraph, "土系地裂预兆时长、中心、半径与实际攻击一致")
 	main._tick_pending_area_attacks(0.22)
 	_check(temp_enemy.hp < temp_enemy.max_hp, "地刺预兆结束后岩刺爆发并结算伤害")
 	var saw_earth_spike := false
@@ -1336,6 +1343,69 @@ func _test_combat_visuals(main: Variant) -> void:
 	main.enemies.erase(splash_enemy)
 	temp_enemy.queue_free()
 	splash_enemy.queue_free()
+
+# A square atlas alone does not prove circular coverage. Sample the center,
+# three concentric rings in all 16 directions, and outside the circular boundary.
+func _is_round_area_frame(frame: Image) -> bool:
+	if frame.get_size() != Vector2i(192, 192):
+		return false
+	var center := Vector2(95.5, 95.5)
+	for sample_radius in [0.0, 42.0, 75.0, 86.0]:
+		for direction_index in range(16):
+			var point := Vector2i((center + Vector2.from_angle(TAU * direction_index / 16.0) * sample_radius).round())
+			if frame.get_pixelv(point).a < 0.25:
+				return false
+	for y in range(0, 192, 3):
+		for x in range(0, 192, 3):
+			if Vector2(x, y).distance_to(center) > 96.0 and frame.get_pixel(x, y).a > 0.02:
+				return false
+	return true
+
+
+func _test_round_area_boundaries(main: Variant) -> void:
+	var center := Vector2(810.0, 560.0)
+	var radius := 97.0
+	var helper = main.GROUND_AREA_VFX_SCRIPT
+	var footprint: Rect2 = helper.diameter_rect(center, radius)
+	_check(footprint.get_center() == center and footprint.size == Vector2.ONE * radius * 2.0, "共享圆形范围使用非零世界中心及真实直径")
+	var scaled_footprint: Rect2 = helper.diameter_rect(center, radius + 34.0)
+	_check(scaled_footprint.get_center() == center and scaled_footprint.size == Vector2.ONE * (radius + 34.0) * 2.0, "技能升级扩大圆形范围而不移动中心")
+	var saved_enemies: Array = main.enemies
+	var saved_skills: Dictionary = main.skills
+	var saved_zones: Array[Dictionary] = main.fire_zones
+	var saved_effects: Array[Dictionary] = main.skill_effects
+	main.enemies = []
+	main.skills = {}
+	main.fire_zones = [] as Array[Dictionary]
+	main.skill_effects = [] as Array[Dictionary]
+	for i in range(8):
+		var direction := Vector2.from_angle(TAU * i / 8.0)
+		for offset in [-2.0, 2.0]:
+			var dummy: Variant = ENEMY_SCRIPT.new()
+			dummy.setup("walker")
+			main.add_child(dummy)
+			dummy.position = center + direction * (radius + offset)
+			main.enemies.append(dummy)
+	for kind in ["water_splash", "earth", "steam", "wood", "fire_zone"]:
+		for dummy in main.enemies:
+			dummy.hp = dummy.max_hp
+		if kind == "fire_zone":
+			main.fire_zones.append({"position": center, "radius": radius, "time": 3.0, "duration": 3.0, "tick_timer": 0.0, "damage": 1.0})
+			main._tick_fire_zones(0.01)
+		else:
+			main._apply_area_damage(center, radius, 1.0, kind)
+		var boundary_correct := true
+		for i in range(main.enemies.size()):
+			var dummy: Variant = main.enemies[i]
+			boundary_correct = boundary_correct and ((dummy.hp < dummy.max_hp) == (i % 2 == 0))
+		_check(boundary_correct, "%s 八个方向半径内受伤、半径外不受伤" % kind)
+	for dummy in main.enemies:
+		dummy.queue_free()
+	main.enemies = saved_enemies
+	main.skills = saved_skills
+	main.fire_zones = saved_zones
+	main.skill_effects = saved_effects
+
 
 func _test_combat_ranges(main: Variant, temp_enemy: Variant, splash_enemy: Variant) -> void:
 	var saved_enemies: Array = main.enemies.duplicate()

@@ -1,9 +1,11 @@
 extends Node2D
 
+const GROUND_AREA = preload("res://scripts/ground_area_vfx.gd")
+
 const FIRE_HIT: Texture2D = preload("res://assets/sprites/fire_hit_frames_v2.png")
 const WATER_HIT: Texture2D = preload("res://assets/sprites/water_hit_frames.png")
-const WATER_FIELD: Texture2D = preload("res://assets/sprites/water_field_frames.png")
-const ICE_FIELD: Texture2D = preload("res://assets/sprites/ice_field_frames.png")
+const WATER_FIELD: Texture2D = preload("res://assets/sprites/water_field_circle_frames.png")
+const ICE_FIELD: Texture2D = preload("res://assets/sprites/ice_field_circle_frames.png")
 const STEAM: Texture2D = preload("res://assets/sprites/steam_hit_frames.png")
 const ICE_STATUS: Texture2D = preload("res://assets/sprites/ice_status_frames.png")
 const BURN_STATUS: Texture2D = preload("res://assets/sprites/burn_status_frames.png")
@@ -38,9 +40,16 @@ func _draw() -> void:
 		var alpha := 1.0 - smoothstep(0.8, 1.0, progress)
 		if ground_layer:
 			if kind in ["water_field", "ice_field"]:
-				# Continuous naturally elongated pool; no fake damage ticks or grid boundaries.
+				# No feet offset or ellipse: this residual water footprint marks
+				# the exact radius of the already resolved splash (not extra ticks).
 				var texture := ICE_FIELD if kind == "ice_field" else WATER_FIELD
-				_atlas(texture, center + Vector2(0, 21), Vector2(radius * 2.40, radius * 1.75), progress, alpha)
+				var edge := Color("#b6dedb", alpha * 0.42) if kind == "ice_field" else Color("#74b3b5", alpha * 0.4)
+				GROUND_AREA.draw_footprint(self, center, radius, Color("#24575d", alpha * 0.24), edge)
+				draw_texture_rect_region(texture, GROUND_AREA.diameter_rect(center, radius), frame_region(frame_index(progress)), Color(1, 1, 1, alpha), false, true)
+			elif kind in ["fire", "steam"] and effect.has("area_center"):
+				var area_center: Vector2 = effect["area_center"]
+				var tint := Color("#b9c4bd") if kind == "steam" else Color("#e68a36")
+				GROUND_AREA.draw_footprint(self, area_center, radius, Color(tint, alpha * 0.10), Color(tint, alpha * 0.38))
 		else:
 			match kind:
 				"fire", "heavenfire_impact":

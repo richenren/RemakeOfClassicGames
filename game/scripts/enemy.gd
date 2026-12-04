@@ -502,8 +502,8 @@ func _draw() -> void:
 			draw_line(Vector2(0.0, 20.0), charge_offset, Color(1.0, 0.55, 0.28, 0.82), 2.6)
 		elif boss_action == "slam_windup":
 			var warning_alpha := 0.35 + (1.0 - clampf(boss_action_timer / 0.72, 0.0, 1.0)) * 0.55
-			draw_circle(Vector2(0.0, 20.0), 148.0, Color(0.72, 0.08, 0.06, warning_alpha * 0.14))
-			draw_arc(Vector2(0.0, 20.0), 148.0, 0.0, TAU, 56, Color(0.98, 0.28, 0.16, warning_alpha), 3.0)
+			draw_circle(Vector2.ZERO, 148.0, Color(0.72, 0.08, 0.06, warning_alpha * 0.14))
+			draw_arc(Vector2.ZERO, 148.0, 0.0, TAU, 56, Color(0.98, 0.28, 0.16, warning_alpha), 3.0)
 		elif boss_action == "zone_windup":
 			var zone_center: Vector2 = boss_attack_target - position
 			var zone_alpha := 0.35 + (1.0 - clampf(boss_action_timer / 0.72, 0.0, 1.0)) * 0.55
