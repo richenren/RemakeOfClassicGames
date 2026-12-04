@@ -1,5 +1,7 @@
 extends Node2D
 
+const WOOD_SKILL_ICON: Texture2D = preload("res://assets/sprites/wood_vine_icon.png")
+const WOOD_EVOLVED_ICON: Texture2D = preload("res://assets/sprites/wood_vine_evolved_icon.png")
 const SKILL_ART_ATLAS: Texture2D = preload("res://assets/sprites/skill_art_atlas.svg")
 const SKILL_CARD_ART_ATLAS: Texture2D = preload("res://assets/sprites/skill_card_art_atlas.svg")
 const WATER_COLD_TIDE_CARD_TEXTURE: Texture2D = preload("res://assets/sprites/water_cold_tide_card.svg")
@@ -948,6 +950,8 @@ func _draw_build_strip(view: Vector2) -> void:
 	_text(rect.position + Vector2(11.0 * scale, 127.0 * scale), general_text, maxi(7, roundi(8.0 * scale)), MUTED_COLOR)
 
 func _short_skill_label(skill_id: String, shown_id: String) -> String:
+	if shown_id == "greenwood_guardian":
+		return "万藤锁魂"
 	if shown_id == "ice_array":
 		return "冰魄阵"
 	if shown_id == "five_thunder":
@@ -960,7 +964,7 @@ func _short_skill_label(skill_id: String, shown_id: String) -> String:
 		"copper_coin_sword":
 			return "铜剑"
 		"peachwood_sword":
-			return "桃剑"
+			return "青藤"
 		"water_array":
 			return "寒潮"
 		"earth_formation":
@@ -1139,7 +1143,13 @@ func _draw_skill_card_illustration(art_rect: Rect2, icon_id: String, accent: Col
 	draw_rect(art_rect, Color("#080d12"))
 	var inset := 4.0 * unit
 	var image_rect := Rect2(art_rect.position + Vector2(inset, inset), art_rect.size - Vector2(inset * 2.0, inset * 2.0))
-	if _uses_water_formation_card_art(icon_id):
+	var wood_icon := _wood_icon_for(icon_id)
+	if wood_icon != null:
+		var ratio: float = minf(image_rect.size.x / wood_icon.get_width(), image_rect.size.y / wood_icon.get_height())
+		var size := wood_icon.get_size() * ratio * 0.94
+		draw_rect(image_rect, Color(0.12, 0.19, 0.10, 0.48))
+		draw_texture_rect(wood_icon, Rect2(image_rect.get_center() - size * 0.5, size), false)
+	elif _uses_water_formation_card_art(icon_id):
 		# The water skill uses a dedicated high-detail vortex illustration; the card frame stays live UI.
 		draw_texture_rect(WATER_COLD_TIDE_CARD_TEXTURE, image_rect, false)
 		draw_rect(image_rect, Color(0.015, 0.02, 0.025, 0.025))
@@ -1201,6 +1211,12 @@ func _draw_card_art(center: Vector2, icon_id: String, accent: Color, radius: flo
 	draw_circle(Vector2.ZERO, 24.0, Color(0.055, 0.05, 0.042, 0.98))
 	draw_circle(Vector2.ZERO, 20.5, Color(accent.r, accent.g, accent.b, 0.10))
 	draw_arc(Vector2.ZERO, 22.0, 0.0, TAU, 40, Color(accent.r, accent.g, accent.b, 0.92), 1.7)
+	var wood_icon := _wood_icon_for(icon_id)
+	if wood_icon != null:
+		var size := wood_icon.get_size() * minf(42.0 / wood_icon.get_width(), 42.0 / wood_icon.get_height())
+		draw_texture_rect(wood_icon, Rect2(-size * 0.5, size), false)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		return
 	var art_region := _skill_art_region(icon_id)
 	if art_region.size.x > 0.0:
 		draw_texture_rect_region(SKILL_ART_ATLAS, Rect2(-20.0, -20.0, 40.0, 40.0), art_region, Color.WHITE, false)
@@ -1222,7 +1238,7 @@ func _draw_card_art(center: Vector2, icon_id: String, accent: Color, radius: flo
 		draw_arc(Vector2.ZERO, 14.0, 0.0, TAU, 36, Color("#f1d18a"), 2.0)
 		draw_rect(Rect2(-4.0, -4.0, 8.0, 8.0), Color("#3b3021"))
 		draw_arc(Vector2.ZERO, 8.0, 0.0, TAU, 28, Color("#8d6736"), 1.0)
-	elif icon_id.contains("peachwood") or icon_id.contains("sword_manual"):
+	elif icon_id.contains("sword_manual"):
 		draw_colored_polygon(PackedVector2Array([Vector2(0.0, -17.0), Vector2(4.0, -5.0), Vector2(2.0, 10.0), Vector2(-2.0, 10.0), Vector2(-4.0, -5.0)]), Color("#d7c7a2"))
 		draw_line(Vector2(-8.0, 3.0), Vector2(8.0, 3.0), Color("#a65d40"), 3.0)
 		draw_line(Vector2(0.0, 10.0), Vector2(0.0, 16.0), Color("#a65d40"), 3.0)
@@ -1264,6 +1280,14 @@ func _draw_card_art(center: Vector2, icon_id: String, accent: Color, radius: flo
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
+func _wood_icon_for(icon_id: String) -> Texture2D:
+	if icon_id in ["greenwood_guardian", "peachwood_sword_chase"]:
+		return WOOD_EVOLVED_ICON
+	if icon_id.begins_with("peachwood_sword"):
+		return WOOD_SKILL_ICON
+	return null
+
+
 func _skill_art_region(icon_id: String) -> Rect2:
 	if icon_id.contains("fire"):
 		return Rect2(0.0, 0.0, 128.0, 128.0)
@@ -1271,7 +1295,7 @@ func _skill_art_region(icon_id: String) -> Rect2:
 		return Rect2(128.0, 0.0, 128.0, 128.0)
 	if icon_id.contains("copper_coin") or icon_id.contains("coin"):
 		return Rect2(256.0, 0.0, 128.0, 128.0)
-	if icon_id.contains("peachwood") or icon_id.contains("sword_manual"):
+	if icon_id.contains("sword_manual"):
 		return Rect2(384.0, 0.0, 128.0, 128.0)
 	if icon_id.contains("water") or icon_id.contains("ice") or icon_id.contains("cold_relic"):
 		return Rect2(512.0, 0.0, 128.0, 128.0)
@@ -1294,10 +1318,8 @@ func _skill_card_art_region(icon_id: String) -> Rect2:
 			return Rect2(3200.0, 0.0, 320.0, 208.0)
 		if icon_id.contains("thunder"):
 			return Rect2(3520.0, 0.0, 320.0, 208.0)
-	if icon_id.contains("greenwood") or icon_id.contains("body_jade"):
+	if icon_id.contains("body_jade"):
 		return Rect2(2240.0, 0.0, 320.0, 208.0)
-	if icon_id.contains("peachwood"):
-		return Rect2(960.0, 0.0, 320.0, 208.0)
 	if icon_id.contains("fire") or icon_id.contains("heavenfire") or icon_id.contains("talisman_scroll"):
 		return Rect2(0.0, 0.0, 320.0, 208.0)
 	if icon_id.contains("thunder"):

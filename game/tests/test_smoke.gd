@@ -45,11 +45,62 @@ func _run_tests() -> void:
 		_test_combat_and_progression(main)
 	_test_combat_visuals(main)
 	_test_round_area_boundaries(main)
+	await _test_wood_runtime()
 
 	main.queue_free()
 	await process_frame
 	print("=== 测试汇总：%d 通过，%d 失败 ===" % [passed, failed])
 	quit(1 if failed > 0 else 0)
+
+
+func _test_wood_runtime() -> void:
+	var main: Variant = MAIN_SCENE.instantiate()
+	root.add_child(main)
+	main.set_process(false)
+	var player: Variant = main.player
+	var enemies: Array = main.enemies
+	for i in range(enemies.size()):
+		enemies[i].position = player.position + Vector2(130.0 + float(i % 3) * 45.0, float(i / 3) * 43.0 - 50.0)
+		enemies[i].max_hp = 300.0
+		enemies[i].hp = 300.0
+	var target: Variant = enemies[0]
+	main.skills["peachwood_sword"] = {"level": 5, "branch": "guardian", "evolved": "greenwood_guardian"}
+	player.hp = player.max_hp - 15.0
+	var before_hp: float = player.hp
+	main._cast_auto_skill("peachwood_sword", target)
+	_check(main.wood_vines.size() == 4 and main.projectiles.is_empty(), "万藤锁魂真实捕获四个不同目标")
+	var roots: Array[Vector2] = []
+	for vine in main.wood_vines:
+		var origin: Vector2 = vine["origin"]
+		if not roots.has(origin):
+			roots.append(origin)
+	_check(roots.size() == 2, "进阶藤蔓从两个独立萌芽点生长")
+	_check(main.wood_ground_vfx_layer.z_index < player.z_index and main.wood_bind_vfx_layer.z_index > player.z_index, "藤蔓地面与缠绕图层分离")
+	var path: PackedVector2Array = main.WOOD_VFX_SCRIPT.growth_path(Vector2.ZERO, Vector2(200, 20), 1.0, 1.2)
+	var maximum_bend := 0.0
+	for point in path:
+		maximum_bend = maxf(maximum_bend, absf(point.cross(Vector2(200, 20).normalized())))
+	_check(path[0].is_equal_approx(Vector2.ZERO) and path[-1].is_equal_approx(Vector2(200, 20)) and path.size() > 10 and maximum_bend > 5.0, "真实藤蔓曲线路径首尾精确且有自然弯曲")
+	for texture in [main.WOOD_VFX_SCRIPT.STRIP, main.WOOD_VFX_SCRIPT.SEED, main.WOOD_VFX_SCRIPT.LEAF, main.WOOD_VFX_SCRIPT.ICON]:
+		var image: Image = texture.get_image()
+		_check(not image.is_empty() and image.detect_alpha() != Image.ALPHA_NONE, "木系正式组件具备有效透明通道")
+	# Exercise the real draw callbacks during growth, bind, tightening and fading.
+	for t in range(65):
+		main._tick_wood_vines(0.033)
+		await process_frame
+	_check(player.hp > before_hp and player.hp < player.max_hp, "噬灵分支按真实伤害恢复少量生命且不超出上限")
+	_check(main.wood_vines.is_empty(), "木系运行时最终释放所有藤蔓")
+	main.skills["peachwood_sword"] = {"level": 1, "branch": "", "evolved": ""}
+	target.hp = 300.0
+	main._cast_auto_skill("peachwood_sword", target)
+	_check(main.wood_vines.size() == 1, "基础木系只锁定一个敌人")
+	target.hp = 0.0
+	main._tick_wood_vines(0.05)
+	_check(not main.wood_vines[0]["hit"] and main.wood_vines[0]["fade"] > 0.0, "提前死亡的目标不会被重复结算，藤蔓安全退场")
+	main._tick_wood_vines(0.4)
+	_check(main.wood_vines.is_empty(), "取消的藤蔓也会完整清理")
+	main.queue_free()
+	await process_frame
 
 
 func _test_camera_follow(main: Variant) -> void:
@@ -265,10 +316,9 @@ func _test_sprite_assets(main: Variant) -> void:
 	var fire_profile: Dictionary = PROJECTILE_SCRIPT.visual_profile_for_skill("fire_talisman")
 	var thunder_profile: Dictionary = PROJECTILE_SCRIPT.visual_profile_for_skill("thunder_talisman")
 	var metal_profile: Dictionary = PROJECTILE_SCRIPT.visual_profile_for_skill("copper_coin_sword")
-	var wood_profile: Dictionary = PROJECTILE_SCRIPT.visual_profile_for_skill("peachwood_sword")
 	_check(fire_profile["primary"] != thunder_profile["primary"], "火符和雷符投射物采用不同主色")
 	_check(thunder_profile["primary"] == Color("#dcefff") and thunder_profile["core"] == Color("#ffffff"), "雷符统一使用银白主色与纯白核心")
-	_check(metal_profile["primary"] != wood_profile["primary"] and metal_profile["primary"] != fire_profile["primary"], "金系剑气与木系桃木剑具备独立颜色")
+	_check(metal_profile["primary"] != fire_profile["primary"], "金系剑气与火系具备独立颜色")
 	var gilded_sword: Texture2D = PROJECTILE_SCRIPT.METAL_SWORD_TEXTURE
 	var metal_slash: Texture2D = main.METAL_VFX_SCRIPT.IMPACT_TEXTURE
 	_check(gilded_sword != null and gilded_sword.get_size() == Vector2(96.0, 176.0), "金系御剑流加载独立透明鎏金铜钱法剑素材")
@@ -329,7 +379,7 @@ func _test_sprite_assets(main: Variant) -> void:
 	_check(PLAYER_SCRIPT.cast_element_for_skill("water_array") == "water", "寒潮阵施法采用水系聚气特效")
 	_check(PLAYER_SCRIPT.cast_element_for_skill("fire_talisman") == "fire", "火符施法采用火系聚气特效")
 	_check(PLAYER_SCRIPT.cast_element_for_skill("thunder_talisman") == "lightning" and PLAYER_SCRIPT.cast_element_for_skill("five_thunder") == "lightning", "雷符与五雷敕令共用雷系聚气特效")
-	_check(PLAYER_SCRIPT.cast_element_for_skill("peachwood_sword") == "neutral" and PLAYER_SCRIPT.cast_element_for_skill("earth_formation") == "earth", "木系暂缓，土系采用独立碎石聚气反馈")
+	_check(PLAYER_SCRIPT.cast_element_for_skill("peachwood_sword") == "wood" and PLAYER_SCRIPT.cast_element_for_skill("earth_formation") == "earth", "木系和土系具备独立元素聚气反馈")
 
 
 
@@ -590,7 +640,7 @@ func _test_skill_build_system(main: Variant) -> void:
 	if not main.enemies.is_empty():
 		var target: Variant = main.enemies[0]
 		target.position = main.player.position + Vector2(100.0, 0.0)
-		var projectile_skills: Array[String] = ["fire_talisman", "copper_coin_sword", "peachwood_sword", "water_array"]
+		var projectile_skills: Array[String] = ["fire_talisman", "copper_coin_sword", "water_array"]
 		for skill_variant in main.AUTO_SKILL_DEFS.keys():
 			var skill_id := str(skill_variant)
 			main.skills.clear()
@@ -602,6 +652,9 @@ func _test_skill_build_system(main: Variant) -> void:
 			main._cast_auto_skill(skill_id, target)
 			if skill_id == "earth_formation":
 				main._tick_pending_area_attacks(0.22)
+			if skill_id == "peachwood_sword":
+				main._tick_wood_vines(0.8)
+				main.wood_vines.clear()
 			if skill_id in projectile_skills:
 				_check(main.projectiles.size() > projectile_count, "%s 会发射独立技能投射物" % str(main.AUTO_SKILL_DEFS[skill_id]["name"]))
 			else:
@@ -786,14 +839,14 @@ func _test_skill_art_assets() -> void:
 	_check(hud._skill_art_region("fire_talisman").position.x == 0.0, "火符使用专属插画帧")
 	_check(hud._skill_art_region("thunder_talisman").position.x == 128.0, "雷符使用专属插画帧")
 	_check(hud._skill_art_region("copper_coin_sword").position.x == 256.0, "铜钱剑使用独立武器插画帧")
-	_check(hud._skill_art_region("peachwood_sword").position.x == 384.0, "桃木剑使用独立武器插画帧")
+	_check(hud._wood_icon_for("peachwood_sword") == hud.WOOD_SKILL_ICON, "青藤缚邪使用独立藤蔓插画")
 	_check(hud._skill_art_region("water_array").position.x == 512.0, "水阵使用专属插画帧")
 	_check(hud._skill_art_region("earth_formation").position.x == 640.0, "地刺使用专属插画帧")
 	_check(hud._skill_card_art_region("fire_talisman").position.x == 0.0, "火符卡使用横向火符主视觉")
 	_check(hud._skill_card_art_region("thunder_talisman").position.x == 320.0, "雷符卡使用横向雷符主视觉")
 	_check(hud._skill_card_art_region("copper_coin_sword").position.x == 640.0, "铜钱剑卡使用横向御剑主视觉")
-	_check(hud._skill_card_art_region("peachwood_sword").position.x == 960.0, "桃木剑卡使用横向青木剑主视觉")
-	_check(hud._skill_card_art_region("greenwood_guardian").position.x == 2240.0, "青木守护使用木系灵枝插画")
+	_check(hud._skill_card_art_region("peachwood_sword").size == Vector2.ZERO, "青藤卡不再读取旧剑图集")
+	_check(hud._wood_icon_for("greenwood_guardian") == hud.WOOD_EVOLVED_ICON, "万藤锁魂使用独立进阶藤蔓插画")
 	_check(hud._skill_card_art_region("body_jade").position.x == 2240.0, "护身玉佩使用灵玉主视觉")
 	_check(hud._skill_card_art_region("water_array").position.x == 1280.0, "水阵卡使用横向水阵主视觉")
 	_check(hud._skill_card_art_region("earth_formation").position.x == 1600.0, "地刺卡使用横向地刺主视觉")
@@ -1292,10 +1345,11 @@ func _test_combat_visuals(main: Variant) -> void:
 		main._tick_projectiles(0.1)
 	_check(splash_enemy.hp < splash_enemy.max_hp, "回旋返程沿弧线命中另一名敌人")
 
-	# Wood's chase branch launches a bounded second tracking sword after the first hit.
+	# Wood uses delayed physical vines, not projectiles.
 	for old_projectile in main.projectiles:
 		old_projectile.queue_free()
 	main.projectiles.clear()
+	main.wood_vines.clear()
 	main.skills.clear()
 	main.skills["peachwood_sword"] = {"level": 3, "branch": "chase", "evolved": ""}
 	temp_enemy.position = main.player.position + Vector2(50.0, 0.0)
@@ -1303,12 +1357,30 @@ func _test_combat_visuals(main: Variant) -> void:
 	temp_enemy.hp = temp_enemy.max_hp
 	splash_enemy.hp = splash_enemy.max_hp
 	main._cast_auto_skill("peachwood_sword", temp_enemy)
-	if not main.projectiles.is_empty():
-		main.projectiles[0].speed = 10000.0
-		main._tick_projectiles(0.1)
-		_check(main.projectiles.size() == 1 and not main.projectiles[0].allow_secondary_chase, "桃木剑追邪命中后只追加一把追击剑")
-		main._tick_projectiles(0.2)
-	_check(splash_enemy.hp < splash_enemy.max_hp, "桃木追击剑独立追踪第二个敌人")
+	_check(main.wood_vines.size() == 2 and main.projectiles.is_empty(), "蔓生只生成两条独立追踪藤蔓，不生成飞剑")
+	_check(temp_enemy.hp == temp_enemy.max_hp and splash_enemy.hp == splash_enemy.max_hp, "青藤生长期间不提前结算伤害")
+	var origin: Vector2 = main.wood_vines[0]["origin"]
+	var old_foot: Vector2 = main.wood_vines[0]["foot"]
+	temp_enemy.position += Vector2(12, 15)
+	main._tick_wood_vines(0.05)
+	_check(main.wood_vines[0]["origin"] == origin and main.wood_vines[0]["foot"] != old_foot, "藤根固定并追踪移动目标")
+	main._tick_wood_vines(0.3)
+	_check(temp_enemy.hp < temp_enemy.max_hp and splash_enemy.hp < splash_enemy.max_hp, "蔓生触达两名不同敌人后分别伤害")
+	_check(temp_enemy.wood_bind_timer > 0.0 and temp_enemy.freeze_timer == 0.0, "青藤施加独立缚足状态，不借用冰冻状态")
+	var after_contact: float = temp_enemy.hp
+	main._tick_wood_vines(0.35)
+	_check(temp_enemy.hp < after_contact, "收紧后的第二段伤害确实执行")
+	main._tick_wood_vines(1.0)
+	main._tick_wood_vines(0.3)
+	_check(main.wood_vines.is_empty(), "青藤结束后清理，避免永久残留")
+	temp_enemy.wood_bind_timer = 0.0
+	splash_enemy.wood_bind_timer = 0.0
+	var boss = ENEMY_SCRIPT.new()
+	boss.setup("boss")
+	boss.boss_action = "charge"
+	boss.apply_wood_bind(0.85)
+	_check(boss.wood_bind_timer == 0.0 and boss.slow_timer > 0.0 and boss.boss_action == "charge", "尸王抗缚足且冲撞状态不中断")
+	boss.free()
 
 	# Earth first shows a ground warning; damage is applied only after the short wind-up.
 	for old_projectile in main.projectiles:
@@ -1452,7 +1524,9 @@ func _test_combat_visuals(main: Variant) -> void:
 	main.artifacts["body_jade"] = {"level": 1}
 	temp_enemy.hp = temp_enemy.max_hp
 	main._cast_auto_skill("peachwood_sword", temp_enemy)
-	_check(_has_skill_effect(main, "greenwood_guardian") and _has_skill_effect(main, "body_jade"), "青木护身剑具有扩展剑环与护身玉反馈")
+	_check(not main.wood_vines.is_empty() and bool(main.wood_vines[0]["evolved"]) and _has_skill_effect(main, "body_jade"), "万藤锁魂具有进阶动态藤蔓与护身玉反馈")
+	_check(main.wood_vines.size() <= 4, "噬灵进化捕获目标数受限")
+	main.wood_vines.clear()
 
 	for old_projectile in main.projectiles:
 		old_projectile.queue_free()

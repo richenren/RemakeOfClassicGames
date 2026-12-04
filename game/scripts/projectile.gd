@@ -42,8 +42,6 @@ var return_start_position: Vector2 = Vector2.ZERO
 var return_control_offset: Vector2 = Vector2.ZERO
 var return_age: float = 0.0
 var return_duration: float = 0.42
-var allow_secondary_chase: bool = true
-var is_secondary: bool = false
 var trail_history: Array[Vector2] = []
 
 
@@ -76,16 +74,12 @@ func setup(target_node, hit_damage: float, attack_skill_id: String = "basic_tali
 	return_control_offset = Vector2.ZERO
 	return_age = 0.0
 	return_duration = 0.42
-	allow_secondary_chase = true
-	is_secondary = false
 	trail_history.clear()
 	match skill_id:
 		"thunder_talisman", "five_thunder":
 			speed = 560.0
 		"copper_coin_sword":
 			speed = 520.0
-		"peachwood_sword":
-			speed = 500.0
 		"water_array":
 			speed = 390.0
 		"fire_talisman":
@@ -244,8 +238,6 @@ static func visual_profile_for_skill(attack_skill_id: String) -> Dictionary:
 			return {"element": "water", "primary": Color("#38c9e8"), "core": Color("#e3fbff")}
 		"copper_coin_sword":
 			return {"element": "metal", "primary": Color("#e9bd58"), "core": Color("#fff0b5")}
-		"peachwood_sword":
-			return {"element": "wood", "primary": Color("#52c982"), "core": Color("#e1ffd5")}
 		_:
 			return {"element": "talisman", "primary": Color("#e9c65d"), "core": Color("#fff0b0")}
 
@@ -312,7 +304,7 @@ func _draw() -> void:
 	match skill_id:
 		"fire_talisman", "water_array":
 			skill_scale = 0.86
-		"copper_coin_sword", "peachwood_sword":
+		"copper_coin_sword":
 			skill_scale = 0.98
 		"thunder_talisman", "five_thunder":
 			skill_scale = 0.82
@@ -338,17 +330,6 @@ func _draw() -> void:
 			# An illustrated, gilded bronze coin-sword replaces procedural coin circles.
 			# No rotation wobble or wide glow; the blade silhouette stays legible.
 			draw_texture_rect(METAL_SWORD_TEXTURE, Rect2(-METAL_SWORD_DRAW_SIZE * 0.5, METAL_SWORD_DRAW_SIZE), false)
-		"peachwood_sword":
-			# A full wooden talisman sword with grain, guard and a small jade charm.
-			draw_circle(Vector2.ZERO, 11.0, Color(primary.r, primary.g, primary.b, 0.14))
-			draw_colored_polygon(PackedVector2Array([Vector2(0.0, -21.0), Vector2(3.0, -10.0), Vector2(2.2, 7.0), Vector2(-2.2, 7.0), Vector2(-3.0, -10.0)]), Color("#6b4a2c"))
-			draw_colored_polygon(PackedVector2Array([Vector2(0.0, -19.0), Vector2(1.9, -9.0), Vector2(1.4, 5.0), Vector2(-1.4, 5.0), Vector2(-1.9, -9.0)]), primary)
-			draw_line(Vector2(-0.6, -14.0), Vector2(-0.4, 3.0), core, 0.9, true)
-			draw_line(Vector2(-5.0, 4.0), Vector2(5.0, 4.0), Color("#8b5b36"), 2.2, true)
-			draw_line(Vector2(0.0, 7.0), Vector2(0.0, 12.0), Color("#8b5b36"), 2.0, true)
-			draw_circle(Vector2(0.0, 14.0), 2.3, Color("#a3e5a0"))
-			draw_line(Vector2(-7.0, -7.0), Vector2(-3.0, -4.0), Color("#a3e5a0"), 1.2, true)
-			draw_line(Vector2(7.0, -1.0), Vector2(3.0, 2.0), Color("#a3e5a0"), 1.2, true)
 		_:
 			draw_circle(Vector2.ZERO, 11.0, Color(primary.r, primary.g, primary.b, 0.28))
 			draw_rect(Rect2(-5.5, -11.0, 11.0, 22.0), Color("#f2d8a0"))

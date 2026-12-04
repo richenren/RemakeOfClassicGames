@@ -12,6 +12,7 @@ const EARTH_THUNDER_VFX_SCRIPT = preload("res://scripts/earth_thunder_vfx.gd")
 const GROUND_AREA_VFX_SCRIPT = preload("res://scripts/ground_area_vfx.gd")
 const FIRE_WATER_VFX_SCRIPT = preload("res://scripts/fire_water_vfx.gd")
 # Dense animated sea of flames with natural edges and separate evolved waves.
+const WOOD_VFX_SCRIPT = preload("res://scripts/wood_vfx.gd")
 const FIRE_FIELD_VFX_SCRIPT = preload("res://scripts/fire_field_vfx.gd")
 
 const WORLD_SIZE := Vector2(2400.0, 1600.0)
@@ -29,6 +30,9 @@ var earth_ground_vfx_layer: Node2D
 var earth_thunder_hit_vfx_layer: Node2D
 var fire_water_ground_vfx_layer: Node2D
 var fire_water_hit_vfx_layer: Node2D
+var wood_ground_vfx_layer: Node2D
+var wood_bind_vfx_layer: Node2D
+var wood_vines: Array[Dictionary] = []
 var enemies: Array = []
 var projectiles: Array = []
 var xp_orbs: Array = []
@@ -61,7 +65,7 @@ const AUTO_SKILL_DEFS := {
 	"fire_talisman": {"name": "火符", "desc": "自动索敌投射火符，命中附加灼烧", "upgrade_desc": "火符伤害与灼烧效果提升", "damage": 15.0, "cooldown": 1.65},
 	"thunder_talisman": {"name": "雷符", "desc": "雷符爆发，可对附近尸群传导", "upgrade_desc": "雷符伤害提升，传导更强", "damage": 22.0, "cooldown": 2.15},
 	"copper_coin_sword": {"name": "铜钱剑", "desc": "御使铜钱剑追击敌人，强化贯穿或回旋", "upgrade_desc": "铜钱剑伤害与出手频率提升", "damage": 17.0, "cooldown": 1.8},
-	"peachwood_sword": {"name": "桃木剑", "desc": "御剑驱邪，可追击或环身护主", "upgrade_desc": "桃木剑伤害与护身范围提升", "damage": 16.0, "cooldown": 1.9},
+	"peachwood_sword": {"name": "青藤缚邪", "desc": "召唤青藤追踪并缠绕邪祟，造成两段伤害", "upgrade_desc": "提升青藤伤害与缠绕时长", "damage": 16.0, "cooldown": 1.9},
 	"water_array": {"name": "寒潮阵", "desc": "寒潮席卷指定区域，造成伤害并持续减速", "upgrade_desc": "扩大寒潮阵范围，强化冰霜伤害与减速", "damage": 10.0, "cooldown": 3.0},
 	"earth_formation": {"name": "地刺", "desc": "目标脚下地面裂开，岩刺突起造成范围伤害与击退", "upgrade_desc": "地刺覆盖范围与岩刺伤害提升", "damage": 21.0, "cooldown": 2.8}
 }
@@ -72,7 +76,7 @@ const ARTIFACT_DEFS := {
 	"talisman_scroll": {"name": "符箓秘卷", "desc": "强化火符；火符主修 Lv5 时解锁焚天符阵", "icon": "talisman_scroll"},
 	"sword_manual": {"name": "御剑诀", "desc": "强化金系剑意；铜钱剑主修 Lv5 时解锁金锋剑阵", "icon": "sword_manual"},
 	"formation_manual": {"name": "镇岳真解", "desc": "强化土系地刺；地刺主修 Lv5 时解锁镇岳神印", "icon": "formation_manual"},
-	"body_jade": {"name": "护身玉", "desc": "受到的接触伤害降低 8%；桃木剑主修 Lv5 时解锁青木护身剑", "icon": "body_jade"}
+	"body_jade": {"name": "护身玉", "desc": "受到的接触伤害降低 8%；青藤缚邪主修 Lv5 时解锁万藤锁魂", "icon": "body_jade"}
 }
 
 const GENERAL_UPGRADE_DEFS := {
@@ -96,8 +100,8 @@ const SKILL_BRANCHES := {
 		{"id": "return", "name": "回旋", "desc": "命中后追加一次回旋伤害"}
 	],
 	"peachwood_sword": [
-		{"id": "guardian", "name": "护身", "desc": "剑气环身击退近处敌人"},
-		{"id": "chase", "name": "追邪", "desc": "飞剑命中后追击另一名敌人"}
+		{"id": "guardian", "name": "噬灵", "desc": "提高缠绕伤害并汲取少量生命"},
+		{"id": "chase", "name": "蔓生", "desc": "青藤分裂，额外捕获一名邪祟"}
 	],
 	"water_array": [
 		{"id": "cold", "name": "寒流", "desc": "大幅延长减速，为冰系进化铺路"},
@@ -111,7 +115,7 @@ const SKILL_BRANCHES := {
 
 const ELEMENT_DEFS := {
 	"metal": {"name": "金", "skill_id": "copper_coin_sword", "cultivation_name": "剑意凝锋", "cultivation_desc": "铜钱剑伤害提高 8%，强化贯穿与剑气", "icon": "cultivation_metal", "artifact_id": "sword_manual", "evolution_id": "golden_sword_array", "evolution_name": "金锋剑阵", "evolution_desc": "铜钱剑命中后追加两段金色剑气，斩击附近敌人", "effect": "slash"},
-	"wood": {"name": "木", "skill_id": "peachwood_sword", "cultivation_name": "青木回生", "cultivation_desc": "击杀敌人时恢复少量生命，每级提高恢复量", "icon": "cultivation_wood", "artifact_id": "body_jade", "evolution_id": "greenwood_guardian", "evolution_name": "青木护身剑", "evolution_desc": "桃木剑攻击时额外释放护身剑气，击退近身邪祟", "effect": "wood"},
+	"wood": {"name": "木", "skill_id": "peachwood_sword", "cultivation_name": "青木回生", "cultivation_desc": "击杀敌人时恢复少量生命，每级提高恢复量", "icon": "cultivation_wood", "artifact_id": "body_jade", "evolution_id": "greenwood_guardian", "evolution_name": "万藤锁魂", "evolution_desc": "多个根点萌生粗壮青藤，同时缠绕多名敌人", "effect": "wood"},
 	"water": {"name": "水", "skill_id": "water_array", "cultivation_name": "清泉回元", "cultivation_desc": "每秒恢复少量生命；主修时可继续强化续航", "icon": "cultivation_water", "artifact_id": "cold_relic", "evolution_id": "ice_array", "evolution_name": "冰魄阵", "evolution_desc": "水阵进化为冰魄阵，强化范围减速与短暂冻结", "effect": "water"},
 	"fire": {"name": "火", "skill_id": "fire_talisman", "cultivation_name": "余烬续燃", "cultivation_desc": "延长火焰区域并提高灼烧伤害", "icon": "cultivation_fire", "artifact_id": "talisman_scroll", "evolution_id": "heavenfire_array", "evolution_name": "焚天符阵", "evolution_desc": "火符命中后留下持续燃烧的火场，强化范围压制", "effect": "fire"},
 	"earth": {"name": "土", "skill_id": "earth_formation", "cultivation_name": "地脉回响", "cultivation_desc": "扩大地刺覆盖范围并强化击退", "icon": "cultivation_earth", "artifact_id": "formation_manual", "evolution_id": "earth_seal", "evolution_name": "镇岳神印", "evolution_desc": "地刺进化为多格岩刺与地裂震波，强化压制与击退", "effect": "earth"},
@@ -178,6 +182,16 @@ func _ready() -> void:
 	fire_water_hit_vfx_layer.main_ref = self
 	fire_water_hit_vfx_layer.z_index = 34
 	add_child(fire_water_hit_vfx_layer)
+
+	wood_ground_vfx_layer = WOOD_VFX_SCRIPT.new()
+	wood_ground_vfx_layer.main_ref = self
+	wood_ground_vfx_layer.z_index = 13
+	add_child(wood_ground_vfx_layer)
+	wood_bind_vfx_layer = WOOD_VFX_SCRIPT.new()
+	wood_bind_vfx_layer.main_ref = self
+	wood_bind_vfx_layer.ground_layer = false
+	wood_bind_vfx_layer.z_index = 31
+	add_child(wood_bind_vfx_layer)
 
 	# Create the screen-space UI and opening wave before activating the camera.
 	# This keeps the game playable even if a camera API behaves differently on a local engine build.
@@ -249,6 +263,7 @@ func _process(delta: float) -> void:
 
 		_tick_combat_skills(delta)
 		_tick_pending_area_attacks(delta)
+		_tick_wood_vines(delta)
 		_tick_fire_zones(delta)
 		_tick_element_cultivation(delta)
 		_tick_enemies(delta)
@@ -1364,18 +1379,7 @@ func _cast_auto_skill(skill_id: String, target) -> void:
 				sword.return_damage_multiplier = 0.55
 				sword.lifetime = 1.4
 		"peachwood_sword":
-			if branch == "guardian":
-				var guardian_radius := 52.0 + float(skill_level) * 7.0
-				_apply_area_damage(player.position, guardian_radius, damage * 0.72, "wood", 0.0, false, 20.0)
-				_spawn_skill_effect("wood_guardian", player.position, guardian_radius, 0.34)
-			else:
-				_spawn_skill_projectile(target, skill_id, damage)
-			if evolved == "greenwood_guardian":
-				var evolved_guardian_radius := 68.0 + float(skill_level) * 3.0
-				_apply_area_damage(player.position, evolved_guardian_radius, damage * 0.45, "wood", 0.0, false, 18.0)
-				_spawn_skill_effect("greenwood_guardian", player.position, evolved_guardian_radius, 0.42)
-				if _artifact_level("body_jade") > 0:
-					_spawn_skill_effect("body_jade", player.position, evolved_guardian_radius * 0.72, 0.34)
+			_cast_wood_vines(target, damage, skill_level, branch, evolved == "greenwood_guardian")
 		"water_array":
 			var water_radius := 76.0 + float(skill_level) * 9.0
 			var slow_duration := 1.2 + float(skill_level - 1) * 0.12
@@ -1409,6 +1413,97 @@ func _cast_auto_skill(skill_id: String, target) -> void:
 				knockback += 12.0
 			_schedule_area_attack(target.position, earth_radius, damage, knockback, evolved == "earth_seal", branch)
 	skill_cooldowns[skill_id] = cooldown
+
+# Legacy skill/branch/evolution IDs remain stable for cards and old saves.
+# Only the wood combat implementation and public names change.
+func _cast_wood_vines(target, damage: float, level: int, branch: String, evolved: bool) -> void:
+	var targets: Array = [target]
+	var count := 4 if evolved else 1
+	if branch == "chase":
+		count += 1
+	while targets.size() < count:
+		var next_target = null
+		var best := 190.0 if evolved else SECONDARY_CHASE_RANGE
+		for candidate in enemies:
+			if not is_instance_valid(candidate) or candidate.hp <= 0.0 or targets.has(candidate):
+				continue
+			if player.position.distance_to(candidate.position) > AUTO_SKILL_RANGE:
+				continue
+			var distance: float = target.position.distance_to(candidate.position)
+			if distance < best:
+				best = distance
+				next_target = candidate
+		if next_target == null:
+			break
+		targets.append(next_target)
+	var direction: Vector2 = (target.position - player.position).normalized()
+	var root_origin: Vector2 = player.position + direction * 28.0 + Vector2(0, 22)
+	for i in range(targets.size()):
+		if wood_vines.size() >= WOOD_VFX_SCRIPT.MAX_VINES:
+			break
+		var enemy = targets[i]
+		var origin := root_origin + (direction.orthogonal() * 34.0 if i >= 2 else Vector2.ZERO)
+		var size: Vector2 = enemy._sprite_draw_size_for_kind(enemy.kind)
+		var foot: Vector2 = enemy.position + Vector2(0, size.y * 0.4)
+		var strength := damage * (1.0 if i == 0 else (0.65 if evolved else 0.58))
+		if branch == "guardian":
+			strength *= 1.25
+		var grow := clampf(origin.distance_to(foot) / 680.0, 0.14, 0.68)
+		var bound := 0.34 if enemy.is_boss else minf(0.92, 0.60 + float(level - 1) * 0.055)
+		wood_vines.append({"target": weakref(enemy), "origin": origin, "foot": foot, "size": size,
+			"age": -0.055 * float(i), "grow": grow, "bound": bound, "damage": strength,
+			"drain": branch == "guardian", "evolved": evolved, "hit": false, "pulse": false,
+			"fade": 0.0, "seed": float(i) * 2.17 + direction.angle()})
+	if evolved and _artifact_level("body_jade") > 0:
+		_spawn_skill_effect("body_jade", player.position, 28.0, 0.34)
+	_queue_wood_redraw()
+
+func _queue_wood_redraw() -> void:
+	for layer in [wood_ground_vfx_layer, wood_bind_vfx_layer]:
+		if is_instance_valid(layer):
+			layer.queue_redraw()
+
+func _wood_damage(enemy, amount: float, drain: bool) -> void:
+	var hp_before: float = enemy.hp
+	enemy.take_damage(amount)
+	if drain and hp_before > enemy.hp:
+		var player_hp: float = player.hp
+		player.heal(minf(1.5, (hp_before - enemy.hp) * 0.09))
+		if player.hp > player_hp:
+			_spawn_cultivation_feedback("wood", player.position, 22.0)
+
+func _tick_wood_vines(delta: float) -> void:
+	if wood_vines.is_empty():
+		return
+	for i in range(wood_vines.size() - 1, -1, -1):
+		var vine: Dictionary = wood_vines[i]
+		var enemy = vine["target"].get_ref()
+		var age := float(vine["age"]) + delta
+		var grow := float(vine["grow"])
+		var bound := float(vine["bound"])
+		if float(vine["fade"]) > 0.0:
+			vine["fade"] = float(vine["fade"]) + delta
+		elif not is_instance_valid(enemy) or enemy.hp <= 0.0 or not enemies.has(enemy) or (not bool(vine["hit"]) and Vector2(vine["origin"]).distance_to(enemy.position) > AUTO_SKILL_PROJECTILE_MAX_RANGE):
+			vine["fade"] = maxf(0.001, delta)
+		else:
+			vine["age"] = age
+			var size: Vector2 = vine["size"]
+			vine["foot"] = enemy.position + Vector2(0, size.y * 0.4 - enemy.hop_height)
+			if age >= grow and not bool(vine["hit"]):
+				vine["hit"] = true
+				_wood_damage(enemy, float(vine["damage"]) * 0.75, bool(vine["drain"]))
+				if enemy.hp > 0.0:
+					enemy.apply_wood_bind(bound)
+			if age >= grow + bound * 0.55 and bool(vine["hit"]) and not bool(vine["pulse"]):
+				vine["pulse"] = true
+				if enemy.hp > 0.0:
+					_wood_damage(enemy, float(vine["damage"]) * 0.25, bool(vine["drain"]))
+			if age >= grow + bound or enemy.hp <= 0.0:
+				vine["fade"] = maxf(0.001, age - grow - bound)
+		if float(vine["fade"]) >= WOOD_VFX_SCRIPT.FADE_TIME:
+			wood_vines.remove_at(i)
+	_queue_wood_redraw()
+
 
 func _first_enemy_on_segment(start_position: Vector2, end_position: Vector2):
 	var segment := end_position - start_position
@@ -1606,21 +1701,6 @@ func _resolve_projectile_hit(projectile) -> void:
 					_spawn_skill_effect("sword_manual", target.position, 42.0, 0.3)
 			if _cultivation_level("metal") > 0:
 				_spawn_cultivation_feedback("metal", target.position, 24.0)
-		"peachwood_sword":
-			target.take_damage(damage)
-			if branch == "chase" and bool(projectile.allow_secondary_chase):
-				var chase_target = _find_nearest_chain_target(target.position, SECONDARY_CHASE_RANGE, [target])
-				if chase_target != null:
-					var chase_projectile = _spawn_skill_projectile(chase_target, skill_id, damage * 0.52)
-					chase_projectile.position = target.position
-					chase_projectile.hit_targets.append(target)
-					var chase_direction: Vector2 = (chase_target.position - target.position).normalized()
-					if chase_direction.length_squared() > 0.001:
-						chase_projectile.rotation = chase_direction.angle() + PI * 0.5
-					chase_projectile.allow_secondary_chase = false
-					chase_projectile.is_secondary = true
-					chase_projectile.speed = 520.0
-			_spawn_skill_effect("wood", target.position, 18.0, 0.2)
 		_:
 			target.take_damage(damage)
 			_spawn_skill_effect("hit", target.position, 18.0, 0.16)
@@ -1638,9 +1718,6 @@ func _apply_chain_damage(origin_enemy, damage: float, max_targets: int, chain_st
 		if chain_style == "metal":
 			_spawn_chain_effect(origin_enemy.position, next_target.position, 0.2, "metal_chain")
 			_spawn_skill_effect("slash", _metal_hit_center(next_target), 26.0, METAL_VFX_SCRIPT.IMPACT_DURATION, (next_target.position - origin_enemy.position).angle() - 0.5)
-		elif chain_style == "wood":
-			_spawn_chain_effect(origin_enemy.position, next_target.position, 0.22, "wood_chain")
-			_spawn_skill_effect("wood", next_target.position, 22.0, 0.2)
 		else:
 			var evolved := chain_style == "five_thunder"
 			var strike_delay := EARTH_THUNDER_VFX_SCRIPT.EVOLVED_STAGGER * float(i + 1) if evolved else EARTH_THUNDER_VFX_SCRIPT.CHAIN_START + EARTH_THUNDER_VFX_SCRIPT.CHAIN_STAGGER * float(i)
@@ -1805,40 +1882,13 @@ func _draw_skill_effects() -> void:
 			"boss_zone":
 				GROUND_AREA_VFX_SCRIPT.draw_footprint(self, center, area_radius, Color(0.72, 0.08, 0.07, life * 0.12), Color(0.98, 0.22, 0.12, life * 0.9))
 			"wood":
-				draw_arc(center, maxf(0.0, area_radius - 0.8), 0.0, TAU, 64, Color(0.7, 0.73, 0.5, life * 0.7), 1.6, true)
-			"wood_guardian":
-				for i in range(3):
-					var angle := elapsed_seconds * 2.8 + TAU * float(i) / 3.0
-					var direction := Vector2(cos(angle), sin(angle))
-					var tangent := Vector2(-direction.y, direction.x)
-					var sword_base := center + direction * radius * 0.48
-					var sword_tip := center + direction * radius * 0.9
-					draw_line(sword_base, sword_tip, Color(0.2, 0.75, 0.43, life * 0.8), 5.0, true)
-					draw_line(sword_base, sword_tip, Color(0.8, 1.0, 0.74, life * 0.9), 1.6, true)
-					draw_line(sword_base + tangent * 4.0, sword_base - tangent * 4.0, Color(0.62, 0.43, 0.24, life * 0.8), 1.8, true)
-			"greenwood_guardian":
-				draw_arc(center, radius * 0.82, 0.0, TAU, 48, Color(0.24, 0.72, 0.39, life * 0.62), 2.0)
-				draw_arc(center, radius * 0.62, 0.0, TAU, 40, Color(0.65, 0.91, 0.54, life * 0.38), 1.2)
-				for i in range(4):
-					var angle := elapsed_seconds * 2.4 + TAU * float(i) / 4.0
-					var direction := Vector2(cos(angle), sin(angle))
-					var tangent := Vector2(-direction.y, direction.x)
-					var sword_base := center + direction * radius * 0.38
-					var sword_tip := center + direction * radius * 0.88
-					draw_line(sword_base, sword_tip, Color(0.14, 0.56, 0.31, life * 0.82), 5.0, true)
-					draw_line(sword_base, sword_tip, Color(0.8, 1.0, 0.7, life * 0.92), 1.6, true)
-					draw_colored_polygon(PackedVector2Array([sword_tip, sword_tip - direction * 8.0 + tangent * 3.0, sword_tip - direction * 8.0 - tangent * 3.0]), Color(0.82, 1.0, 0.65, life * 0.9))
-					var leaf_center := center + direction * radius * 0.64 + tangent * 5.0
-					draw_colored_polygon(PackedVector2Array([leaf_center - tangent * 3.0, leaf_center + direction * 5.0, leaf_center + tangent * 3.0]), Color(0.36, 0.82, 0.42, life * 0.78))
-			"metal_chain", "wood_chain":
+				_draw_cultivation_feedback(center, minf(radius, 28.0), life, "wood")
+			"metal_chain":
 				var chain_start: Vector2 = effect.get("from", center)
 				var chain_end: Vector2 = effect.get("to", center)
 				if kind == "metal_chain":
 					draw_line(chain_start, chain_end, Color(0.82, 0.56, 0.19, life * 0.8), 5.0, true)
 					draw_line(chain_start, chain_end, Color(1.0, 0.88, 0.53, life), 1.8, true)
-				elif kind == "wood_chain":
-					draw_line(chain_start, chain_end, Color(0.14, 0.52, 0.29, life * 0.78), 4.0, true)
-					draw_line(chain_start, chain_end, Color(0.72, 0.96, 0.61, life), 1.4, true)
 			"sword_manual", "body_jade":
 				_draw_artifact_sigil(center, radius, life, kind)
 			"cultivation_metal", "cultivation_wood":

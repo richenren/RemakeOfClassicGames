@@ -143,6 +143,8 @@ static func cast_element_for_skill(skill_id: String) -> String:
 			return "fire"
 		"thunder_talisman", "five_thunder":
 			return "lightning"
+		"peachwood_sword":
+			return "wood"
 		"earth_formation":
 			return "earth"
 		_:
@@ -171,7 +173,7 @@ func trigger_cast(direction: Vector2, duration: float = CAST_DURATION, element: 
 	if direction.length_squared() > 0.001:
 		cast_direction = direction.normalized()
 		facing = cast_direction
-	cast_element = element if element in ["metal", "water", "fire", "lightning"] else "neutral"
+	cast_element = element if element in ["metal", "water", "fire", "lightning", "wood"] else "neutral"
 	cast_animation_timer = maxf(cast_animation_timer, duration)
 	animation_frame_index = 0
 	animation_frame_elapsed = 0.0
@@ -302,7 +304,7 @@ func _update_animation(delta: float) -> void:
 
 static func cast_uses_paper(element: String) -> bool:
 	# Gold is sword-cultivation: the hand guides summoned steel, not a paper seal.
-	return element != "metal"
+	return element not in ["metal", "wood"]
 
 
 func _draw_metal_cast_pose(center: Vector2, direction: Vector2, progress: float, pulse: float) -> void:
@@ -337,6 +339,13 @@ func _draw_cast_pose() -> void:
 	var talisman_center := hand_anchor + direction * 2.0
 	var pulse := sin(progress * PI)
 	var paper_alpha := 0.9 - progress * 0.08
+	if cast_element == "wood":
+		draw_circle(talisman_center, 4.8 + pulse * 2.4, Color(0.45, 0.76, 0.20, pulse * 0.24))
+		for i in range(3):
+			var angle := float(i) * TAU / 3.0 + progress * 2.0
+			var tip := talisman_center + Vector2.from_angle(angle) * (3.0 + pulse * 5.0)
+			draw_colored_polygon(PackedVector2Array([tip, tip + Vector2.from_angle(angle + 0.7) * 4.0, tip + Vector2.from_angle(angle) * 7.0, tip + Vector2.from_angle(angle - 0.7) * 4.0]), Color(0.48, 0.78, 0.30, pulse * 0.9))
+		return
 	if not cast_uses_paper(cast_element):
 		_draw_metal_cast_pose(talisman_center, direction, progress, pulse)
 		return

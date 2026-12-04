@@ -35,6 +35,7 @@ var hit_flash: float = 0.0
 var slow_timer: float = 0.0
 var slow_multiplier: float = 1.0
 var freeze_timer: float = 0.0
+var wood_bind_timer: float = 0.0
 var wet_timer: float = 0.0
 var burn_timer: float = 0.0
 var burn_dps: float = 0.0
@@ -102,6 +103,7 @@ func tick(delta: float, player_position: Vector2, separation: Vector2) -> void:
 		if slow_timer <= 0.0:
 			slow_multiplier = 1.0
 	freeze_timer = maxf(0.0, freeze_timer - delta)
+	wood_bind_timer = maxf(0.0, wood_bind_timer - delta)
 
 	if is_boss:
 		_tick_boss(delta, player_position)
@@ -119,7 +121,7 @@ func tick(delta: float, player_position: Vector2, separation: Vector2) -> void:
 	if separation.length_squared() > 0.001:
 		direction = (direction + separation * 0.75).normalized()
 
-	var desired_velocity := Vector2.ZERO if freeze_timer > 0.0 else direction * move_speed * slow_multiplier
+	var desired_velocity := Vector2.ZERO if freeze_timer > 0.0 or wood_bind_timer > 0.0 else direction * move_speed * slow_multiplier
 	var acceleration := 300.0 if kind == "armored" else (1050.0 if kind == "jumper" else 560.0)
 	velocity = velocity.move_toward(desired_velocity, acceleration * delta)
 	if velocity.length_squared() < 1.0 and direction == Vector2.ZERO:
@@ -273,6 +275,16 @@ func apply_freeze(duration: float) -> void:
 	velocity *= 0.15
 	queue_redraw()
 
+
+
+func apply_wood_bind(duration: float) -> void:
+	if is_boss:
+		# Boss keeps its action, charge and phase transitions; only walking slows briefly.
+		apply_slow(minf(0.9, duration), 0.82)
+		return
+	wood_bind_timer = maxf(wood_bind_timer, duration)
+	velocity = Vector2.ZERO
+	queue_redraw()
 
 
 func apply_wet(duration: float) -> void:
