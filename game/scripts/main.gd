@@ -1589,7 +1589,7 @@ func _resolve_projectile_hit(projectile) -> void:
 					_spawn_skill_effect("cold_relic", target.position, splash_radius * 0.68, 0.34)
 			if _cultivation_level("water") > 0:
 				_spawn_cultivation_feedback("water", target.position, 24.0)
-			# A short-lived visual-only pool clarifies the water impact without adding damage ticks.
+			# A short-lived visual-only vortex clarifies the impact without adding damage ticks.
 			_spawn_skill_effect("ice_field" if frozen else "water_field", target.position, splash_radius, WATER_FIELD_VISUAL_DURATION)
 		"copper_coin_sword":
 			var hit_damage := damage
@@ -1774,6 +1774,8 @@ func _tick_skill_effects(delta: float) -> void:
 
 
 func _queue_element_vfx_redraw() -> void:
+	if is_instance_valid(fire_water_ground_vfx_layer):
+		fire_water_ground_vfx_layer.sync_water_fields()
 	for layer in [metal_vfx_layer, earth_ground_vfx_layer, earth_thunder_hit_vfx_layer, fire_water_ground_vfx_layer, fire_water_hit_vfx_layer]:
 		if is_instance_valid(layer):
 			layer.queue_redraw()

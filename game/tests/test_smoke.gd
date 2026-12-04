@@ -283,7 +283,7 @@ func _test_sprite_assets(main: Variant) -> void:
 	_check(main.METAL_VFX_SCRIPT.SECOND_STRIKE_DELAY > 0.0 and main.METAL_VFX_SCRIPT.SECOND_STRIKE_DELAY + main.METAL_VFX_SCRIPT.IMPACT_DURATION <= main.METAL_VFX_SCRIPT.EVOLVED_DURATION, "金锋剑阵两次斩光错峰且完整播放")
 	_check(gilded_sword.get_image().get_pixel(0, 0).a == 0.0, "铜钱剑透明边缘")
 	var fluid_vfx = main.FIRE_WATER_VFX_SCRIPT
-	for fluid_atlas in [fluid_vfx.FIRE_HIT, fluid_vfx.WATER_HIT, fluid_vfx.WATER_FIELD, fluid_vfx.ICE_FIELD, fluid_vfx.STEAM, fluid_vfx.ICE_STATUS, fluid_vfx.BURN_STATUS]:
+	for fluid_atlas in [fluid_vfx.FIRE_HIT, fluid_vfx.WATER_HIT, fluid_vfx.ICE_FIELD, fluid_vfx.STEAM, fluid_vfx.ICE_STATUS, fluid_vfx.BURN_STATUS]:
 		var texture: Texture2D = fluid_atlas
 		var fluid_image := texture.get_image()
 		_check(texture.get_size() == Vector2(768, 384), "火水特效为统一8帧透明图集")
@@ -1088,60 +1088,82 @@ func _test_combat_visuals(main: Variant) -> void:
 	_check(base_rect.get_center().is_equal_approx(Vector2(100.0, 200.0)) and flow_rect.get_center().is_equal_approx(base_rect.get_center()) and flow_rect.size.x < base_rect.size.x, "火海与内部火浪保持同一真实伤害中心")
 	var water_cells: PackedVector2Array = main._ground_effect_cells("water")
 	var earth_cells: PackedVector2Array = main._ground_effect_cells("earth")
-	_check(water_cells.is_empty() and main.FIRE_WATER_VFX_SCRIPT.WATER_FIELD.get_size() == Vector2(768, 384), "寒潮替换为自然流动的透明水域图集")
 	var water_vfx = main.FIRE_WATER_VFX_SCRIPT
+	_check(water_cells.is_empty() and water_vfx.WATER_FIELD.get_size() == Vector2(512, 512), "寒潮使用独立旋涡流体材质而非平面8帧水域")
 	var water_rect: Rect2 = water_vfx.water_field_rect(Vector2(102.0, 211.0), 85.0)
 	var ice_rect: Rect2 = water_vfx.water_field_rect(water_rect.get_center(), 85.0, true)
-	_check(water_rect.get_center().is_equal_approx(Vector2(102.0, 211.0)) and ice_rect.get_center().is_equal_approx(water_rect.get_center()) and ice_rect.size.x < water_rect.size.x, "水流与冰晶共用技能的真实中心且冰晶位于水域内")
-	_check(water_vfx.water_field_frame(0.0, Vector2.ZERO) == water_vfx.water_field_frame(8.1 / 12.0, Vector2.ZERO) and water_vfx.water_field_frame(0.0, Vector2.ZERO) != water_vfx.water_field_frame(1.1 / 12.0, Vector2.ZERO), "寒潮水流按12FPS循环、冰晶独立生长消散")
+	_check(water_rect.get_center().is_equal_approx(Vector2(102.0, 211.0)) and ice_rect.get_center().is_equal_approx(water_rect.get_center()) and ice_rect.size.x < water_rect.size.x, "旋涡和冰晶共用真实伤害中心")
+	_check(water_vfx.water_flow_spin(0.5, 0.2) > water_vfx.water_flow_spin(0.5, 0.8) and water_vfx.water_flow_spin(0.0, 0.2) == 0.0, "旋涡内圈速度比外圈快而非整图刚体旋转")
+	var flow: Image = water_vfx.WATER_FIELD.get_image()
+	var clear := 0
+	var visible := 0
+	var translucent := 0
+	var outer := 0
+	var sectors := {}
+	for y in range(1, 512, 4):
+		for x in range(1, 512, 4):
+			var position := Vector2(x - 255.5, y - 255.5)
+			var r: float = position.length() * water_vfx.WATER_FIELD_DIAMETER / 512.0
+			var a := flow.get_pixel(x, y).a
+			if r < 0.95:
+				if a < 0.10:
+					clear += 1
+				else:
+					visible += 1
+					if a < 0.67:
+						translucent += 1
+					if r > 0.55:
+						sectors[int(floor(fposmod(position.angle(), TAU) / (TAU / 8.0)))] = true
+			elif r > 1.23 and a > 0.04:
+				outer += 1
+	_check(visible > clear and clear > 100 and sectors.size() == 8, "旋涡全方向有流体及自然断开的水纹间隙")
+	_check(float(translucent) / maxf(float(visible), 1.0) > 0.80 and outer == 0 and flow.get_pixel(0, 0).a < 0.02, "水谷透明、外围无规则底板")
+	var spray_a: Dictionary = water_vfx.spray_sample(Vector2(10, 20), 85.0, 0.35, 2)
+	var spray_b: Dictionary = water_vfx.spray_sample(Vector2(10, 20), 85.0, 0.45, 2)
+	_check(Vector2(spray_a["point"]) != Vector2(spray_b["point"]) and Vector2(spray_a["point"]).y <= Vector2(spray_a["ground"]).y and Vector2(spray_a["ground"]).distance_to(Vector2(10, 20)) < 85.0, "水滴沿旋流轨迹移动并有离地高度")
+	var ice_texture: Texture2D = water_vfx.ICE_FIELD
 	var ice_coverage: Array[float] = []
-	for atlas_spec in [[water_vfx.WATER_FIELD, true], [water_vfx.ICE_FIELD, false]]:
-		var atlas: Texture2D = atlas_spec[0]
-		var pixels := atlas.get_image()
-		var previous: Image = null
-		for index in range(8):
-			var current := pixels.get_region(Rect2i(water_vfx.frame_region(index)))
-			var diameter: float = water_vfx.WATER_FIELD_DIAMETER if atlas_spec[1] else water_vfx.ICE_OVERLAY_DIAMETER
-			var inside := 0
-			var visible := 0
-			var inner := 0
-			var translucent := 0
-			var outside := 0
-			var edge_changes := 0
-			var sectors := {}
-			for y in range(1, 192, 2):
-				for x in range(1, 192, 2):
-					var p := Vector2(x - 95.5, y - 95.5)
-					var r: float = p.length() * diameter / 192.0
-					var alpha := current.get_pixel(x, y).a
-					if r < 1.0:
-						inside += 1
-						if alpha > 0.1:
-							visible += 1
-							if r > 0.65:
-								sectors[int(floor(fposmod(p.angle(), TAU) / (TAU / 8.0)))] = true
-					if r < 0.8:
-						inner += 1
-						if alpha > 0.1 and alpha < 0.71:
-							translucent += 1
-					if r > 1.24 and alpha > 0.02:
-						outside += 1
-					if previous != null and r > 0.75 and r < 1.24 and absf(alpha - previous.get_pixel(x, y).a) > 0.10:
-						edge_changes += 1
-			_check(outside == 0 and current.get_pixel(0, 0).a <= 0.02 and current.get_pixel(191, 191).a <= 0.02, "寒潮组件%d边缘自然消散且角落透明" % index)
-			if atlas_spec[1]:
-				_check(float(visible) / float(inside) >= 0.78 and sectors.size() == 8, "水域第%d帧连片覆盖全部八方向" % index)
-				_check(float(translucent) / float(inner) >= 0.83, "水域第%d帧内部可见地面纹理而非不透明玻璃片" % index)
-				if previous != null:
-					_check(edge_changes > 10, "水域第%d帧流动边缘变化" % index)
-			else:
-				var coverage := float(visible) / float(inside)
-				ice_coverage.append(coverage)
-				_check(coverage > 0.005 and coverage < 0.25, "冰晶第%d帧仅局部晶簇及霜纹、不形成实心冰板" % index)
-			if previous != null:
-				_check(current.get_data() != previous.get_data(), "寒潮组件%d不是静态重复" % index)
-			previous = current
+	var ice_pixels := ice_texture.get_image()
+	for index in range(8):
+		var current := ice_pixels.get_region(Rect2i(water_vfx.frame_region(index)))
+		var inside := 0
+		var covered := 0
+		for y in range(1, 192, 3):
+			for x in range(1, 192, 3):
+				if Vector2(x - 95.5, y - 95.5).length() * water_vfx.ICE_OVERLAY_DIAMETER / 192.0 < 1.0:
+					inside += 1
+					if current.get_pixel(x, y).a > 0.1:
+						covered += 1
+		var coverage := float(covered) / float(inside)
+		ice_coverage.append(coverage)
+		_check(coverage > 0.005 and coverage < 0.25, "冰晶第%d帧仅局部晶簇及霜纹" % index)
 	_check(ice_coverage[4] > ice_coverage[0] * 3.0 and ice_coverage[7] < ice_coverage[4], "冰晶经历凝结、增强与消散的独立动画")
+	# Exercise real pooled material/sprite lifecycle with two simultaneous fields.
+	var ground = main.fire_water_ground_vfx_layer
+	var effects_before: Array[Dictionary] = main.skill_effects.duplicate(true)
+	main.skill_effects.clear()
+	main._spawn_skill_effect("water_field", Vector2(90, 100), 85.0, 1.15)
+	main._spawn_skill_effect("ice_field", Vector2(240, 200), 133.0, 1.15)
+	main._tick_skill_effects(0.3)
+	var slot_a: Sprite2D = ground._water_slots[0]
+	var slot_b: Sprite2D = ground._water_slots[1]
+	var ice_a: Sprite2D = slot_a.get_meta("ice")
+	var ice_b: Sprite2D = slot_b.get_meta("ice")
+	_check(slot_a.visible and slot_b.visible and not ice_a.visible and ice_b.visible and slot_a.position == Vector2(90, 100) and slot_b.position == Vector2(240, 200), "普通与冰魄旋涡可同时显示且冰晶仅进阶分支可见")
+	_check(slot_a.material != slot_b.material and is_equal_approx(float(slot_a.material.get_shader_parameter("age")), 0.3) and float(slot_b.material.get_shader_parameter("frozen")) == 1.0, "每个旋涡具有独立流速时间和进阶色调")
+	main._tick_skill_effects(1.2)
+	_check(not slot_a.visible and not slot_b.visible and not ice_b.visible, "持续水系过期后隐藏所有水流与冰晶")
+	main._spawn_skill_effect("water_field", Vector2(330, 420), 85.0, 1.15)
+	_check(ground._water_slots[0] == slot_a and slot_a.position == Vector2(330, 420) and not ice_a.visible, "旋涡池复用且无旧特效残留")
+	main.skill_effects = effects_before
+	main._queue_element_vfx_redraw()
+	var terrain = main.EARTH_THUNDER_VFX_SCRIPT
+	var earth_points: PackedVector2Array = terrain.earth_clusters(Vector2(90, 100), 100.0)
+	_check(earth_points.size() == 5 and earth_points == terrain.earth_clusters(Vector2(90, 100), 100.0), "地裂预警和岩刺爆发采用一致的五处自然分布点")
+	var cluster_radius_ok := true
+	for point in earth_points:
+		cluster_radius_ok = cluster_radius_ok and point.distance_to(Vector2(90, 100)) < 100.0
+	_check(cluster_radius_ok, "土系所有岩刺的接地点位于原判定范围内")
 	_check(earth_cells.is_empty(), "土系地刺改用自然多裂纹与岩刺贴图，不使用平铺格子")
 	_check(main.AUTO_SKILL_DEFS.has("earth_formation") and main.AUTO_SKILL_DEFS["earth_formation"].get("name", "") == "地刺", "土系保留内部技能 ID 并将显示名称调整为地刺")
 	_check(main.has_method("_draw_support_array"), "通用辅助阵拥有独立的金色几何阵纹绘制器")
@@ -1193,7 +1215,7 @@ func _test_combat_visuals(main: Variant) -> void:
 		if str(effect.get("kind", "")) == "water_field":
 			saw_water_field = true
 			water_field_duration = float(effect.get("duration", 0.0))
-	_check(saw_water_field, "寒潮命中后留下独立的持续水域波纹视觉")
+	_check(saw_water_field, "寒潮命中后留下独立的持续旋涡流动视觉")
 	_check(is_equal_approx(water_field_duration, main.WATER_FIELD_VISUAL_DURATION), "水域残留时长由独立视觉参数控制")
 	var hp_after_water_impact: float = temp_enemy.hp
 	main._tick_skill_effects(main.WATER_FIELD_VISUAL_DURATION)
