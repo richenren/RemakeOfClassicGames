@@ -1027,30 +1027,45 @@ func _test_combat_visuals(main: Variant) -> void:
 	_check(main.fire_zones.size() == 1, "火符按固定间隔自动生成持续火焰区域")
 	_check(main.has_method("_draw_fire_zones") and is_instance_valid(main.fire_water_ground_vfx_layer), "火场与寒潮水域拥有独立的持续效果绘制层")
 	var fire_cells: PackedVector2Array = main._ground_effect_cells("fire")
-	var fire_sheet: Texture2D = main.FIRE_FIELD_ANIMATION
-	var world_fire_center := Vector2(420.0, 260.0)
-	var prototype_rect: Rect2 = main._fire_sprite_rect(world_fire_center, 78.0)
-	_check(fire_cells.is_empty() and fire_sheet != null, "新火场使用透明连续绘画贴图，不回退到程序绘制")
-	_check(prototype_rect.get_center().is_equal_approx(world_fire_center) and prototype_rect.size.is_equal_approx(Vector2.ONE * 156.0), "火场绘制中心与实际伤害中心一致，正方形图格直径为2R")
-	_check(fire_sheet.get_size() == Vector2(768.0, 768.0) and main.FIRE_FIELD_ANIMATION_FRAME_COUNT == 16 and main.FIRE_FIELD_ANIMATION_FPS == 12.0, "火系重制为16帧192x192贴图，仍以12FPS播放")
-	var fire_animation_pixels: Image = fire_sheet.get_image()
-	var first_frame: Image = fire_animation_pixels.get_region(Rect2i(main._fire_field_frame_region(0)))
-	var changed_frames := 0
-	for frame_index in range(main.FIRE_FIELD_ANIMATION_FRAME_COUNT):
-		var region: Rect2 = main._fire_field_frame_region(frame_index)
-		var frame: Image = fire_animation_pixels.get_region(Rect2i(region))
-		_check(region.position == Vector2(frame_index % 4, floori(float(frame_index) / 4.0)) * 192 and region.size == Vector2(192, 192) and frame.get_used_rect().has_area(), "火场第%d帧区域有效且非空" % frame_index)
-		_check(frame.get_pixel(0, 0).a <= 0.02 and frame.get_pixel(191, 191).a <= 0.02, "火场第%d帧透明外边缘" % frame_index)
-		_check(_is_round_area_frame(frame), "火场第%d帧中心实心且16方向覆盖圆形，圆外透明" % frame_index)
-		if frame.get_data() != first_frame.get_data():
-			changed_frames += 1
-	_check(changed_frames >= 12, "持续火场各帧自然变化，并非重复静态图")
-	var sample_fire: Dictionary = {"position": world_fire_center, "radius": 78.0, "duration": 3.0, "time": 3.0}
+	var field_vfx = main.FIRE_FIELD_VFX_SCRIPT
+	_check(fire_cells.is_empty() and field_vfx.FLAMES.get_size() == Vector2(768, 768), "火场改为两组独立火簇8帧图集，不再使用完整圆盘")
+	_check(field_vfx.FLOW.get_size() == Vector2(768, 384) and field_vfx.FPS == 12.0, "进化火场额外使用8帧独立火浪")
+	for atlas_spec in [[field_vfx.FLAMES, 16], [field_vfx.FLOW, 8]]:
+		var atlas_texture: Texture2D = atlas_spec[0]
+		var atlas_pixels: Image = atlas_texture.get_image()
+		var previous_frame: Image = null
+		for component_index in range(atlas_spec[1]):
+			var component_region: Rect2 = field_vfx.frame_region(component_index)
+			var component: Image = atlas_pixels.get_region(Rect2i(component_region))
+			_check(component.get_used_rect().has_area() and component.get_pixel(0, 0).a <= 0.02 and component.get_pixel(191, 191).a <= 0.02, "火焰组件%d有效且透明边缘" % component_index)
+			if previous_frame != null:
+				_check(component.get_data() != previous_frame.get_data(), "火焰组件%d并非上一帧静态重复" % component_index)
+			previous_frame = component
+	var scorch_pixels: Image = field_vfx.SCORCH.get_image()
+	_check(scorch_pixels.get_pixel(0, 0).a <= 0.02 and scorch_pixels.get_pixel(scorch_pixels.get_width() - 1, scorch_pixels.get_height() - 1).a <= 0.02, "焦土余烬底层透明无边框")
+	var normal_layout: Array = main.fire_zones[0]["visual_clusters"]
+	_check(normal_layout.size() == field_vfx.NORMAL_CLUSTERS and normal_layout.size() >= 28 and not main.fire_zones[0]["evolved_visual"], "普通火场具有至少28个独立火簇")
+	for evolved_layout in [false, true]:
+		var clusters: Array = field_vfx.cluster_layout(12345, evolved_layout)
+		var sectors: Dictionary = {}
+		var phases: Dictionary = {}
+		var all_within := true
+		var inner_count := 0
+		for cluster in clusters:
+			var offset: Vector2 = cluster["offset"]
+			all_within = all_within and offset.length() <= 0.88
+			if offset.length() < 0.4:
+				inner_count += 1
+			sectors[int(floor(fposmod(offset.angle(), TAU) / (TAU / 8.0)))] = true
+			phases[int(cluster["phase"])] = true
+		_check(all_within and sectors.size() == 8 and inner_count >= 4, "火簇固定锚点分布于真实半径内、中心及全部八方向")
+		_check(phases.size() >= 6 and clusters == field_vfx.cluster_layout(12345, evolved_layout), "火簇动画错相且随机布局可复现")
+		_check(clusters.size() == (field_vfx.EVOLVED_CLUSTERS if evolved_layout else field_vfx.NORMAL_CLUSTERS), "火场普通与进化密度区分")
 	var loop_valid := true
-	for frame_index in range(17):
-		sample_fire["time"] = 3.0 - (float(frame_index) + 0.1) / 12.0
-		loop_valid = loop_valid and main._fire_field_frame_index(sample_fire) == frame_index % 16
-	_check(loop_valid, "火场16帧按12FPS持续循环")
+	for component_index in range(17):
+		loop_valid = loop_valid and field_vfx.frame_index((float(component_index) + 0.1) / 12.0, 0) == component_index % 8
+	_check(loop_valid and field_vfx.frame_index(0.0, 3, 1.0, 1) == 11, "两个火簇独立按12FPS错相循环")
+	_check(field_vfx.flow_layout(12345).size() == field_vfx.EVOLVED_STREAMS, "进化火场独立四组流动火浪")
 	var water_cells: PackedVector2Array = main._ground_effect_cells("water")
 	var earth_cells: PackedVector2Array = main._ground_effect_cells("earth")
 	_check(water_cells.is_empty() and main.FIRE_WATER_VFX_SCRIPT.WATER_FIELD.get_size() == Vector2(768, 384), "水域替换为圆形透明水面图集")
@@ -1255,6 +1270,11 @@ func _test_combat_visuals(main: Variant) -> void:
 		main.projectiles[0].speed = 10000.0
 		main._tick_projectiles(0.1)
 	_check(main.fire_zones.size() > 0 and _has_skill_effect(main, "heavenfire_impact") and _has_skill_effect(main, "talisman_seal"), "焚天符阵具有独立爆燃与符箓法器反馈")
+	var saw_evolved_fire := false
+	for zone in main.fire_zones:
+		if bool(zone.get("evolved_visual", false)):
+			saw_evolved_fire = zone["visual_clusters"].size() == main.FIRE_FIELD_VFX_SCRIPT.EVOLVED_CLUSTERS and zone["visual_streams"].size() == main.FIRE_FIELD_VFX_SCRIPT.EVOLVED_STREAMS
+	_check(saw_evolved_fire, "焚天符阵命中产生密集进化火场和流动火浪")
 
 	for old_projectile in main.projectiles:
 		old_projectile.queue_free()

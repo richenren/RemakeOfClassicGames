@@ -11,11 +11,8 @@ const METAL_VFX_SCRIPT = preload("res://scripts/metal_vfx.gd")
 const EARTH_THUNDER_VFX_SCRIPT = preload("res://scripts/earth_thunder_vfx.gd")
 const GROUND_AREA_VFX_SCRIPT = preload("res://scripts/ground_area_vfx.gd")
 const FIRE_WATER_VFX_SCRIPT = preload("res://scripts/fire_water_vfx.gd")
-# Sixteen newly painted, transparent 192x192 frames, retaining the previous playback rate.
-const FIRE_FIELD_ANIMATION: Texture2D = preload("res://assets/sprites/fire_field_circle_frames.png")
-const FIRE_FIELD_ANIMATION_FRAME_SIZE := Vector2(192.0, 192.0)
-const FIRE_FIELD_ANIMATION_FRAME_COUNT := 16
-const FIRE_FIELD_ANIMATION_FPS := 12.0
+# Organic fire field: independent flame components, no outlined ground disc.
+const FIRE_FIELD_VFX_SCRIPT = preload("res://scripts/fire_field_vfx.gd")
 
 const WORLD_SIZE := Vector2(2400.0, 1600.0)
 const MAX_ENEMIES := 100
@@ -1726,13 +1723,18 @@ func _spawn_fire_zone(center: Vector2, skill_level: int, evolved_burst: bool = f
 		radius += 14.0
 		duration += 0.7
 		damage += 1.0
+	var visual_seed := hash(center) ^ int(elapsed_seconds * 1000.0) ^ (1 if evolved_burst else 0)
 	fire_zones.append({
 		"position": center,
 		"radius": radius,
 		"time": duration,
 		"duration": duration,
 		"tick_timer": 0.25,
-		"damage": damage
+		"damage": damage,
+		"evolved_visual": evolved_burst,
+		"visual_seed": visual_seed,
+		"visual_clusters": FIRE_FIELD_VFX_SCRIPT.cluster_layout(visual_seed, evolved_burst),
+		"visual_streams": FIRE_FIELD_VFX_SCRIPT.flow_layout(visual_seed) if evolved_burst else []
 	})
 	if fire_zones.size() > 4:
 		fire_zones.remove_at(0)
@@ -1884,40 +1886,9 @@ func _ground_effect_cells(_effect_kind: String) -> PackedVector2Array:
 	return PackedVector2Array()
 
 
-func _fire_sprite_rect(center: Vector2, radius: float) -> Rect2:
-	# Square UV cell maps directly to the circular damage footprint.
-	return GROUND_AREA_VFX_SCRIPT.diameter_rect(center, radius)
-
-
-func _fire_field_frame_index(zone: Dictionary) -> int:
-	# Animate from this zone's age so overlapping fires need no extra combat-state fields.
-	var duration := maxf(0.01, float(zone.get("duration", 3.0)))
-	var remaining := clampf(float(zone.get("time", duration)), 0.0, duration)
-	var elapsed := duration - remaining
-	return int(floor(elapsed * FIRE_FIELD_ANIMATION_FPS)) % FIRE_FIELD_ANIMATION_FRAME_COUNT
-
-
-func _fire_field_frame_region(frame_index: int) -> Rect2:
-	return Rect2(
-		Vector2(frame_index % 4, floori(float(frame_index) / 4.0)) * FIRE_FIELD_ANIMATION_FRAME_SIZE,
-		FIRE_FIELD_ANIMATION_FRAME_SIZE
-	)
-
-
 func _draw_fire_zones() -> void:
 	for zone in fire_zones:
-		var center: Vector2 = zone.get("position", Vector2.ZERO)
-		var radius := float(zone.get("radius", 78.0))
-		# Painted flame tips roll continuously; retain the original final 0.15s fade.
-		var fade := clampf(float(zone.get("time", 0.0)) / 0.15, 0.0, 1.0)
-		var frame_index := _fire_field_frame_index(zone)
-		GROUND_AREA_VFX_SCRIPT.draw_footprint(self, center, radius, Color("#602915", fade * 0.30), Color("#b8612d", fade * 0.38))
-		draw_texture_rect_region(
-			FIRE_FIELD_ANIMATION,
-			_fire_sprite_rect(center, radius),
-			_fire_field_frame_region(frame_index),
-			Color(1.0, 1.0, 1.0, fade), false, true
-		)
+		FIRE_FIELD_VFX_SCRIPT.draw_zone(self, zone)
 
 
 func cast_active_skill() -> void:
