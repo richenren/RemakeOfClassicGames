@@ -1,5 +1,6 @@
 extends Node2D
 
+const BOSS_COMBAT = preload("res://scripts/boss_combat.gd")
 const FIRE_WATER_STATUS = preload("res://scripts/fire_water_vfx.gd")
 
 const BOSS_PHASE1_FRAMES: SpriteFrames = preload("res://assets/sprites/enemy_boss_phase1_frames.tres")
@@ -56,6 +57,15 @@ var boss_last_action: String = ""
 var boss_charge_direction: Vector2 = Vector2.LEFT
 var boss_attack_target: Vector2 = Vector2.ZERO
 var boss_attack_event: String = ""
+var boss_attack_origin := Vector2.ZERO
+var boss_attack_direction := Vector2.LEFT
+var boss_charge_end := Vector2.ZERO
+var boss_charge_segment_from := Vector2.ZERO
+var boss_charge_segment_to := Vector2.ZERO
+var boss_charge_segment_active := false
+var boss_charge_hit := false
+var boss_blockade_centers := PackedVector2Array()
+var boss_skill_cooldowns: Dictionary = {}
 static var _concept_enemy_textures: Array[Texture2D] = []
 
 
@@ -95,7 +105,8 @@ func tick(delta: float, player_position: Vector2, separation: Vector2) -> void:
 	wet_timer = maxf(0.0, wet_timer - delta)
 	if burn_timer > 0.0:
 		burn_timer = maxf(0.0, burn_timer - delta)
-		hp = maxf(0.0, hp - burn_dps * delta)
+		if not is_boss or boss_action != "phase_shift":
+			hp = maxf(0.0, hp - burn_dps * delta)
 		if burn_timer <= 0.0:
 			burn_dps = 0.0
 	if slow_timer > 0.0:
@@ -107,8 +118,7 @@ func tick(delta: float, player_position: Vector2, separation: Vector2) -> void:
 
 	if is_boss:
 		_tick_boss(delta, player_position)
-		position.x = clampf(position.x, 30.0, 2370.0)
-		position.y = clampf(position.y, 30.0, 1570.0)
+		position = position.clamp(BOSS_COMBAT.ARENA_MIN, BOSS_COMBAT.ARENA_MAX)
 		queue_redraw()
 		return
 
@@ -148,13 +158,46 @@ func tick(delta: float, player_position: Vector2, separation: Vector2) -> void:
 	queue_redraw()
 
 
+func _begin_boss_attack(kind_name: String, player_position: Vector2) -> void:
+	boss_last_action = kind_name
+	boss_attack_origin = position
+	boss_attack_target = player_position.clamp(BOSS_COMBAT.ARENA_MIN, BOSS_COMBAT.ARENA_MAX)
+	boss_attack_direction = (boss_attack_target - position).normalized()
+	if boss_attack_direction.length_squared() < 0.001:
+		boss_attack_direction = facing_direction if facing_direction.length_squared() > 0.001 else Vector2.LEFT
+	facing_direction = boss_attack_direction
+	boss_charge_direction = boss_attack_direction
+	boss_charge_end = BOSS_COMBAT.ray_end(position, boss_charge_direction, BOSS_COMBAT.CHARGE_DISTANCE[BOSS_COMBAT.phase_index(boss_phase)])
+	boss_charge_hit = false
+	boss_blockade_centers = BOSS_COMBAT.blockade_centers(boss_attack_target, boss_attack_direction) if kind_name == "blockade" else PackedVector2Array()
+	boss_action = kind_name + "_windup"
+	boss_action_timer = BOSS_COMBAT.windup(kind_name, boss_phase)
+	boss_skill_cooldowns[kind_name] = float(BOSS_COMBAT.ATTACKS[kind_name]["cooldown"])
+	is_moving = false
+	velocity = Vector2.ZERO
+
+
+func _finish_boss_attack(kind_name: String) -> void:
+	boss_action = "recovery"
+	boss_action_timer = BOSS_COMBAT.recovery(kind_name, boss_phase)
+	is_moving = false
+	velocity = Vector2.ZERO
+
+
 func _tick_boss(delta: float, player_position: Vector2) -> void:
 	boss_attack_event = ""
+	boss_charge_segment_active = false
+	for kind_name in boss_skill_cooldowns:
+		boss_skill_cooldowns[kind_name] = maxf(0.0, float(boss_skill_cooldowns[kind_name]) - delta)
 	if boss_phase == 1 and hp <= max_hp * 0.5:
 		boss_phase = 2
 		boss_action = "phase_shift"
-		boss_action_timer = 0.9
+		boss_attack_event = "phase_shift"
+		boss_action_timer = BOSS_COMBAT.PHASE_SHIFT_DURATION
 		boss_cooldown = 1.0
+		boss_skill_cooldowns.clear()
+		boss_blockade_centers.clear()
+		is_moving = false
 		velocity = Vector2.ZERO
 		return
 
@@ -164,43 +207,39 @@ func _tick_boss(delta: float, player_position: Vector2) -> void:
 		boss_action_timer -= delta
 		if boss_action_timer <= 0.0:
 			boss_action = "idle"
-			boss_cooldown = 0.8
+			boss_cooldown = BOSS_COMBAT.PHASE_SHIFT_COOLDOWN
 		return
 
-	if boss_action in ["charge_windup", "slam_windup", "zone_windup"]:
+	if boss_action.ends_with("_windup"):
 		is_moving = false
 		velocity = Vector2.ZERO
 		boss_action_timer -= delta
 		if boss_action_timer <= 0.0:
-			match boss_action:
-				"charge_windup":
-					boss_charge_direction = (boss_attack_target - position).normalized()
-					if boss_charge_direction.length_squared() < 0.001:
-						boss_charge_direction = facing_direction
-					boss_action = "charge"
-					boss_action_timer = 0.5 if boss_phase == 2 else 0.42
-				"slam_windup":
-					boss_attack_event = "slam"
-					boss_action = "recovery"
-					boss_action_timer = 0.42 if boss_phase == 2 else 0.58
-				"zone_windup":
-					boss_attack_event = "zone"
-					boss_action = "recovery"
-					boss_action_timer = 0.42 if boss_phase == 2 else 0.58
+			var kind_name := boss_action.trim_suffix("_windup")
+			if kind_name == "charge":
+				boss_action = "charge"
+				boss_action_timer = position.distance_to(boss_charge_end) / float(BOSS_COMBAT.CHARGE_SPEED[BOSS_COMBAT.phase_index(boss_phase)])
+				boss_charge_hit = false
+				if boss_action_timer <= 0.001:
+					_finish_boss_attack("charge")
+			elif BOSS_COMBAT.ATTACKS.has(kind_name):
+				boss_attack_event = kind_name
+				_finish_boss_attack(kind_name)
 		return
 
 	if boss_action == "charge":
 		is_moving = true
 		facing_direction = boss_charge_direction
-		var charge_speed := 390.0 if boss_phase == 2 else 330.0
+		var charge_speed := float(BOSS_COMBAT.CHARGE_SPEED[BOSS_COMBAT.phase_index(boss_phase)])
 		velocity = boss_charge_direction * charge_speed
-		position += velocity * delta
+		boss_charge_segment_from = position
+		position = position.move_toward(boss_charge_end, charge_speed * maxf(0.0, minf(delta, boss_action_timer)))
+		boss_charge_segment_to = position
+		boss_charge_segment_active = true
 		gait_phase += delta * 15.0
 		boss_action_timer -= delta
-		if boss_action_timer <= 0.0:
-			boss_action = "recovery"
-			boss_action_timer = 0.38 if boss_phase == 2 else 0.52
-			velocity = Vector2.ZERO
+		if boss_action_timer <= 0.001 or position.distance_squared_to(boss_charge_end) < 0.01:
+			_finish_boss_attack("charge")
 		return
 
 	if boss_action == "recovery":
@@ -209,7 +248,8 @@ func _tick_boss(delta: float, player_position: Vector2) -> void:
 		boss_action_timer -= delta
 		if boss_action_timer <= 0.0:
 			boss_action = "idle"
-			boss_cooldown = randf_range(2.0, 2.8) if boss_phase == 2 else randf_range(3.0, 4.0)
+			var index := BOSS_COMBAT.phase_index(boss_phase)
+			boss_cooldown = randf_range(BOSS_COMBAT.GLOBAL_COOLDOWN_MIN[index], BOSS_COMBAT.GLOBAL_COOLDOWN_MAX[index])
 		return
 
 	var to_player: Vector2 = player_position - position
@@ -231,22 +271,14 @@ func _tick_boss(delta: float, player_position: Vector2) -> void:
 	boss_cooldown -= delta
 	if boss_cooldown > 0.0:
 		return
-	var choices: Array[String] = ["charge", "slam", "zone"]
-	if distance < 180.0:
-		choices.erase("charge")
-	elif distance > 300.0:
-		choices.erase("slam")
+	position = position.clamp(BOSS_COMBAT.ARENA_MIN, BOSS_COMBAT.ARENA_MAX)
+	distance = position.distance_to(player_position)
+	var choices := BOSS_COMBAT.legal_attacks(distance, boss_phase, boss_skill_cooldowns, boss_last_action)
 	if choices.is_empty():
-		choices = ["zone"]
-	if choices.size() > 1 and choices.has(boss_last_action):
-		choices.erase(boss_last_action)
-	var chosen: String = choices[randi_range(0, choices.size() - 1)]
-	boss_last_action = chosen
-	boss_attack_target = player_position
-	boss_action = chosen + "_windup"
-	boss_action_timer = 0.52 if boss_phase == 2 else 0.72
-	is_moving = false
-	velocity = Vector2.ZERO
+		boss_cooldown = 0.18
+		return
+	_begin_boss_attack(BOSS_COMBAT.choose_attack(choices, distance), player_position)
+
 
 
 func take_damage(amount: float) -> void:
@@ -322,9 +354,9 @@ func _sprite_animation_name(enemy_kind: String = "") -> String:
 		match boss_action:
 			"charge_windup", "charge":
 				return "charge_" + _sprite_direction_name()
-			"slam_windup":
+			"slam_windup", "claw_windup":
 				return "slam_" + _sprite_direction_name()
-			"zone_windup", "phase_shift":
+			"zone_windup", "blockade_windup", "phase_shift":
 				return "zone_" + _sprite_direction_name()
 			"recovery":
 				return "idle_" + _sprite_direction_name()
@@ -508,21 +540,7 @@ func _draw() -> void:
 		draw_circle(Vector2(0.0, 16.0), 42.0, Color(0.36, 0.08, 0.07, 0.13 if boss_phase == 1 else 0.24))
 		if boss_phase == 2:
 			draw_arc(Vector2(0.0, 20.0), 50.0 + sin(animation_time * 5.0) * 2.5, 0.0, TAU, 48, Color(0.72, 0.16, 0.10, 0.62), 2.2)
-		if boss_action == "charge_windup":
-			var charge_offset: Vector2 = boss_attack_target - position
-			draw_line(Vector2(0.0, 20.0), charge_offset, Color(0.95, 0.18, 0.12, 0.22), 10.0)
-			draw_line(Vector2(0.0, 20.0), charge_offset, Color(1.0, 0.55, 0.28, 0.82), 2.6)
-		elif boss_action == "slam_windup":
-			var warning_alpha := 0.35 + (1.0 - clampf(boss_action_timer / 0.72, 0.0, 1.0)) * 0.55
-			draw_circle(Vector2.ZERO, 148.0, Color(0.72, 0.08, 0.06, warning_alpha * 0.14))
-			draw_arc(Vector2.ZERO, 148.0, 0.0, TAU, 56, Color(0.98, 0.28, 0.16, warning_alpha), 3.0)
-		elif boss_action == "zone_windup":
-			var zone_center: Vector2 = boss_attack_target - position
-			var zone_alpha := 0.35 + (1.0 - clampf(boss_action_timer / 0.72, 0.0, 1.0)) * 0.55
-			draw_circle(zone_center, 104.0, Color(0.76, 0.08, 0.07, zone_alpha * 0.18))
-			draw_arc(zone_center, 104.0, 0.0, TAU, 48, Color(1.0, 0.28, 0.18, zone_alpha), 3.0)
-		elif boss_action == "phase_shift":
-			draw_circle(Vector2.ZERO, 64.0, Color(0.92, 0.14, 0.08, 0.18))
+
 	elif kind == "armored":
 		draw_circle(Vector2(0.0, 12.0), 18.0, Color(0.45, 0.40, 0.29, 0.10))
 

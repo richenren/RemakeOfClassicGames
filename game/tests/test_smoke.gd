@@ -46,11 +46,213 @@ func _run_tests() -> void:
 	_test_combat_visuals(main)
 	_test_round_area_boundaries(main)
 	await _test_wood_runtime()
+	await _test_boss_runtime()
 
 	main.queue_free()
 	await process_frame
 	print("=== 测试汇总：%d 通过，%d 失败 ===" % [passed, failed])
 	quit(1 if failed > 0 else 0)
+
+func _test_boss_runtime() -> void:
+	var main: Variant = MAIN_SCENE.instantiate()
+	root.add_child(main)
+	main.set_process(false)
+	for enemy in main.enemies:
+		enemy.queue_free()
+	main.enemies.clear()
+	var boss: Variant = ENEMY_SCRIPT.new()
+	boss.setup("boss")
+	main.add_child(boss)
+	main.enemies.append(boss)
+	var p: Variant = main.player
+	var combat = main.BOSS_COMBAT
+	var start := Vector2(900, 800)
+	var phase1: Array[String] = combat.legal_attacks(230, 1, {}, "")
+	var phase2: Array[String] = combat.legal_attacks(230, 2, {}, "")
+	_check(phase1.has("charge") and phase1.has("claw") and not phase1.has("blockade") and phase2.has("blockade"), "尸王一阶段四招、二阶段解锁封路")
+	_check(combat.legal_attacks(90, 2, {}, "").has("slam") and not combat.legal_attacks(90, 2, {}, "").has("charge"), "近身不选冲锋，远程不选震地")
+	_check(combat.legal_attacks(580, 2, {}, "") == ["charge"], "远距离冲锋合法，超距技能不会空放")
+	_check(combat.legal_attacks(730, 2, {}, "").is_empty(), "过远目标先追击，不释放无意义技能")
+	_check(not combat.legal_attacks(230, 2, {"claw": 1.0}, "charge").has("claw") and not combat.legal_attacks(230, 2, {}, "charge").has("charge"), "独立冷却和最近招式限制有效")
+	for phase in [1, 2]:
+		boss.boss_phase = phase
+		boss.hp = boss.max_hp if phase == 1 else boss.max_hp * 0.45
+		boss.position = start
+		p.position = start + Vector2(250, 0)
+		p.hp = p.max_hp
+		p.invuln_time = 0.0
+		boss._begin_boss_attack("charge", p.position)
+		var end: Vector2 = boss.boss_charge_end
+		main._apply_area_damage(start + Vector2(-10,0), 40.0, 0.0, "earth", 0.0, false, 30.0)
+		_check(boss.position == start and boss.boss_charge_end == end, "土系击退不改变已锁定的冲锋预警轨迹")
+		_check(is_equal_approx(start.distance_to(end), float(combat.CHARGE_DISTANCE[phase - 1])), "尸王阶段%d冲锋预警终点拥有准确距离" % phase)
+		p.position = start + Vector2(250, 120)
+		main._tick_enemies(combat.windup("charge", phase) + 0.01)
+		_check(boss.boss_action == "charge" and boss.boss_charge_end == end and boss.boss_charge_direction.is_equal_approx(Vector2.RIGHT), "预警锁定方向与终点，不追踪侧移玩家")
+		for n in range(20):
+			if boss.boss_action != "charge":
+				break
+			main._tick_enemies(0.071)
+			await process_frame
+		_check(boss.position.is_equal_approx(end) and boss.boss_action == "recovery", "实际冲锋精确停在预警终点并进入硬直")
+		_check(p.hp == p.max_hp, "离开冲锋走廊不受伤")
+	# Swept hit must not tunnel even on a single large tick, and can occur only once.
+	boss.boss_phase = 1
+	boss.hp = boss.max_hp
+	boss.position = start
+	p.position = start + Vector2(190, 0)
+	p.hp = p.max_hp
+	p.invuln_time = 0.0
+	boss._begin_boss_attack("charge", p.position)
+	main._tick_enemies(0.86)
+	main._tick_enemies(1.0)
+	var after_charge: float = p.hp
+	_check(is_equal_approx(after_charge, p.max_hp - boss.contact_damage * 1.3) and boss.boss_charge_hit, "大步长冲锋连续碰撞命中一次且没有附加接触伤害")
+	p.invuln_time = 0.0
+	main._resolve_boss_charge(boss)
+	_check(p.hp == after_charge, "同一次冲锋不能重复伤害")
+	var wall_start := Vector2(2260, 1450)
+	var dir := Vector2(1, 0.5).normalized()
+	var wall_end: Vector2 = combat.ray_end(wall_start, dir, 400)
+	_check(is_equal_approx(wall_end.x, combat.ARENA_MAX.x) and (wall_end - wall_start).normalized().is_equal_approx(dir), "边界沿原方向提前终止，不产生折线冲锋")
+	p.invuln_time = 1.0
+	var safe_pos: Vector2 = p.position
+	_check(not main._boss_hit_player(boss, "slam", start) and p.position == safe_pos and p.hp == after_charge, "无敌期间伤害及击退均不执行")
+	# Stationary area attack uses the location saved by the windup.
+	for name in ["slam", "zone"]:
+		boss.position = start
+		p.position = start + Vector2(110, 0)
+		boss._begin_boss_attack(name, p.position)
+		var center: Vector2 = start if name == "slam" else boss.boss_attack_target
+		var radius: float = combat.SLAM_RADIUS if name == "slam" else combat.ZONE_RADIUS
+		p.hp = p.max_hp
+		p.invuln_time = 0.0
+		p.position = center + Vector2(radius + 1.0, 0)
+		main._tick_enemies(combat.windup(name, 1) + 0.01)
+		_check(p.hp == p.max_hp and main.boss_hazards[-1]["position"] == center, "%s 预警锁点与爆发半径一致，范围外安全" % name)
+		p.position = center + Vector2(radius - 1.0, 0)
+		main._resolve_boss_attack(boss, name)
+		_check(p.hp < p.max_hp, "%s 半径内确实受伤" % name)
+		main._clear_boss_hazards()
+	for phase in [1, 2]:
+		boss.boss_phase = phase
+		boss.hp = boss.max_hp if phase == 1 else boss.max_hp * 0.45
+		boss.position = start
+		p.position = start + Vector2(250, 0)
+		boss._begin_boss_attack("claw", p.position)
+		p.position = start + Vector2(250, 0).rotated(deg_to_rad(12))
+		p.hp = p.max_hp
+		p.invuln_time = 0.0
+		main._tick_enemies(combat.windup("claw", phase) + 0.01)
+		_check(main.boss_hazards.size() == (3 if phase == 1 else 5), "阶段%d释放真实爪波数量" % phase)
+		for n in range(30):
+			main._tick_boss_hazards(0.061)
+			await process_frame
+		_check(p.hp == p.max_hp and main.boss_hazards.is_empty(), "扇形爪波间隙可安全穿行，越界/到达终点后清除")
+	boss.position = start
+	boss._begin_boss_attack("claw", start + Vector2(220, 0))
+	p.position = start + Vector2(220, 0)
+	p.hp = p.max_hp
+	p.invuln_time = 0.0
+	main._tick_enemies(0.70)
+	main._tick_boss_hazards(1.1)
+	_check(is_equal_approx(p.hp, p.max_hp - boss.contact_damage * 1.1) and main.boss_hazards.size() == 4, "爪波扫掠命中一次后销毁该弹体")
+	main._clear_boss_hazards()
+	# Fixed, separated blockade centers remain in bounds at all four corners.
+	for corner in [Vector2(30, 30), Vector2(2370, 30), Vector2(30, 1570), Vector2(2370, 1570)]:
+		var centers: PackedVector2Array = combat.blockade_centers(corner, Vector2(1, 1))
+		var valid := centers.size() == 3
+		for c in centers:
+			valid = valid and c.x >= combat.ARENA_MIN.x + combat.BLOCKADE_RADIUS - 0.01 and c.x <= combat.ARENA_MAX.x - combat.BLOCKADE_RADIUS + 0.01 and c.y >= combat.ARENA_MIN.y + combat.BLOCKADE_RADIUS - 0.01 and c.y <= combat.ARENA_MAX.y - combat.BLOCKADE_RADIUS + 0.01
+		_check(valid and is_equal_approx(centers[0].distance_to(centers[1]), combat.BLOCKADE_SPACING) and centers[0].distance_to(centers[1]) > 2.0 * (combat.BLOCKADE_RADIUS + p.collision_radius), "封路靠边不重叠且留有可通行间隙")
+	boss.position = start
+	p.position = start + Vector2(200, 0)
+	boss._begin_boss_attack("blockade", p.position)
+	var points: PackedVector2Array = boss.boss_blockade_centers.duplicate()
+	p.position = (points[0] + points[1]) * 0.5
+	p.hp = p.max_hp
+	p.invuln_time = 0.0
+	main._tick_enemies(0.94)
+	_check(main.boss_hazards.is_empty() and p.hp == p.max_hp, "封路预警期间不伤害玩家")
+	main._tick_enemies(0.02)
+	main._tick_boss_hazards(0.1)
+	_check(main.boss_hazards.size() == 3 and main.boss_hazards[1]["position"] == points[1] and p.hp == p.max_hp, "三个封路区锁定且间隙无伤害")
+	p.position = points[1]
+	main._tick_boss_hazards(0.1)
+	var after_field: float = p.hp
+	p.invuln_time = 0.0
+	main._tick_boss_hazards(0.1)
+	_check(is_equal_approx(after_field, p.max_hp - boss.contact_damage * 0.65) and p.hp == after_field, "持续区域伤害有独立节拍，不逐帧伤害")
+	p.position = (points[0] + points[1]) * 0.5
+	main._tick_boss_hazards(2.5)
+	_check(main.boss_hazards.is_empty(), "封路持续结束后清除")
+	# Phase shift discards phase-one projectiles and does not strike nearby players.
+	boss.boss_phase = 1
+	boss.hp = boss.max_hp
+	boss.position = start
+	p.position = start + Vector2(240, 0)
+	boss._begin_boss_attack("claw", p.position)
+	main._resolve_boss_attack(boss, "claw")
+	boss.hp = boss.max_hp * 0.5
+	p.position = boss.position
+	p.hp = p.max_hp
+	p.invuln_time = 0.0
+	main._tick_enemies(0.02)
+	_check(boss.boss_phase == 2 and boss.boss_action == "phase_shift" and main.boss_hazards.is_empty() and p.hp == p.max_hp, "转阶段清掉上一阶段危险并不造成接触伤害")
+	var before: float = boss.hp
+	boss.take_damage(50)
+	boss.burn_timer = 0.5
+	boss.burn_dps = 20
+	main._tick_enemies(0.1)
+	_check(boss.hp == before, "转阶段短暂无敌覆盖直伤和灼烧，不能被火系绕过")
+	boss.burn_timer = 0.0
+	boss.burn_dps = 0.0
+	# Exercise autonomous legal selection across longer encounters without forcing moves.
+	seed(20261204)
+	for phase in [1, 2]:
+		boss.boss_phase = phase
+		boss.hp = boss.max_hp if phase == 1 else boss.max_hp * 0.45
+		boss.boss_action = "idle"
+		boss.boss_cooldown = 0.0
+		boss.boss_skill_cooldowns.clear()
+		boss.boss_last_action = ""
+		var seen: Array[String] = []
+		var bounded := true
+		var locked := true
+		for tick_index in range(1500):
+			var old_action: String = boss.boss_action
+			var old_end: Vector2 = boss.boss_charge_end
+			var distances := [100.0, 240.0, 390.0, 570.0]
+			var distance: float = distances[int(tick_index / 65) % distances.size()]
+			var direction := Vector2.from_angle(float(tick_index) * 0.009)
+			boss.position = boss.position.clamp(combat.ARENA_MIN, combat.ARENA_MAX)
+			p.position = (boss.position + direction * distance).clamp(PLAYER_SCRIPT.WORLD_MIN, PLAYER_SCRIPT.WORLD_MAX)
+			p.invuln_time = 1.0
+			main._tick_enemies(0.06)
+			main._tick_boss_hazards(0.06)
+			bounded = bounded and main.boss_hazards.size() <= combat.MAX_HAZARDS
+			if old_action in ["charge_windup", "charge"]:
+				locked = locked and boss.boss_charge_end == old_end
+			if boss.boss_action.ends_with("_windup") and boss.boss_action != old_action:
+				var action_name: String = boss.boss_action.trim_suffix("_windup")
+				if not seen.has(action_name):
+					seen.append(action_name)
+		_check(seen.size() == (4 if phase == 1 else 5) and bounded and locked, "阶段%d自主战斗循环覆盖全部合法招式、锁定轨迹且危险数量受控" % phase)
+		main._clear_boss_hazards()
+	boss._begin_boss_attack("blockade", start + Vector2(200, 0))
+	main._resolve_boss_attack(boss, "blockade")
+	boss.hp = 0.0
+	main._remove_dead_enemies()
+	_check(main.state == "victory" and main.boss_hazards.is_empty(), "尸王死亡立即清理所有危险并保持胜利结算")
+	_check(main.boss_ground_vfx_layer.z_index < p.z_index and main.boss_hit_vfx_layer.z_index > p.z_index, "Boss预警在角色下方、爪波位于角色上方")
+	var atlas: Texture2D = main.BOSS_VFX_SCRIPT.ATLAS
+	_check(atlas.get_size() == Vector2(512, 512), "尸王正式透明特效图集尺寸")
+	for i in range(4):
+		var img := atlas.get_image().get_region(Rect2i(main.BOSS_VFX_SCRIPT.frame_region(i)))
+		_check(img.get_used_rect().has_area() and img.get_pixel(0,0).a < 0.01, "尸王素材第%d格有效且透明" % i)
+	main.queue_free()
+	await process_frame
+
 
 
 func _test_wood_runtime() -> void:

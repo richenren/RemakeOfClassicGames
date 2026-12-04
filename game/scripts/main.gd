@@ -12,6 +12,8 @@ const EARTH_THUNDER_VFX_SCRIPT = preload("res://scripts/earth_thunder_vfx.gd")
 const GROUND_AREA_VFX_SCRIPT = preload("res://scripts/ground_area_vfx.gd")
 const FIRE_WATER_VFX_SCRIPT = preload("res://scripts/fire_water_vfx.gd")
 # Dense animated sea of flames with natural edges and separate evolved waves.
+const BOSS_COMBAT = preload("res://scripts/boss_combat.gd")
+const BOSS_VFX_SCRIPT = preload("res://scripts/boss_vfx.gd")
 const WOOD_VFX_SCRIPT = preload("res://scripts/wood_vfx.gd")
 const FIRE_FIELD_VFX_SCRIPT = preload("res://scripts/fire_field_vfx.gd")
 
@@ -33,6 +35,9 @@ var fire_water_hit_vfx_layer: Node2D
 var wood_ground_vfx_layer: Node2D
 var wood_bind_vfx_layer: Node2D
 var wood_vines: Array[Dictionary] = []
+var boss_ground_vfx_layer: Node2D
+var boss_hit_vfx_layer: Node2D
+var boss_hazards: Array[Dictionary] = []
 var enemies: Array = []
 var projectiles: Array = []
 var xp_orbs: Array = []
@@ -193,6 +198,18 @@ func _ready() -> void:
 	wood_bind_vfx_layer.z_index = 31
 	add_child(wood_bind_vfx_layer)
 
+	boss_ground_vfx_layer = BOSS_VFX_SCRIPT.new()
+	boss_ground_vfx_layer.name = "BossGroundVFX"
+	boss_ground_vfx_layer.main_ref = self
+	boss_ground_vfx_layer.z_index = 15
+	add_child(boss_ground_vfx_layer)
+	boss_hit_vfx_layer = BOSS_VFX_SCRIPT.new()
+	boss_hit_vfx_layer.name = "BossHitVFX"
+	boss_hit_vfx_layer.main_ref = self
+	boss_hit_vfx_layer.ground_layer = false
+	boss_hit_vfx_layer.z_index = 35
+	add_child(boss_hit_vfx_layer)
+
 	# Create the screen-space UI and opening wave before activating the camera.
 	# This keeps the game playable even if a camera API behaves differently on a local engine build.
 	var canvas := CanvasLayer.new()
@@ -267,6 +284,7 @@ func _process(delta: float) -> void:
 		_tick_fire_zones(delta)
 		_tick_element_cultivation(delta)
 		_tick_enemies(delta)
+		_tick_boss_hazards(delta)
 		_tick_projectiles(delta)
 		_remove_dead_enemies()
 		_tick_xp_orbs(delta)
@@ -274,6 +292,8 @@ func _process(delta: float) -> void:
 
 		if player.hp <= 0.0 and state == "playing":
 			state = "game_over"
+		if state in ["victory", "game_over"]:
+			_clear_boss_hazards()
 
 	if hud != null:
 		hud.queue_redraw()
@@ -489,10 +509,22 @@ func _tick_enemies(delta: float) -> void:
 			continue
 		var separation := _get_separation(enemy)
 		enemy.tick(delta, player.position, separation)
+		if enemy.hp <= 0.0:
+			continue
 		enemy.z_index = 20 + roundi(clampf(enemy.position.y / WORLD_SIZE.y, 0.0, 1.0) * 8.0) + (1 if enemy.is_boss else 0)
+		if enemy.is_boss:
+			_queue_boss_redraw()
 		if enemy.is_boss and not str(enemy.boss_attack_event).is_empty():
 			_resolve_boss_attack(enemy, str(enemy.boss_attack_event))
 			enemy.boss_attack_event = ""
+		if enemy.is_boss and (enemy.boss_charge_segment_active or enemy.boss_action == "charge"):
+			# The complete movement segment is tested, including the final frame
+			# that already entered recovery. Never add ordinary contact damage.
+			if enemy.boss_charge_segment_active:
+				_resolve_boss_charge(enemy)
+			continue
+		if enemy.is_boss and enemy.boss_action == "phase_shift":
+			continue
 		var collision_distance: float = enemy.collision_radius + player.collision_radius
 		if enemy.position.distance_squared_to(player.position) <= collision_distance * collision_distance:
 			if enemy.hp <= 0.0:
@@ -521,18 +553,107 @@ func _get_separation(enemy) -> Vector2:
 	return result
 
 
-func _resolve_boss_attack(boss, attack_kind: String) -> void:
-	var target_position: Vector2 = boss.position if attack_kind == "slam" else boss.boss_attack_target
-	var radius := 148.0 if attack_kind == "slam" else 104.0
-	_spawn_skill_effect("boss_slam" if attack_kind == "slam" else "boss_zone", target_position, radius, 0.42)
-	if player.position.distance_to(target_position) > radius:
+# Shared invulnerability: a blocked hit must not move or damage the player.
+func _boss_hit_player(boss, kind_name: String, center: Vector2) -> bool:
+	if player.invuln_time > 0.0 or player.hp <= 0.0:
+		return false
+	var damage := float(boss.contact_damage) * float(BOSS_COMBAT.DAMAGE[kind_name][BOSS_COMBAT.phase_index(boss.boss_phase)])
+	if kind_name == "charge":
+		damage *= maxf(0.65, 1.0 - float(_artifact_level("body_jade")) * 0.08)
+	player.take_damage(damage)
+	var push := float(BOSS_COMBAT.PUSH[kind_name])
+	if push > 0.0:
+		var direction: Vector2 = player.position - center
+		if direction.length_squared() < 0.001:
+			direction = boss.boss_charge_direction if kind_name == "charge" else Vector2.UP
+		player.position = (player.position + direction.normalized() * push).clamp(PLAYER_SCRIPT.WORLD_MIN, PLAYER_SCRIPT.WORLD_MAX)
+	return true
+
+
+func _resolve_boss_charge(boss) -> void:
+	if boss.boss_charge_hit:
 		return
-	var damage_multiplier := 1.25 if attack_kind == "slam" else 1.4
-	player.take_damage(boss.contact_damage * damage_multiplier)
-	var push_direction: Vector2 = player.position - target_position
-	if push_direction.length_squared() < 0.001:
-		push_direction = Vector2.UP
-	player.position += push_direction.normalized() * (58.0 if attack_kind == "slam" else 34.0)
+	var radius: float = boss.collision_radius + player.collision_radius
+	if BOSS_COMBAT.segment_distance_sq(player.position, boss.boss_charge_segment_from, boss.boss_charge_segment_to) <= radius * radius:
+		boss.boss_charge_hit = true
+		_boss_hit_player(boss, "charge", BOSS_COMBAT.closest_segment_point(player.position, boss.boss_charge_segment_from, boss.boss_charge_segment_to))
+
+
+func _add_boss_hazard(boss, data: Dictionary) -> void:
+	if boss_hazards.size() >= BOSS_COMBAT.MAX_HAZARDS:
+		return
+	data["owner"] = weakref(boss)
+	data["phase"] = int(boss.boss_phase)
+	data["age"] = 0.0
+	boss_hazards.append(data)
+
+
+func _resolve_boss_attack(boss, attack_kind: String) -> void:
+	match attack_kind:
+		"phase_shift":
+			_clear_boss_hazards()
+		"slam", "zone":
+			var center: Vector2 = boss.boss_attack_origin if attack_kind == "slam" else boss.boss_attack_target
+			var radius := BOSS_COMBAT.SLAM_RADIUS if attack_kind == "slam" else BOSS_COMBAT.ZONE_RADIUS
+			_add_boss_hazard(boss, {"kind": "burst", "style": attack_kind, "position": center, "radius": radius, "duration": 0.48})
+			if player.position.distance_squared_to(center) <= radius * radius:
+				_boss_hit_player(boss, attack_kind, center)
+		"claw":
+			var index := BOSS_COMBAT.phase_index(boss.boss_phase)
+			for direction in BOSS_COMBAT.claw_directions(boss.boss_attack_direction, boss.boss_phase):
+				var origin: Vector2 = boss.boss_attack_origin
+				var end := BOSS_COMBAT.ray_end(origin, direction, BOSS_COMBAT.CLAW_RANGE[index])
+				_add_boss_hazard(boss, {"kind": "claw", "position": origin, "origin": origin, "end": end, "direction": direction, "speed": BOSS_COMBAT.CLAW_SPEED[index], "radius": BOSS_COMBAT.CLAW_RADIUS})
+		"blockade":
+			for center in boss.boss_blockade_centers:
+				_add_boss_hazard(boss, {"kind": "blockade", "position": center, "radius": BOSS_COMBAT.BLOCKADE_RADIUS, "duration": BOSS_COMBAT.BLOCKADE_DURATION, "tick_timer": 0.0})
+	_queue_boss_redraw()
+
+
+func _tick_boss_hazards(delta: float) -> void:
+	if boss_hazards.is_empty():
+		return
+	for i in range(boss_hazards.size() - 1, -1, -1):
+		var hazard: Dictionary = boss_hazards[i]
+		var boss = hazard["owner"].get_ref()
+		if not is_instance_valid(boss) or boss.hp <= 0.0 or boss.boss_phase != int(hazard["phase"]) or not enemies.has(boss):
+			boss_hazards.remove_at(i)
+			continue
+		hazard["age"] = float(hazard["age"]) + delta
+		var expired := false
+		match str(hazard["kind"]):
+			"claw":
+				var previous: Vector2 = hazard["position"]
+				var next := previous.move_toward(Vector2(hazard["end"]), float(hazard["speed"]) * delta)
+				hazard["position"] = next
+				var radius: float = float(hazard["radius"]) + player.collision_radius
+				if BOSS_COMBAT.segment_distance_sq(player.position, previous, next) <= radius * radius:
+					_boss_hit_player(boss, "claw", next)
+					expired = true
+				expired = expired or next.distance_squared_to(Vector2(hazard["end"])) < 0.01
+			"blockade":
+				hazard["tick_timer"] = maxf(0.0, float(hazard["tick_timer"]) - delta)
+				if float(hazard["age"]) >= float(hazard["duration"]):
+					expired = true
+				elif float(hazard["tick_timer"]) <= 0.0 and player.position.distance_squared_to(Vector2(hazard["position"])) <= pow(float(hazard["radius"]), 2):
+					if _boss_hit_player(boss, "blockade", hazard["position"]):
+						hazard["tick_timer"] = BOSS_COMBAT.BLOCKADE_TICK
+			"burst":
+				expired = float(hazard["age"]) >= float(hazard["duration"])
+		if expired:
+			boss_hazards.remove_at(i)
+	_queue_boss_redraw()
+
+
+func _clear_boss_hazards() -> void:
+	boss_hazards.clear()
+	_queue_boss_redraw()
+
+
+func _queue_boss_redraw() -> void:
+	for layer in [boss_ground_vfx_layer, boss_hit_vfx_layer]:
+		if is_instance_valid(layer):
+			layer.queue_redraw()
 
 
 func _tick_projectiles(delta: float) -> void:
@@ -555,6 +676,7 @@ func _remove_dead_enemies() -> void:
 		if enemy.hp > 0.0:
 			continue
 		if enemy.is_boss:
+			_clear_boss_hazards()
 			state = "victory"
 		else:
 			kills += 1
@@ -1611,7 +1733,9 @@ func _apply_area_damage(center: Vector2, radius: float, damage: float, effect_ki
 				enemy.take_damage(damage * 0.25)
 				_spawn_skill_effect("steam", enemy.position, 30.0, 0.24)
 			enemy.apply_wet(3.2)
-		if knockback > 0.0:
+		# An attack's advertised geometry cannot be displaced by a player earth hit.
+		# Idle/recovery still permit existing knockback and damage.
+		if knockback > 0.0 and (not enemy.is_boss or enemy.boss_action in ["idle", "recovery"]):
 			var push_direction: Vector2 = enemy.position - center
 			if push_direction.length_squared() < 0.001:
 				push_direction = enemy.position - player.position
@@ -1870,16 +1994,6 @@ func _draw_skill_effects() -> void:
 			"hit":
 				draw_circle(center, radius * (0.25 + progress * 0.45), Color(1.0, 0.88, 0.62, life * 0.35))
 				draw_arc(center, radius * (0.35 + progress * 0.55), 0.0, TAU, 24, Color(1.0, 0.78, 0.45, life * 0.75), 1.6)
-			"boss_slam":
-				GROUND_AREA_VFX_SCRIPT.draw_footprint(self, center, area_radius, Color("#911b17", life * 0.12), Color("#e64a31", life * 0.65))
-				var slam_radius := area_radius * (0.18 + progress * 0.82)
-				draw_circle(center, slam_radius, Color(0.58, 0.08, 0.06, life * 0.16))
-				draw_arc(center, slam_radius, 0.0, TAU, 48, Color(0.92, 0.28, 0.16, life * 0.86), 4.0)
-				for i in range(8):
-					var angle := TAU * float(i) / 8.0
-					draw_line(center + Vector2(cos(angle), sin(angle)) * slam_radius * 0.65, center + Vector2(cos(angle), sin(angle)) * slam_radius, Color(0.92, 0.44, 0.24, life * 0.7), 2.0)
-			"boss_zone":
-				GROUND_AREA_VFX_SCRIPT.draw_footprint(self, center, area_radius, Color(0.72, 0.08, 0.07, life * 0.12), Color(0.98, 0.22, 0.12, life * 0.9))
 			"wood":
 				_draw_cultivation_feedback(center, minf(radius, 28.0), life, "wood")
 			"metal_chain":
