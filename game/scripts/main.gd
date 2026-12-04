@@ -7,8 +7,8 @@ const XP_ORB_SCRIPT = preload("res://scripts/xp_orb.gd")
 const HUD_SCRIPT = preload("res://scripts/hud.gd")
 const GRAVEYARD_BACKGROUND: Texture2D = preload("res://assets/sprites/graveyard_background.svg")
 const FIRE_FIELD_TEXTURE: Texture2D = preload("res://assets/sprites/fire_field_prototype.png")
-# Metal slashes have a separate transparent illustrated edge; approved fire assets stay untouched.
-const METAL_SLASH_TEXTURE: Texture2D = preload("res://assets/sprites/metal_blade_slash.svg")
+# Isolated contact animations render above actors; other elements keep their existing layer.
+const METAL_VFX_SCRIPT = preload("res://scripts/metal_vfx.gd")
 # Sixteen 160x128 frames from the approved artwork. The ground silhouette, alpha and palette stay stable.
 const FIRE_FIELD_ANIMATION: Texture2D = preload("res://assets/sprites/fire_field_animation_sheet.png")
 const FIRE_FIELD_ANIMATION_FRAME_SIZE := Vector2(160.0, 128.0)
@@ -25,6 +25,7 @@ const DEFAULT_STAGE_BOSS_PROFILE := {"id":"ruined_manor", "name":"义庄尸王",
 var player
 var hud
 var gameplay_camera: Camera2D
+var metal_vfx_layer: Node2D
 var enemies: Array = []
 var projectiles: Array = []
 var xp_orbs: Array = []
@@ -146,6 +147,12 @@ func _ready() -> void:
 	player.z_as_relative = false
 	player.z_index = 20
 	add_child(player)
+
+	metal_vfx_layer = METAL_VFX_SCRIPT.new()
+	metal_vfx_layer.name = "MetalVFX"
+	metal_vfx_layer.main_ref = self
+	metal_vfx_layer.z_index = 32
+	add_child(metal_vfx_layer)
 
 	# Create the screen-space UI and opening wave before activating the camera.
 	# This keeps the game playable even if a camera API behaves differently on a local engine build.
@@ -1271,6 +1278,8 @@ func _spawn_skill_projectile(target, skill_id: String, damage: float):
 	var direction: Vector2 = (target.position - player.position).normalized()
 	player.facing = direction
 	projectile.position = player.position + direction * 18.0
+	if skill_id == "copper_coin_sword" and direction.length_squared() > 0.001:
+		projectile.rotation = direction.angle() + PI * 0.5
 	projectile.max_travel_distance = AUTO_SKILL_PROJECTILE_MAX_RANGE
 	add_child(projectile)
 	projectiles.append(projectile)
@@ -1499,7 +1508,7 @@ func _resolve_projectile_hit(projectile) -> void:
 	var evolved := str(skill_data.get("evolved", ""))
 	if skill_id == "copper_coin_sword" and projectile.impact_is_return:
 		target.take_damage(damage * float(projectile.return_damage_multiplier))
-		_spawn_skill_effect("slash", target.position, 24.0, 0.18, projectile.rotation - PI * 0.5 + 0.55)
+		_spawn_skill_effect("slash", _metal_hit_center(target), 24.0, METAL_VFX_SCRIPT.IMPACT_DURATION, projectile.rotation - PI * 0.5 + 0.55)
 		return
 	match skill_id:
 		"fire_talisman":
@@ -1551,12 +1560,12 @@ func _resolve_projectile_hit(projectile) -> void:
 			if branch == "pierce" and int(projectile.pierce_hit_count) > 1:
 				hit_damage *= float(projectile.pierce_damage_multiplier)
 			target.take_damage(hit_damage)
-			_spawn_skill_effect("metal_impact", target.position, 25.0, 0.18, projectile.rotation - PI * 0.5 - 0.5)
+			_spawn_skill_effect("metal_impact", _metal_hit_center(target), 25.0, METAL_VFX_SCRIPT.IMPACT_DURATION, projectile.rotation - PI * 0.5 - 0.5)
 			if branch == "return":
 				projectile.begin_return(player)
 			if evolved == "golden_sword_array":
 				_apply_chain_damage(target, damage * 0.42, 2, "metal")
-				_spawn_skill_effect("golden_sword_array", target.position, 38.0, 0.28, projectile.rotation - PI * 0.5)
+				_spawn_skill_effect("golden_sword_array", _metal_hit_center(target), 38.0, METAL_VFX_SCRIPT.EVOLVED_DURATION, projectile.rotation - PI * 0.5)
 				if _artifact_level("sword_manual") > 0:
 					_spawn_skill_effect("sword_manual", target.position, 42.0, 0.3)
 			if _cultivation_level("metal") > 0:
@@ -1592,7 +1601,7 @@ func _apply_chain_damage(origin_enemy, damage: float, max_targets: int, chain_st
 		hit_targets.append(next_target)
 		if chain_style == "metal":
 			_spawn_chain_effect(origin_enemy.position, next_target.position, 0.2, "metal_chain")
-			_spawn_skill_effect("slash", next_target.position, 26.0, 0.18, (next_target.position - origin_enemy.position).angle() - 0.5)
+			_spawn_skill_effect("slash", _metal_hit_center(next_target), 26.0, METAL_VFX_SCRIPT.IMPACT_DURATION, (next_target.position - origin_enemy.position).angle() - 0.5)
 		elif chain_style == "wood":
 			_spawn_chain_effect(origin_enemy.position, next_target.position, 0.22, "wood_chain")
 			_spawn_skill_effect("wood", next_target.position, 22.0, 0.2)
@@ -1600,12 +1609,19 @@ func _apply_chain_damage(origin_enemy, damage: float, max_targets: int, chain_st
 			_spawn_chain_effect(origin_enemy.position, next_target.position, 0.26)
 			_spawn_skill_effect("lightning", next_target.position, 28.0, 0.24)
 
+# Visual contact tracks the airborne jumper's visible body without moving the collision.
+func _metal_hit_center(target) -> Vector2:
+	return target.position - Vector2(0.0, target.hop_height if target.kind == "jumper" else 0.0)
+
+
 func _spawn_skill_effect(effect_kind: String, center: Vector2, radius: float, duration: float, slash_angle: float = 0.0) -> void:
 	# Cap transient particles so dense late-game combat cannot grow the effect list without bound.
 	if skill_effects.size() >= 80:
 		skill_effects.remove_at(0)
 	skill_effects.append({"kind": effect_kind, "position": center, "radius": radius, "time": duration, "duration": duration, "angle": slash_angle})
 	queue_redraw()
+	if is_instance_valid(metal_vfx_layer):
+		metal_vfx_layer.queue_redraw()
 
 
 func _spawn_chain_effect(start_position: Vector2, end_position: Vector2, duration: float = 0.26, effect_kind: String = "lightning_chain") -> void:
@@ -1691,16 +1707,8 @@ func _tick_skill_effects(delta: float) -> void:
 			skill_effects[i] = effect
 	if had_effects or not skill_effects.is_empty():
 		queue_redraw()
-
-
-func _draw_metal_blade_slash(center: Vector2, radius: float, alpha: float, angle: float, stretch: float = 1.0) -> void:
-	# Curved, tapered gold blade artwork. Rotation follows the actual sword trajectory.
-	if alpha <= 0.001:
-		return
-	var size := Vector2(radius * 2.65 * stretch, radius * 1.54 * stretch)
-	draw_set_transform(center, angle, Vector2.ONE)
-	draw_texture_rect(METAL_SLASH_TEXTURE, Rect2(-size * 0.5, size), false, Color(1.0, 1.0, 1.0, clampf(alpha, 0.0, 1.0)))
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		if is_instance_valid(metal_vfx_layer):
+			metal_vfx_layer.queue_redraw()
 
 
 func _draw_skill_effects() -> void:
@@ -1758,35 +1766,6 @@ func _draw_skill_effects() -> void:
 					var tip := center + direction * flame_radius * (0.78 + 0.14 * sin(elapsed_seconds * 8.0 + float(i)))
 					draw_colored_polygon(PackedVector2Array([base - tangent * 4.0, tip, base + tangent * 4.0]), Color(1.0, 0.34, 0.04, life * 0.78))
 					draw_line(base, tip, Color(1.0, 0.84, 0.42, life * 0.9), 1.5, true)
-			"metal_impact":
-				var blade_angle := float(effect.get("angle", -0.5))
-				_draw_metal_blade_slash(center, radius, life * 0.98, blade_angle, 0.65 + progress * 0.38)
-				_draw_metal_blade_slash(center + Vector2(2.0, -1.0), radius * 0.68, life * 0.42, blade_angle - 0.12, 0.7 + progress * 0.3)
-				draw_circle(center, radius * 0.09, Color("#fff9dc", life * 0.74))
-				# Three directional metallic glints, deliberately not a radial explosion.
-				var blade_direction := Vector2(cos(blade_angle), sin(blade_angle))
-				var blade_side := Vector2(-blade_direction.y, blade_direction.x)
-				for spark_index in range(3):
-					var spark_offset := blade_direction * (float(spark_index) - 1.0) * radius * 0.3 + blade_side * (float(spark_index % 2) - 0.5) * radius * 0.33
-					draw_line(center + spark_offset, center + spark_offset + blade_side * (4.0 + float(spark_index)), Color("#f5c86f", life * 0.7), 1.0, true)
-			"slash", "golden_sword_array":
-				var base_angle := float(effect.get("angle", -0.5))
-				if kind == "slash":
-					_draw_metal_blade_slash(center, radius, life * 0.92, base_angle, 0.67 + progress * 0.36)
-				else:
-					# Two separate staggered blade strikes after the primary weapon hit.
-					# Both are visual only; chain damage is resolved by combat code.
-					var first_in := smoothstep(0.04, 0.23, progress)
-					var first_out := 1.0 - smoothstep(0.46, 0.8, progress)
-					var second_in := smoothstep(0.31, 0.51, progress)
-					var second_out := 1.0 - smoothstep(0.75, 1.0, progress)
-					var first_alpha := first_in * first_out
-					var second_alpha := second_in * second_out
-					_draw_metal_blade_slash(center + Vector2(-radius * 0.08, radius * 0.04), radius * 1.06, first_alpha, base_angle - 0.64, 0.78 + progress * 0.2)
-					_draw_metal_blade_slash(center + Vector2(radius * 0.08, -radius * 0.04), radius * 1.06, second_alpha, base_angle + 0.76, 0.78 + progress * 0.2)
-					# High-level sword-intent insignia, faint and smaller than the weapon.
-					var sigil_alpha := minf(first_alpha, second_in) * life * 0.32
-					draw_arc(center, radius * 0.18, base_angle - 0.82, base_angle + 0.82, 12, Color("#ffe1a0", sigil_alpha), 0.85, true)
 			"hit":
 				draw_circle(center, radius * (0.25 + progress * 0.45), Color(1.0, 0.88, 0.62, life * 0.35))
 				draw_arc(center, radius * (0.35 + progress * 0.55), 0.0, TAU, 24, Color(1.0, 0.78, 0.45, life * 0.75), 1.6)

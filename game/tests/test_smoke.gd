@@ -269,9 +269,18 @@ func _test_sprite_assets(main: Variant) -> void:
 	_check(thunder_profile["primary"] == Color("#dcefff") and thunder_profile["core"] == Color("#ffffff"), "雷符统一使用银白主色与纯白核心")
 	_check(metal_profile["primary"] != wood_profile["primary"] and metal_profile["primary"] != fire_profile["primary"], "金系剑气与木系桃木剑具备独立颜色")
 	var gilded_sword: Texture2D = PROJECTILE_SCRIPT.METAL_SWORD_TEXTURE
-	var metal_slash: Texture2D = main.METAL_SLASH_TEXTURE
+	var metal_slash: Texture2D = main.METAL_VFX_SCRIPT.IMPACT_TEXTURE
 	_check(gilded_sword != null and gilded_sword.get_size() == Vector2(96.0, 176.0), "金系御剑流加载独立透明鎏金铜钱法剑素材")
-	_check(metal_slash != null and metal_slash.get_size() == Vector2(192.0, 112.0), "金系命中加载独立弧形金属锋刃素材")
+	_check(metal_slash != null and metal_slash.get_size() == Vector2(768.0, 384.0), "金系命中加载8帧独立透明锋刃图集")
+	_check(main.metal_vfx_layer.z_index > 30, "金系命中动画在怪物和弹体上方绘制")
+	_check(main.METAL_VFX_SCRIPT.frame_index(0.0) == 0 and main.METAL_VFX_SCRIPT.frame_index(1.0) == 7, "金系命中序列首尾正确非循环")
+	var slash_image := metal_slash.get_image()
+	for frame in range(main.METAL_VFX_SCRIPT.FRAME_COUNT):
+		var region: Rect2 = main.METAL_VFX_SCRIPT.frame_region(frame)
+		var frame_image := slash_image.get_region(Rect2i(region))
+		_check(Rect2(Vector2.ZERO, metal_slash.get_size()).encloses(region) and frame_image.get_used_rect().has_area() and frame_image.get_pixel(0, 0).a <= 0.02, "金系第%d帧范围有效、非空且透明" % frame)
+	_check(main.METAL_VFX_SCRIPT.SECOND_STRIKE_DELAY > 0.0 and main.METAL_VFX_SCRIPT.SECOND_STRIKE_DELAY + main.METAL_VFX_SCRIPT.IMPACT_DURATION <= main.METAL_VFX_SCRIPT.EVOLVED_DURATION, "金锋剑阵两次斩光错峰且完整播放")
+	_check(gilded_sword.get_image().get_pixel(0, 0).a == 0.0, "铜钱剑透明边缘")
 	_check(PROJECTILE_SCRIPT.METAL_SWORD_DRAW_SIZE.x < PLAYER_SCRIPT.PLAYER_DRAW_SIZE.x and PROJECTILE_SCRIPT.METAL_SWORD_DRAW_SIZE.y < PLAYER_SCRIPT.PLAYER_DRAW_SIZE.y, "御剑素材保持小于主角的克制战斗比例")
 	_check(not PLAYER_SCRIPT.cast_uses_paper("metal") and PLAYER_SCRIPT.cast_uses_paper("fire") and PLAYER_SCRIPT.cast_uses_paper("lightning"), "金系改用御剑起手，不绘制纸符；其他元素符箓不变")
 	var water_profile: Dictionary = PROJECTILE_SCRIPT.visual_profile_for_skill("water_array")
@@ -946,8 +955,8 @@ func _test_combat_visuals(main: Variant) -> void:
 	_check(projectile_visual.PROJECTILE_VISUAL_SCALE < 1.0 and projectile_visual.PROJECTILE_VISUAL_SCALE > 0.8 and projectile_visual.MAX_TRAIL_POINTS >= 4, "投射物主体缩至角色尺寸的克制比例并保留多帧拖尾")
 	_check(projectile_visual.DEFAULT_MAX_TRAVEL_DISTANCE > 0.0, "所有投射物具有默认最大飞行距离")
 	var sword_image: Image = PROJECTILE_SCRIPT.METAL_SWORD_TEXTURE.get_image()
-	var slash_image: Image = main.METAL_SLASH_TEXTURE.get_image()
-	_check(sword_image.get_pixel(0, 0).a < 0.05 and sword_image.get_pixel(48, 65).a > 0.8, "金系飞剑贴图透明背景且铜钱剑实体可见")
+	var slash_image: Image = main.METAL_VFX_SCRIPT.IMPACT_TEXTURE.get_image()
+	_check(sword_image.get_pixel(0, 0).a < 0.05 and sword_image.get_pixel(48, 15).a > 0.8, "金系飞剑贴图透明背景且铜钱剑实体可见")
 	_check(slash_image.get_pixel(0, 0).a < 0.05, "金系斩击贴图无不透明边缘背景")
 	main._spawn_skill_effect("metal_impact", Vector2(320.0, 260.0), 25.0, 0.18, 0.47)
 	var sampled_slash: Dictionary = main.skill_effects[main.skill_effects.size() - 1]

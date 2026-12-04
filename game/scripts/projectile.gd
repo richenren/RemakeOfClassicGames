@@ -1,7 +1,7 @@
 extends Node2D
 
 # Gold-school weapon art is an independent summoned coin-sword, not a paper talisman.
-const METAL_SWORD_TEXTURE: Texture2D = preload("res://assets/sprites/metal_coin_sword.svg")
+const METAL_SWORD_TEXTURE: Texture2D = preload("res://assets/sprites/metal_coin_sword_v2.png")
 const METAL_SWORD_DRAW_SIZE := Vector2(24.0, 44.0)
 
 const PROJECTILE_HIT_RADIUS := 4.0
@@ -338,8 +338,6 @@ func _draw() -> void:
 			# An illustrated, gilded bronze coin-sword replaces procedural coin circles.
 			# No rotation wobble or wide glow; the blade silhouette stays legible.
 			draw_texture_rect(METAL_SWORD_TEXTURE, Rect2(-METAL_SWORD_DRAW_SIZE * 0.5, METAL_SWORD_DRAW_SIZE), false)
-			var glint_y := -9.0 + 10.0 * (0.5 + 0.5 * sin(age * 9.0))
-			draw_line(Vector2(-2.5, glint_y), Vector2(2.2, glint_y - 1.8), Color("#fffbe8", 0.18 + 0.45 * (0.5 + 0.5 * sin(age * 9.0))), 0.8, true)
 		"peachwood_sword":
 			# A full wooden talisman sword with grain, guard and a small jade charm.
 			draw_circle(Vector2.ZERO, 11.0, Color(primary.r, primary.g, primary.b, 0.14))
