@@ -281,6 +281,23 @@ func _test_sprite_assets(main: Variant) -> void:
 		_check(Rect2(Vector2.ZERO, metal_slash.get_size()).encloses(region) and frame_image.get_used_rect().has_area() and frame_image.get_pixel(0, 0).a <= 0.02, "金系第%d帧范围有效、非空且透明" % frame)
 	_check(main.METAL_VFX_SCRIPT.SECOND_STRIKE_DELAY > 0.0 and main.METAL_VFX_SCRIPT.SECOND_STRIKE_DELAY + main.METAL_VFX_SCRIPT.IMPACT_DURATION <= main.METAL_VFX_SCRIPT.EVOLVED_DURATION, "金锋剑阵两次斩光错峰且完整播放")
 	_check(gilded_sword.get_image().get_pixel(0, 0).a == 0.0, "铜钱剑透明边缘")
+	var terrain_vfx = main.EARTH_THUNDER_VFX_SCRIPT
+	var element_atlases: Array = [[terrain_vfx.EARTH_WARNING, 4, 2], [terrain_vfx.EARTH_SPIKE, 8, 4], [terrain_vfx.EARTH_SEAL, 8, 4], [terrain_vfx.EARTH_HIT, 8, 4], [terrain_vfx.THUNDER_HIT, 8, 4]]
+	for atlas_info in element_atlases:
+		var texture: Texture2D = atlas_info[0]
+		var image := texture.get_image()
+		var count: int = atlas_info[1]
+		var columns: int = atlas_info[2]
+		_check(texture.get_size() == Vector2(columns * 192, 384) and terrain_vfx.frame_index(1.0, count) == count - 1, "雷土图集尺寸及非循环末帧正确")
+		for i in range(count):
+			var rect: Rect2 = terrain_vfx.frame_region(i, columns)
+			var piece := image.get_region(Rect2i(rect))
+			_check(Rect2(Vector2.ZERO, texture.get_size()).encloses(rect) and piece.get_used_rect().has_area() and piece.get_pixel(0, 0).a <= 0.02, "雷土图集第%d帧有效且透明" % i)
+	_check(main.earth_ground_vfx_layer.z_index < 20 and main.earth_thunder_hit_vfx_layer.z_index > 30, "地裂岩刺与受击电弧分离图层，保留怪物轮廓")
+	var bolt: PackedVector2Array = terrain_vfx.bolt_points(Vector2(20, 40), Vector2(312, 121), 0.0)
+	var bolt_next: PackedVector2Array = terrain_vfx.bolt_points(Vector2(20, 40), Vector2(312, 121), 0.07)
+	_check(bolt[0] == Vector2(20, 40) and bolt[-1] == Vector2(312, 121) and bolt != bolt_next and bolt_next[0] == bolt[0] and bolt_next[-1] == bolt[-1], "动态雷弧闪烁但起终点始终锁定实际目标")
+
 	_check(PROJECTILE_SCRIPT.METAL_SWORD_DRAW_SIZE.x < PLAYER_SCRIPT.PLAYER_DRAW_SIZE.x and PROJECTILE_SCRIPT.METAL_SWORD_DRAW_SIZE.y < PLAYER_SCRIPT.PLAYER_DRAW_SIZE.y, "御剑素材保持小于主角的克制战斗比例")
 	_check(not PLAYER_SCRIPT.cast_uses_paper("metal") and PLAYER_SCRIPT.cast_uses_paper("fire") and PLAYER_SCRIPT.cast_uses_paper("lightning"), "金系改用御剑起手，不绘制纸符；其他元素符箓不变")
 	var water_profile: Dictionary = PROJECTILE_SCRIPT.visual_profile_for_skill("water_array")
@@ -290,7 +307,7 @@ func _test_sprite_assets(main: Variant) -> void:
 	_check(PLAYER_SCRIPT.cast_element_for_skill("water_array") == "water", "寒潮阵施法采用水系聚气特效")
 	_check(PLAYER_SCRIPT.cast_element_for_skill("fire_talisman") == "fire", "火符施法采用火系聚气特效")
 	_check(PLAYER_SCRIPT.cast_element_for_skill("thunder_talisman") == "lightning" and PLAYER_SCRIPT.cast_element_for_skill("five_thunder") == "lightning", "雷符与五雷敕令共用雷系聚气特效")
-	_check(PLAYER_SCRIPT.cast_element_for_skill("peachwood_sword") == "neutral" and PLAYER_SCRIPT.cast_element_for_skill("earth_formation") == "neutral", "木系与土系暂不套用本轮四系聚气特效")
+	_check(PLAYER_SCRIPT.cast_element_for_skill("peachwood_sword") == "neutral" and PLAYER_SCRIPT.cast_element_for_skill("earth_formation") == "earth", "木系暂缓，土系采用独立碎石聚气反馈")
 
 
 
@@ -1069,7 +1086,7 @@ func _test_combat_visuals(main: Variant) -> void:
 	var water_height := water_max_y - water_min_y
 	var earth_cells: PackedVector2Array = main._ground_effect_cells("earth")
 	_check(water_cells.is_empty() and water_outline.size() == 64 and water_width > water_height * 1.8 and water_radius_max - water_radius_min > 0.06, "水域使用横向舒展的自然不规则水面轮廓")
-	_check(earth_cells.size() == 5, "土系地刺以敌人脚下为中心生成五格突刺布局")
+	_check(earth_cells.is_empty(), "土系地刺改用自然多裂纹与岩刺贴图，不使用平铺格子")
 	_check(main.AUTO_SKILL_DEFS.has("earth_formation") and main.AUTO_SKILL_DEFS["earth_formation"].get("name", "") == "地刺", "土系保留内部技能 ID 并将显示名称调整为地刺")
 	_check(main.has_method("_draw_support_array"), "通用辅助阵拥有独立的金色几何阵纹绘制器")
 	var hp_before_zone: float = temp_enemy.hp
@@ -1132,6 +1149,7 @@ func _test_combat_visuals(main: Variant) -> void:
 	main.skill_effects.clear()
 	main.skills["thunder_talisman"] = {"level": 1, "branch": "chain", "evolved": ""}
 	temp_enemy.hp = temp_enemy.max_hp
+	splash_enemy.hp = splash_enemy.max_hp
 	var projectiles_before_thunder: int = main.projectiles.size()
 	main._cast_auto_skill("thunder_talisman", temp_enemy)
 	_check(main.projectiles.size() == projectiles_before_thunder, "雷符采用瞬时雷击，不生成普通飞行弹体")
@@ -1139,6 +1157,7 @@ func _test_combat_visuals(main: Variant) -> void:
 	_check(temp_enemy.hp < temp_enemy.max_hp, "瞬时主雷击命中首个目标并造成伤害")
 	var saw_thunder_arc := false
 	var saw_primary_thunder_arc := false
+	var saw_delayed_chain := false
 	var expected_hand_origin: Vector2 = main.player.cast_hand_world_position((temp_enemy.position - main.player.position).normalized())
 	for effect in main.skill_effects:
 		if str(effect.get("kind", "")) != "lightning_chain":
@@ -1148,8 +1167,11 @@ func _test_combat_visuals(main: Variant) -> void:
 		var arc_target: Vector2 = effect.get("to", Vector2.ZERO)
 		if arc_origin.distance_to(expected_hand_origin) < 0.1 and arc_target.distance_to(temp_enemy.position) < 0.1:
 			saw_primary_thunder_arc = true
+		if arc_origin.distance_to(temp_enemy.position) < 0.1 and arc_target.distance_to(splash_enemy.position) < 0.1 and float(effect.get("delay", 0.0)) > 0.0:
+			saw_delayed_chain = true
 	_check(saw_thunder_arc, "雷符主雷击绘制从施法者连接到实际命中目标的电弧")
 	_check(saw_primary_thunder_arc, "雷符主电弧从手持符纸位置起始并准确连接主雷击目标")
+	_check(saw_delayed_chain and splash_enemy.hp < splash_enemy.max_hp, "连锁雷击立即结算实际伤害，仅显示错峰电弧")
 	_check(main.player.cast_element == "lightning", "雷符触发主角通用施法动作并使用雷系聚气表现")
 
 	# Metal's pierce branch must physically pass through a second enemy, not jump to a nearby target.
@@ -1215,14 +1237,16 @@ func _test_combat_visuals(main: Variant) -> void:
 	temp_enemy.position = main.player.position + Vector2(50.0, 0.0)
 	splash_enemy.position = main.player.position + Vector2(80.0, 0.0)
 	temp_enemy.hp = temp_enemy.max_hp
+	splash_enemy.hp = splash_enemy.max_hp
 	main.pending_area_attacks.clear()
+	main.skill_effects.clear()
 	main._cast_auto_skill("earth_formation", temp_enemy)
-	_check(main.pending_area_attacks.size() == 1 and is_equal_approx(temp_enemy.hp, temp_enemy.max_hp), "土系地刺先显示目标脚下多格地面预兆，不立即扣血")
+	_check(main.pending_area_attacks.size() == 1 and is_equal_approx(temp_enemy.hp, temp_enemy.max_hp), "土系地刺先显示目标脚下自然裂纹预兆，不立即扣血")
 	var saw_earth_telegraph := false
 	for effect in main.skill_effects:
 		if str(effect.get("kind", "")) == "earth_telegraph":
-			saw_earth_telegraph = true
-	_check(saw_earth_telegraph, "土系预兆使用多格裂纹而不是圆形符阵")
+			saw_earth_telegraph = is_equal_approx(float(effect.get("duration", 0.0)), float(main.pending_area_attacks[0]["timer"]))
+	_check(saw_earth_telegraph, "土系地裂预兆时长与原伤害延迟一致，不使用圆形符阵")
 	main._tick_pending_area_attacks(0.22)
 	_check(temp_enemy.hp < temp_enemy.max_hp, "地刺预兆结束后岩刺爆发并结算伤害")
 	var saw_earth_spike := false
@@ -1230,6 +1254,12 @@ func _test_combat_visuals(main: Variant) -> void:
 		if str(effect.get("kind", "")) == "earth_spike":
 			saw_earth_spike = true
 	_check(saw_earth_spike, "地刺爆发时显示独立岩刺与碎石特效")
+	var actual_earth_contacts := false
+	for effect in main.skill_effects:
+		if effect.get("kind", "") == "earth_hits":
+			var points: PackedVector2Array = effect.get("points", PackedVector2Array())
+			actual_earth_contacts = points.has(temp_enemy.position) and points.has(splash_enemy.position) and points.size() <= main.EARTH_THUNDER_VFX_SCRIPT.MAX_EARTH_HIT_SPRITES
+	_check(actual_earth_contacts, "土系受击碎石仅在实际受损目标位置生成，且批次有上限")
 
 	# Verify that every final evolution has its own visible signature and matching artifact feedback.
 	for old_projectile in main.projectiles:

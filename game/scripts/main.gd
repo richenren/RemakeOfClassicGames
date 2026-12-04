@@ -9,6 +9,7 @@ const GRAVEYARD_BACKGROUND: Texture2D = preload("res://assets/sprites/graveyard_
 const FIRE_FIELD_TEXTURE: Texture2D = preload("res://assets/sprites/fire_field_prototype.png")
 # Isolated contact animations render above actors; other elements keep their existing layer.
 const METAL_VFX_SCRIPT = preload("res://scripts/metal_vfx.gd")
+const EARTH_THUNDER_VFX_SCRIPT = preload("res://scripts/earth_thunder_vfx.gd")
 # Sixteen 160x128 frames from the approved artwork. The ground silhouette, alpha and palette stay stable.
 const FIRE_FIELD_ANIMATION: Texture2D = preload("res://assets/sprites/fire_field_animation_sheet.png")
 const FIRE_FIELD_ANIMATION_FRAME_SIZE := Vector2(160.0, 128.0)
@@ -26,6 +27,8 @@ var player
 var hud
 var gameplay_camera: Camera2D
 var metal_vfx_layer: Node2D
+var earth_ground_vfx_layer: Node2D
+var earth_thunder_hit_vfx_layer: Node2D
 var enemies: Array = []
 var projectiles: Array = []
 var xp_orbs: Array = []
@@ -153,6 +156,17 @@ func _ready() -> void:
 	metal_vfx_layer.main_ref = self
 	metal_vfx_layer.z_index = 32
 	add_child(metal_vfx_layer)
+	earth_ground_vfx_layer = EARTH_THUNDER_VFX_SCRIPT.new()
+	earth_ground_vfx_layer.name = "EarthGroundVFX"
+	earth_ground_vfx_layer.main_ref = self
+	earth_ground_vfx_layer.ground_layer = true
+	earth_ground_vfx_layer.z_index = 12
+	add_child(earth_ground_vfx_layer)
+	earth_thunder_hit_vfx_layer = EARTH_THUNDER_VFX_SCRIPT.new()
+	earth_thunder_hit_vfx_layer.name = "EarthThunderHitVFX"
+	earth_thunder_hit_vfx_layer.main_ref = self
+	earth_thunder_hit_vfx_layer.z_index = 33
+	add_child(earth_thunder_hit_vfx_layer)
 
 	# Create the screen-space UI and opening wave before activating the camera.
 	# This keeps the game playable even if a camera API behaves differently on a local engine build.
@@ -1382,7 +1396,7 @@ func _cast_auto_skill(skill_id: String, target) -> void:
 				earth_radius += 30.0
 				damage *= 1.25
 				knockback += 12.0
-			_schedule_area_attack(target.position, earth_radius, damage, knockback, evolved == "earth_seal")
+			_schedule_area_attack(target.position, earth_radius, damage, knockback, evolved == "earth_seal", branch)
 	skill_cooldowns[skill_id] = cooldown
 
 func _first_enemy_on_segment(start_position: Vector2, end_position: Vector2):
@@ -1416,13 +1430,13 @@ func _cast_thunder_strike(target, damage: float, branch: String, evolved: String
 		strike_target.wet_timer = 0.0
 	var direction: Vector2 = (strike_target.position - player.position).normalized()
 	var hand_origin: Vector2 = player.cast_hand_world_position(direction)
-	_spawn_chain_effect(hand_origin, strike_target.position, 0.22)
+	_spawn_chain_effect(hand_origin, _metal_hit_center(strike_target), 0.22)
 	if evolved == "five_thunder":
-		_spawn_skill_effect("five_thunder", strike_target.position, 48.0, 0.4)
+		_spawn_skill_effect("five_thunder", _metal_hit_center(strike_target), 48.0, 0.4)
 		if _artifact_level("thunder_seal") > 0:
-			_spawn_skill_effect("thunder_seal", player.position, 42.0, 0.32)
+			_spawn_skill_effect("thunder_seal", hand_origin, 24.0, 0.32)
 	else:
-		_spawn_skill_effect("lightning", strike_target.position, 38.0, 0.32)
+		_spawn_skill_effect("lightning", _metal_hit_center(strike_target), 45.0 if branch == "heaven" else 38.0, 0.36 if branch == "heaven" else 0.32)
 	if _cultivation_level("thunder") > 0:
 		_spawn_cultivation_feedback("thunder", strike_target.position, 26.0)
 	var chain_count := 0
@@ -1437,7 +1451,7 @@ func _cast_thunder_strike(target, damage: float, branch: String, evolved: String
 	var chain_multiplier := 0.58 * (1.0 + 0.1 * float(_cultivation_level("thunder")))
 	_apply_chain_damage(strike_target, damage * chain_multiplier, chain_count)
 
-func _schedule_area_attack(center: Vector2, radius: float, damage: float, knockback: float, evolved: bool = false) -> void:
+func _schedule_area_attack(center: Vector2, radius: float, damage: float, knockback: float, evolved: bool = false, visual_branch: String = "") -> void:
 	if pending_area_attacks.size() >= 24:
 		pending_area_attacks.remove_at(0)
 	pending_area_attacks.append({
@@ -1446,9 +1460,10 @@ func _schedule_area_attack(center: Vector2, radius: float, damage: float, knockb
 		"damage": damage,
 		"knockback": knockback,
 		"timer": 0.18,
-		"evolved": evolved
+		"evolved": evolved,
+		"visual_branch": visual_branch
 	})
-	_spawn_skill_effect("earth_telegraph", center, radius, 0.2)
+	_spawn_skill_effect("earth_telegraph", center, radius, EARTH_THUNDER_VFX_SCRIPT.EARTH_WARNING_DURATION)
 
 
 func _tick_pending_area_attacks(delta: float) -> void:
@@ -1463,6 +1478,7 @@ func _tick_pending_area_attacks(delta: float) -> void:
 			var evolved := bool(attack.get("evolved", false))
 			_apply_area_damage(center, radius, damage, "earth", 0.0, false, knockback)
 			_spawn_skill_effect("earth_seal" if evolved else "earth_spike", center, radius, 0.38)
+			skill_effects.back()["visual_branch"] = str(attack.get("visual_branch", ""))
 			if evolved and _artifact_level("formation_manual") > 0:
 				_spawn_skill_effect("formation_seal", center, radius * 0.78, 0.32)
 			if _cultivation_level("earth") > 0:
@@ -1472,12 +1488,16 @@ func _tick_pending_area_attacks(delta: float) -> void:
 			pending_area_attacks[i] = attack
 
 func _apply_area_damage(center: Vector2, radius: float, damage: float, effect_kind: String, slow_duration: float = 0.0, apply_wet: bool = false, knockback: float = 0.0) -> void:
+	var earth_contacts := PackedVector2Array()
 	for enemy in enemies:
 		if not is_instance_valid(enemy) or enemy.hp <= 0.0:
 			continue
 		if enemy.position.distance_to(center) > radius:
 			continue
+		var hp_before: float = enemy.hp
 		enemy.take_damage(damage)
+		if effect_kind == "earth" and enemy.hp < hp_before and earth_contacts.size() < EARTH_THUNDER_VFX_SCRIPT.MAX_EARTH_HIT_SPRITES:
+			earth_contacts.append(_metal_hit_center(enemy))
 		if slow_duration > 0.0:
 			enemy.apply_slow(slow_duration, 0.68)
 		if apply_wet:
@@ -1495,6 +1515,9 @@ func _apply_area_damage(center: Vector2, radius: float, damage: float, effect_ki
 				push_direction = Vector2.UP
 			enemy.position += push_direction.normalized() * knockback
 	_spawn_skill_effect(effect_kind, center, radius, 0.48)
+	if not earth_contacts.is_empty():
+		_spawn_skill_effect("earth_hits", center, radius, EARTH_THUNDER_VFX_SCRIPT.EARTH_HIT_DURATION)
+		skill_effects.back()["points"] = earth_contacts
 
 
 func _resolve_projectile_hit(projectile) -> void:
@@ -1606,25 +1629,25 @@ func _apply_chain_damage(origin_enemy, damage: float, max_targets: int, chain_st
 			_spawn_chain_effect(origin_enemy.position, next_target.position, 0.22, "wood_chain")
 			_spawn_skill_effect("wood", next_target.position, 22.0, 0.2)
 		else:
-			_spawn_chain_effect(origin_enemy.position, next_target.position, 0.26)
-			_spawn_skill_effect("lightning", next_target.position, 28.0, 0.24)
+			var visual_delay := EARTH_THUNDER_VFX_SCRIPT.CHAIN_STAGGER * float(i + 1)
+			_spawn_chain_effect(_metal_hit_center(origin_enemy), _metal_hit_center(next_target), 0.26, "lightning_chain", visual_delay)
+			_spawn_skill_effect("lightning", _metal_hit_center(next_target), 28.0, 0.24, 0.0, visual_delay)
 
 # Visual contact tracks the airborne jumper's visible body without moving the collision.
 func _metal_hit_center(target) -> Vector2:
 	return target.position - Vector2(0.0, target.hop_height if target.kind == "jumper" else 0.0)
 
 
-func _spawn_skill_effect(effect_kind: String, center: Vector2, radius: float, duration: float, slash_angle: float = 0.0) -> void:
+func _spawn_skill_effect(effect_kind: String, center: Vector2, radius: float, duration: float, slash_angle: float = 0.0, visual_delay: float = 0.0) -> void:
 	# Cap transient particles so dense late-game combat cannot grow the effect list without bound.
 	if skill_effects.size() >= 80:
 		skill_effects.remove_at(0)
-	skill_effects.append({"kind": effect_kind, "position": center, "radius": radius, "time": duration, "duration": duration, "angle": slash_angle})
+	skill_effects.append({"kind": effect_kind, "position": center, "radius": radius, "time": duration + visual_delay, "duration": duration + visual_delay, "angle": slash_angle, "delay": visual_delay})
 	queue_redraw()
-	if is_instance_valid(metal_vfx_layer):
-		metal_vfx_layer.queue_redraw()
+	_queue_element_vfx_redraw()
 
 
-func _spawn_chain_effect(start_position: Vector2, end_position: Vector2, duration: float = 0.26, effect_kind: String = "lightning_chain") -> void:
+func _spawn_chain_effect(start_position: Vector2, end_position: Vector2, duration: float = 0.26, effect_kind: String = "lightning_chain", visual_delay: float = 0.0) -> void:
 	if skill_effects.size() >= 80:
 		skill_effects.remove_at(0)
 	skill_effects.append({
@@ -1633,10 +1656,12 @@ func _spawn_chain_effect(start_position: Vector2, end_position: Vector2, duratio
 		"from": start_position,
 		"to": end_position,
 		"radius": start_position.distance_to(end_position),
-		"time": duration,
-		"duration": duration
+		"time": duration + visual_delay,
+		"duration": duration + visual_delay,
+		"delay": visual_delay
 	})
 	queue_redraw()
+	_queue_element_vfx_redraw()
 
 func _tick_fire_zones(delta: float) -> void:
 	if skills.has("fire_talisman"):
@@ -1707,8 +1732,13 @@ func _tick_skill_effects(delta: float) -> void:
 			skill_effects[i] = effect
 	if had_effects or not skill_effects.is_empty():
 		queue_redraw()
-		if is_instance_valid(metal_vfx_layer):
-			metal_vfx_layer.queue_redraw()
+		_queue_element_vfx_redraw()
+
+
+func _queue_element_vfx_redraw() -> void:
+	for layer in [metal_vfx_layer, earth_ground_vfx_layer, earth_thunder_hit_vfx_layer]:
+		if is_instance_valid(layer):
+			layer.queue_redraw()
 
 
 func _draw_skill_effects() -> void:
@@ -1730,12 +1760,6 @@ func _draw_skill_effects() -> void:
 				_draw_water_splash(center, radius, life, progress, true)
 			"water_field", "ice_field":
 				_draw_water_field(center, radius, life, progress, kind == "ice_field")
-			"earth":
-				_draw_earth_impact(center, radius, life, progress)
-			"earth_telegraph":
-				_draw_earth_telegraph(center, radius, life, progress)
-			"earth_spike", "earth_seal":
-				_draw_earth_spikes(center, radius, life, progress, kind == "earth_seal")
 			"steam":
 				draw_circle(center, radius * (0.65 + progress * 0.35), Color(0.82, 0.83, 0.76, life * 0.16))
 				draw_arc(center, radius, 0.0, TAU, 40, Color(0.8, 0.82, 0.78, life * 0.4), 1.5)
@@ -1791,14 +1815,6 @@ func _draw_skill_effects() -> void:
 					draw_line(sword_base, sword_tip, Color(0.2, 0.75, 0.43, life * 0.8), 5.0, true)
 					draw_line(sword_base, sword_tip, Color(0.8, 1.0, 0.74, life * 0.9), 1.6, true)
 					draw_line(sword_base + tangent * 4.0, sword_base - tangent * 4.0, Color(0.62, 0.43, 0.24, life * 0.8), 1.8, true)
-			"five_thunder":
-				draw_circle(center, radius * 0.54, Color(0.62, 0.76, 0.86, life * 0.16))
-				draw_arc(center, radius * 0.92, 0.0, TAU, 56, Color("#dcefff", life * 0.96), 2.5)
-				draw_arc(center, radius * 0.58, 0.0, TAU, 44, Color("#ffffff", life * 0.94), 1.4)
-				for i in range(5):
-					var angle := TAU * float(i) / 5.0 + elapsed_seconds * 0.18
-					var direction := Vector2(cos(angle), sin(angle))
-					_draw_lightning_bolt(center + direction * radius * 0.95, center + direction * radius * 0.16, life, elapsed_seconds * 3.0 + float(i) * 1.2)
 			"greenwood_guardian":
 				draw_arc(center, radius * 0.82, 0.0, TAU, 48, Color(0.24, 0.72, 0.39, life * 0.62), 2.0)
 				draw_arc(center, radius * 0.62, 0.0, TAU, 40, Color(0.65, 0.91, 0.54, life * 0.38), 1.2)
@@ -1813,20 +1829,7 @@ func _draw_skill_effects() -> void:
 					draw_colored_polygon(PackedVector2Array([sword_tip, sword_tip - direction * 8.0 + tangent * 3.0, sword_tip - direction * 8.0 - tangent * 3.0]), Color(0.82, 1.0, 0.65, life * 0.9))
 					var leaf_center := center + direction * radius * 0.64 + tangent * 5.0
 					draw_colored_polygon(PackedVector2Array([leaf_center - tangent * 3.0, leaf_center + direction * 5.0, leaf_center + tangent * 3.0]), Color(0.36, 0.82, 0.42, life * 0.78))
-			"lightning":
-				var impact_radius := radius * (0.34 + progress * 0.66)
-				draw_circle(center, impact_radius * 0.52, Color("#dcefff", life * 0.16))
-				draw_arc(center, impact_radius, 0.0, TAU, 40, Color("#dcefff", life * 0.98), 3.0, true)
-				draw_arc(center, impact_radius * 0.58, 0.0, TAU, 32, Color("#ffffff", life * 0.96), 1.8, true)
-				draw_circle(center, radius * 0.12, Color("#ffffff", life * 0.92))
-				for spark_index in range(6):
-					var spark_angle := TAU * float(spark_index) / 6.0 + elapsed_seconds * 2.8
-					var spark_direction := Vector2(cos(spark_angle), sin(spark_angle))
-					var spark_start := center + spark_direction * impact_radius * 0.48
-					var spark_end := center + spark_direction * impact_radius * 0.82
-					draw_line(spark_start, spark_end, Color("#dcefff", life * 0.96), 2.2, true)
-					draw_line(spark_start.lerp(spark_end, 0.25), spark_end, Color("#ffffff", life * 0.92), 0.9, true)
-			"lightning_chain", "metal_chain", "wood_chain":
+			"metal_chain", "wood_chain":
 				var chain_start: Vector2 = effect.get("from", center)
 				var chain_end: Vector2 = effect.get("to", center)
 				if kind == "metal_chain":
@@ -1835,37 +1838,14 @@ func _draw_skill_effects() -> void:
 				elif kind == "wood_chain":
 					draw_line(chain_start, chain_end, Color(0.14, 0.52, 0.29, life * 0.78), 4.0, true)
 					draw_line(chain_start, chain_end, Color(0.72, 0.96, 0.61, life), 1.4, true)
-				else:
-					var chain_alpha := minf(smoothstep(0.0, 0.2, progress), clampf(life / 0.24, 0.0, 1.0))
-					var chain_progress := smoothstep(0.0, 0.82, progress)
-					var visible_end := chain_start.lerp(chain_end, chain_progress)
-					if visible_end.distance_squared_to(chain_start) > 4.0:
-						# One continuous jagged trunk only. Do not draw lateral branches on the primary bolt.
-						_draw_lightning_bolt(chain_start, visible_end, chain_alpha, progress * 5.0)
-						draw_circle(visible_end, 3.6, Color("#dcefff", chain_alpha * 0.92))
-						draw_circle(visible_end, 1.6, Color("#ffffff", chain_alpha))
-			"talisman_seal", "thunder_seal", "sword_manual", "body_jade", "cold_relic", "formation_seal":
+			"talisman_seal", "sword_manual", "body_jade", "cold_relic":
 				_draw_artifact_sigil(center, radius, life, kind)
-			"cultivation_metal", "cultivation_wood", "cultivation_water", "cultivation_fire", "cultivation_earth", "cultivation_thunder":
+			"cultivation_metal", "cultivation_wood", "cultivation_water", "cultivation_fire":
 				_draw_cultivation_feedback(center, radius, life, kind.trim_prefix("cultivation_"))
 			"control":
 				_draw_support_array(center, radius, life, progress)
 
 func _draw_artifact_sigil(center: Vector2, radius: float, life: float, kind: String) -> void:
-	if kind == "formation_seal":
-		# The earth artifact is a carved stone marker; keep circular geomancy for the general support array only.
-		var slab := PackedVector2Array([
-			center + Vector2(-radius * 0.3, -radius * 0.36),
-			center + Vector2(radius * 0.24, -radius * 0.42),
-			center + Vector2(radius * 0.34, radius * 0.28),
-			center + Vector2(0.0, radius * 0.43),
-			center + Vector2(-radius * 0.34, radius * 0.22)
-		])
-		draw_colored_polygon(slab, Color(0.28, 0.27, 0.23, life * 0.72))
-		_draw_ground_tile_outline(slab, Color(0.76, 0.64, 0.42, life * 0.86), 1.8)
-		draw_line(center + Vector2(-radius * 0.1, -radius * 0.24), center + Vector2(radius * 0.08, radius * 0.2), Color(0.9, 0.76, 0.5, life * 0.88), 1.8, true)
-		draw_line(center + Vector2(radius * 0.08, radius * 0.2), center + Vector2(radius * 0.26, radius * 0.04), Color(0.9, 0.76, 0.5, life * 0.76), 1.3, true)
-		return
 	var gold := Color(0.9, 0.7, 0.35, life * 0.82)
 	var pale := Color(1.0, 0.9, 0.62, life * 0.9)
 	draw_circle(center, radius * 0.42, Color(0.5, 0.32, 0.12, life * 0.1))
@@ -1877,8 +1857,6 @@ func _draw_artifact_sigil(center: Vector2, radius: float, life: float, kind: Str
 		points.append(center + Vector2(cos(angle), sin(angle)) * radius * 0.48)
 	draw_polyline(points, gold, 1.2, true)
 	match kind:
-		"thunder_seal":
-			_draw_lightning_bolt(center + Vector2(0.0, -radius * 0.52), center + Vector2(0.0, radius * 0.52), life, elapsed_seconds * 4.0)
 		"talisman_seal":
 			draw_rect(Rect2(center + Vector2(-radius * 0.15, -radius * 0.42), Vector2(radius * 0.3, radius * 0.84)), gold, false, 1.8)
 			draw_line(center + Vector2(0.0, -radius * 0.3), center + Vector2(0.0, radius * 0.3), pale, 1.5, true)
@@ -1921,18 +1899,6 @@ func _draw_cultivation_feedback(center: Vector2, radius: float, life: float, ele
 				var angle := TAU * float(i) / 5.0 + elapsed_seconds * 0.4
 				var direction := Vector2(cos(angle), sin(angle))
 				draw_line(center + direction * radius * 0.18, center + direction * radius * 0.58, Color(1.0, 0.52, 0.16, life * 0.9), 1.8, true)
-		"earth":
-			for i in range(4):
-				var angle := TAU * float(i) / 4.0 + PI * 0.25
-				var direction := Vector2(cos(angle), sin(angle))
-				var chip_center := center + direction * radius * 0.42
-				var tangent := Vector2(-direction.y, direction.x)
-				var chip := PackedVector2Array([chip_center - direction * 4.0 - tangent * 2.0, chip_center + direction * 5.0, chip_center - direction * 1.0 + tangent * 3.0])
-				draw_colored_polygon(chip, Color(0.48, 0.39, 0.27, life * 0.84))
-				draw_line(chip[0], chip[1], Color(0.82, 0.69, 0.47, life * 0.86), 1.2, true)
-		"thunder":
-			_draw_lightning_bolt(center + Vector2(-radius * 0.35, -radius * 0.5), center + Vector2(radius * 0.12, radius * 0.42), life, elapsed_seconds * 3.0)
-			draw_arc(center, radius * 0.62, 0.0, TAU, 28, Color("#c9e1ef", life * 0.88), 1.4)
 
 
 
@@ -2114,27 +2080,6 @@ func _draw_water_formation_effect(center: Vector2, radius: float, life: float, p
 	draw_circle(center + Vector2(0.0, core_radius * 0.42), core_radius * 0.12, pale)
 
 
-func _draw_lightning_bolt(start_position: Vector2, end_position: Vector2, alpha: float, seed_offset: float = 0.0) -> void:
-	var axis := end_position - start_position
-	if axis.length_squared() < 1.0 or alpha <= 0.01:
-		return
-	var normal := Vector2(-axis.y, axis.x).normalized()
-	var points: Array[Vector2] = [start_position]
-	var jitter_limit := minf(19.0, axis.length() * 0.105)
-	for i in range(1, 8):
-		var t := float(i) / 8.0
-		var envelope := sin(t * PI)
-		var wave_a := sin(float(i) * 12.989 + seed_offset + elapsed_seconds * 34.0)
-		var wave_b := cos(float(i) * 5.173 - seed_offset * 0.73 + elapsed_seconds * 22.0)
-		var jitter := (wave_a * 0.68 + wave_b * 0.32) * jitter_limit * envelope
-		points.append(start_position + axis * t + normal * jitter)
-	points.append(end_position)
-	for i in range(points.size() - 1):
-		draw_line(points[i], points[i + 1], Color("#7892a3", alpha * 0.42), 10.5, true)
-		draw_line(points[i], points[i + 1], Color("#dcefff", alpha), 4.2, true)
-		draw_line(points[i], points[i + 1], Color("#ffffff", alpha), 1.55, true)
-
-
 func _draw_support_array(center: Vector2, radius: float, life: float, progress: float) -> void:
 	# Calm gold geomancy array used by the general support/control skill, not the earth attack.
 	var outer_radius := radius * (0.9 + progress * 0.04)
@@ -2155,89 +2100,10 @@ func _draw_support_array(center: Vector2, radius: float, life: float, progress: 
 	draw_circle(center, maxf(2.0, radius * 0.035), pale)
 
 
-func _ground_effect_cells(effect_kind: String) -> PackedVector2Array:
-	match effect_kind:
-		"earth":
-			return PackedVector2Array([Vector2(-1.0, 0.0), Vector2(0.0, 0.0), Vector2(1.0, 0.0), Vector2(0.0, -1.0), Vector2(0.0, 1.0)])
-		_:
-			return PackedVector2Array()
+# Ground VFX are natural painted surfaces rather than rectangular gameplay grids.
+func _ground_effect_cells(_effect_kind: String) -> PackedVector2Array:
+	return PackedVector2Array()
 
-
-func _ground_tile_polygon(center: Vector2, size: Vector2, variant: int = 0) -> PackedVector2Array:
-	var half := size * 0.5
-	var cut := 2.5 + float(variant % 3) * 0.8
-	var skew := float(variant % 2) * 1.4
-	return PackedVector2Array([center + Vector2(-half.x + cut, -half.y), center + Vector2(half.x - cut, -half.y + skew), center + Vector2(half.x, -half.y * 0.12), center + Vector2(half.x - cut * 0.45, half.y), center + Vector2(-half.x + cut, half.y - 1.0), center + Vector2(-half.x, -half.y * 0.12)])
-
-
-func _draw_ground_tile_outline(points: PackedVector2Array, color: Color, width: float) -> void:
-	for point_index in range(points.size()):
-		draw_line(points[point_index], points[(point_index + 1) % points.size()], color, width, true)
-
-
-func _draw_earth_telegraph(center: Vector2, radius: float, life: float, progress: float) -> void:
-	var cells := _ground_effect_cells("earth")
-	var cell_size := Vector2(clampf(radius * 0.42, 30.0, 38.0), clampf(radius * 0.32, 23.0, 30.0))
-	var spacing := cell_size + Vector2(5.0, 4.0)
-	for i in range(cells.size()):
-		var cell_center := center + Vector2(cells[i].x * spacing.x, cells[i].y * spacing.y)
-		var tile := _ground_tile_polygon(cell_center, cell_size, i)
-		draw_colored_polygon(tile, Color(0.045, 0.04, 0.032, life * 0.42))
-		_draw_ground_tile_outline(tile, Color(0.66, 0.53, 0.34, life * 0.72), 1.1)
-		var pulse := 0.7 + 0.3 * sin(elapsed_seconds * 18.0 + float(i) * 1.4)
-		var crack_color := Color(0.82, 0.66, 0.42, life * pulse * 0.86)
-		draw_line(cell_center + Vector2(-cell_size.x * 0.34, cell_size.y * 0.24), cell_center + Vector2(cell_size.x * 0.08, -cell_size.y * 0.18), crack_color, 1.6, true)
-		draw_line(cell_center + Vector2(cell_size.x * 0.08, -cell_size.y * 0.18), cell_center + Vector2(cell_size.x * 0.3, cell_size.y * 0.22), crack_color, 1.2, true)
-		draw_circle(cell_center + Vector2(0.0, cell_size.y * 0.28), 1.2, Color(0.74, 0.6, 0.4, life * pulse * 0.72))
-
-
-func _draw_earth_impact(center: Vector2, radius: float, life: float, progress: float) -> void:
-	for i in range(5):
-		var angle := TAU * (float(i) / 5.0) + 0.31
-		var direction := Vector2(cos(angle), sin(angle))
-		var tangent := Vector2(-direction.y, direction.x)
-		var chip_center := center + direction * radius * (0.16 + progress * 0.12)
-		var chip_size := 2.8 + float(i % 2) * 1.5
-		var chip := PackedVector2Array([chip_center - direction * chip_size - tangent * chip_size * 0.45, chip_center + direction * chip_size * 0.8, chip_center + tangent * chip_size * 0.8])
-		draw_colored_polygon(chip, Color(0.42, 0.36, 0.27, life * 0.82))
-		draw_line(chip[0], chip[1], Color(0.78, 0.65, 0.43, life * 0.74), 1.0, true)
-
-
-func _draw_earth_spikes(center: Vector2, radius: float, life: float, progress: float, evolved: bool) -> void:
-	var cells := _ground_effect_cells("earth")
-	if evolved:
-		cells.append_array(PackedVector2Array([Vector2(-1.0, -1.0), Vector2(1.0, -1.0), Vector2(-1.0, 1.0), Vector2(1.0, 1.0)]))
-	var cell_size := Vector2(clampf(radius * 0.34, 30.0, 38.0), clampf(radius * 0.26, 22.0, 29.0))
-	var spacing := cell_size + Vector2(5.0, 4.0)
-	var growth := clampf(progress * 3.2, 0.28, 1.0)
-	for i in range(cells.size()):
-		var cell_center := center + Vector2(cells[i].x * spacing.x, cells[i].y * spacing.y)
-		var is_center := cells[i] == Vector2.ZERO
-		var local_size := cell_size * (1.0 if is_center else 0.88)
-		var tile := _ground_tile_polygon(cell_center, local_size, i + 2)
-		draw_colored_polygon(tile, Color(0.065, 0.06, 0.052, life * 0.48))
-		_draw_ground_tile_outline(tile, Color(0.46, 0.39, 0.29, life * 0.74), 1.0)
-		var crack_color := Color(0.66, 0.56, 0.4, life * 0.74)
-		draw_line(cell_center + Vector2(-local_size.x * 0.34, local_size.y * 0.22), cell_center, crack_color, 1.25, true)
-		draw_line(cell_center, cell_center + Vector2(local_size.x * 0.32, -local_size.y * 0.2), crack_color, 1.25, true)
-		var height := (25.0 if is_center else 16.0 + float(i % 3) * 2.2) * growth
-		if evolved:
-			height *= 1.22
-		var width := (local_size.x * (0.29 if is_center else 0.23)) * growth
-		var base := cell_center + Vector2(0.0, local_size.y * 0.22)
-		var left := base + Vector2(-width, 3.5)
-		var right := base + Vector2(width, 3.5)
-		var tip := base + Vector2(-1.5 + 1.2 * sin(elapsed_seconds * 5.0 + float(i)), -height)
-		draw_colored_polygon(PackedVector2Array([left, tip, base, right]), Color(0.27, 0.27, 0.24, life * 0.96))
-		draw_colored_polygon(PackedVector2Array([left, tip, base]), Color(0.48, 0.43, 0.34, life * 0.94))
-		draw_colored_polygon(PackedVector2Array([tip, right, base]), Color(0.15, 0.17, 0.16, life * 0.98))
-		draw_line(left, tip, Color(0.8, 0.69, 0.48, life * 0.9), 1.5, true)
-		draw_line(tip, right, Color(0.09, 0.1, 0.1, life * 0.92), 1.4, true)
-		for debris_index in range(2):
-			var debris_direction := Vector2(cos(float(i) * 1.9 + float(debris_index) * 2.6), sin(float(i) * 1.9 + float(debris_index) * 2.6))
-			var debris_center := cell_center + debris_direction * local_size.x * 0.38
-			var debris := PackedVector2Array([debris_center + Vector2(-2.0, 1.0), debris_center + Vector2(2.8, -1.2), debris_center + Vector2(1.0, 2.2)])
-			draw_colored_polygon(debris, Color(0.45, 0.38, 0.28, life * 0.86))
 
 func _fire_sprite_rect(center: Vector2, radius: float) -> Rect2:
 	# Keep the approved one-piece flame prototype centered on the original attack area.

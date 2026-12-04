@@ -143,6 +143,8 @@ static func cast_element_for_skill(skill_id: String) -> String:
 			return "fire"
 		"thunder_talisman", "five_thunder":
 			return "lightning"
+		"earth_formation":
+			return "earth"
 		_:
 			return "neutral"
 
@@ -386,6 +388,11 @@ func _draw_cast_element_effect(center: Vector2, direction: Vector2, progress: fl
 			draw_polyline(bolt, electric, 2.0, true)
 			draw_circle(center + direction * 5.0 + side * 2.5, 1.35, Color("#ffffff", 1.0 * pulse))
 			draw_circle(center - direction * 5.0 - side * 1.5, 1.0, Color("#dcefff", 0.92 * pulse))
+		"earth":
+			for i in range(3):
+				var offset := side * (float(i) - 1.0) * 4.2 - direction * (2.0 + float(i % 2) * 3.0)
+				var chip := center + offset
+				draw_colored_polygon(PackedVector2Array([chip - Vector2(1.4, 0.6), chip + Vector2(0.5, -1.6), chip + Vector2(1.5, 1.1)]), Color("#b49a68", 0.8 * pulse))
 		_:
 			pass
 
