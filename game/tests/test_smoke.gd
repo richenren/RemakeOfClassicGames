@@ -1,0 +1,2047 @@
+extends SceneTree
+
+const PLAYER_SCRIPT = preload("res://scripts/player.gd")
+const ENEMY_SCRIPT = preload("res://scripts/enemy.gd")
+const XP_ORB_SCRIPT = preload("res://scripts/xp_orb.gd")
+const PROJECTILE_SCRIPT = preload("res://scripts/projectile.gd")
+const HUD_SCRIPT = preload("res://scripts/hud.gd")
+const MAIN_SCENE = preload("res://scenes/main.tscn")
+
+var passed: int = 0
+var failed: int = 0
+
+
+func _initialize() -> void:
+	call_deferred("_run_tests")
+
+
+func _run_tests() -> void:
+	print("=== 镇邪录 Godot 原型自动化测试 ===")
+	_test_player()
+	_test_player_animation_frames()
+	_test_enemy_variants()
+	_test_xp_orb()
+	_test_end_screen_layout()
+	_test_responsive_layout()
+	_test_reference_hud_layout()
+	_test_compact_hud_layout()
+	_test_skill_art_assets()
+
+	var main: Variant = MAIN_SCENE.instantiate()
+	root.add_child(main)
+	await process_frame
+
+	_check(main.player != null, "主场景创建玩家")
+	_check(main.enemies.size() == 7, "开局生成 7 个普通敌人")
+	_test_camera_follow(main)
+	_test_render_hierarchy(main)
+	_test_hud_presentation(main)
+	_test_hud_tooltips_and_boss_profile(main)
+	_test_sprite_assets(main)
+	_test_upgrade_rerolls(main)
+	_test_skill_build_system(main)
+
+	if main.player != null and not main.enemies.is_empty():
+		_test_combat_and_progression(main)
+	_test_combat_visuals(main)
+	_test_round_area_boundaries(main)
+	await _test_wood_runtime()
+	await _test_boss_runtime()
+
+	main.queue_free()
+	await process_frame
+	print("=== 测试汇总：%d 通过，%d 失败 ===" % [passed, failed])
+	quit(1 if failed > 0 else 0)
+
+func _test_boss_runtime() -> void:
+	var main: Variant = MAIN_SCENE.instantiate()
+	root.add_child(main)
+	main.set_process(false)
+	for enemy in main.enemies:
+		enemy.queue_free()
+	main.enemies.clear()
+	var boss: Variant = ENEMY_SCRIPT.new()
+	boss.setup("boss")
+	main.add_child(boss)
+	main.enemies.append(boss)
+	var p: Variant = main.player
+	var combat = main.BOSS_COMBAT
+	var start := Vector2(900, 800)
+	var phase1: Array[String] = combat.legal_attacks(230, 1, {}, "")
+	var phase2: Array[String] = combat.legal_attacks(230, 2, {}, "")
+	_check(phase1.has("charge") and phase1.has("claw") and not phase1.has("blockade") and phase2.has("blockade"), "尸王一阶段四招、二阶段解锁封路")
+	_check(combat.legal_attacks(90, 2, {}, "").has("slam") and not combat.legal_attacks(90, 2, {}, "").has("charge"), "近身不选冲锋，远程不选震地")
+	_check(combat.legal_attacks(580, 2, {}, "") == ["charge"], "远距离冲锋合法，超距技能不会空放")
+	_check(combat.legal_attacks(730, 2, {}, "").is_empty(), "过远目标先追击，不释放无意义技能")
+	_check(not combat.legal_attacks(230, 2, {"claw": 1.0}, "charge").has("claw") and not combat.legal_attacks(230, 2, {}, "charge").has("charge"), "独立冷却和最近招式限制有效")
+	for phase in [1, 2]:
+		boss.boss_phase = phase
+		boss.hp = boss.max_hp if phase == 1 else boss.max_hp * 0.45
+		boss.position = start
+		p.position = start + Vector2(250, 0)
+		p.hp = p.max_hp
+		p.invuln_time = 0.0
+		boss._begin_boss_attack("charge", p.position)
+		var end: Vector2 = boss.boss_charge_end
+		main._apply_area_damage(start + Vector2(-10,0), 40.0, 0.0, "earth", 0.0, false, 30.0)
+		_check(boss.position == start and boss.boss_charge_end == end, "土系击退不改变已锁定的冲锋预警轨迹")
+		_check(is_equal_approx(start.distance_to(end), float(combat.CHARGE_DISTANCE[phase - 1])), "尸王阶段%d冲锋预警终点拥有准确距离" % phase)
+		p.position = start + Vector2(250, 120)
+		main._tick_enemies(combat.windup("charge", phase) + 0.01)
+		_check(boss.boss_action == "charge" and boss.boss_charge_end == end and boss.boss_charge_direction.is_equal_approx(Vector2.RIGHT), "预警锁定方向与终点，不追踪侧移玩家")
+		for n in range(20):
+			if boss.boss_action != "charge":
+				break
+			main._tick_enemies(0.071)
+			await process_frame
+		_check(boss.position.is_equal_approx(end) and boss.boss_action == "recovery", "实际冲锋精确停在预警终点并进入硬直")
+		_check(p.hp == p.max_hp, "离开冲锋走廊不受伤")
+	# Swept hit must not tunnel even on a single large tick, and can occur only once.
+	boss.boss_phase = 1
+	boss.hp = boss.max_hp
+	boss.position = start
+	p.position = start + Vector2(190, 0)
+	p.hp = p.max_hp
+	p.invuln_time = 0.0
+	boss._begin_boss_attack("charge", p.position)
+	main._tick_enemies(0.86)
+	main._tick_enemies(1.0)
+	var after_charge: float = p.hp
+	_check(is_equal_approx(after_charge, p.max_hp - boss.contact_damage * 1.3) and boss.boss_charge_hit, "大步长冲锋连续碰撞命中一次且没有附加接触伤害")
+	p.invuln_time = 0.0
+	main._resolve_boss_charge(boss)
+	_check(p.hp == after_charge, "同一次冲锋不能重复伤害")
+	var wall_start := Vector2(2260, 1450)
+	var dir := Vector2(1, 0.5).normalized()
+	var wall_end: Vector2 = combat.ray_end(wall_start, dir, 400)
+	_check(is_equal_approx(wall_end.x, combat.ARENA_MAX.x) and (wall_end - wall_start).normalized().is_equal_approx(dir), "边界沿原方向提前终止，不产生折线冲锋")
+	p.invuln_time = 1.0
+	var safe_pos: Vector2 = p.position
+	_check(not main._boss_hit_player(boss, "slam", start) and p.position == safe_pos and p.hp == after_charge, "无敌期间伤害及击退均不执行")
+	# Stationary area attack uses the location saved by the windup.
+	for name in ["slam", "zone"]:
+		boss.position = start
+		p.position = start + Vector2(110, 0)
+		boss._begin_boss_attack(name, p.position)
+		var center: Vector2 = start if name == "slam" else boss.boss_attack_target
+		var radius: float = combat.SLAM_RADIUS if name == "slam" else combat.ZONE_RADIUS
+		p.hp = p.max_hp
+		p.invuln_time = 0.0
+		p.position = center + Vector2(radius + 1.0, 0)
+		main._tick_enemies(combat.windup(name, 1) + 0.01)
+		_check(p.hp == p.max_hp and main.boss_hazards[-1]["position"] == center, "%s 预警锁点与爆发半径一致，范围外安全" % name)
+		p.position = center + Vector2(radius - 1.0, 0)
+		main._resolve_boss_attack(boss, name)
+		_check(p.hp < p.max_hp, "%s 半径内确实受伤" % name)
+		main._clear_boss_hazards()
+	for phase in [1, 2]:
+		boss.boss_phase = phase
+		boss.hp = boss.max_hp if phase == 1 else boss.max_hp * 0.45
+		boss.position = start
+		p.position = start + Vector2(250, 0)
+		boss._begin_boss_attack("claw", p.position)
+		p.position = start + Vector2(250, 0).rotated(deg_to_rad(12))
+		p.hp = p.max_hp
+		p.invuln_time = 0.0
+		main._tick_enemies(combat.windup("claw", phase) + 0.01)
+		_check(main.boss_hazards.size() == (3 if phase == 1 else 5), "阶段%d释放真实爪波数量" % phase)
+		for n in range(30):
+			main._tick_boss_hazards(0.061)
+			await process_frame
+		_check(p.hp == p.max_hp and main.boss_hazards.is_empty(), "扇形爪波间隙可安全穿行，越界/到达终点后清除")
+	boss.position = start
+	boss._begin_boss_attack("claw", start + Vector2(220, 0))
+	p.position = start + Vector2(220, 0)
+	p.hp = p.max_hp
+	p.invuln_time = 0.0
+	main._tick_enemies(0.70)
+	main._tick_boss_hazards(1.1)
+	_check(is_equal_approx(p.hp, p.max_hp - boss.contact_damage * 1.1) and main.boss_hazards.size() == 4, "爪波扫掠命中一次后销毁该弹体")
+	main._clear_boss_hazards()
+	# Fixed, separated blockade centers remain in bounds at all four corners.
+	for corner in [Vector2(30, 30), Vector2(2370, 30), Vector2(30, 1570), Vector2(2370, 1570)]:
+		var centers: PackedVector2Array = combat.blockade_centers(corner, Vector2(1, 1))
+		var valid := centers.size() == 3
+		for c in centers:
+			valid = valid and c.x >= combat.ARENA_MIN.x + combat.BLOCKADE_RADIUS - 0.01 and c.x <= combat.ARENA_MAX.x - combat.BLOCKADE_RADIUS + 0.01 and c.y >= combat.ARENA_MIN.y + combat.BLOCKADE_RADIUS - 0.01 and c.y <= combat.ARENA_MAX.y - combat.BLOCKADE_RADIUS + 0.01
+		_check(valid and is_equal_approx(centers[0].distance_to(centers[1]), combat.BLOCKADE_SPACING) and centers[0].distance_to(centers[1]) > 2.0 * (combat.BLOCKADE_RADIUS + p.collision_radius), "封路靠边不重叠且留有可通行间隙")
+	boss.position = start
+	p.position = start + Vector2(200, 0)
+	boss._begin_boss_attack("blockade", p.position)
+	var points: PackedVector2Array = boss.boss_blockade_centers.duplicate()
+	p.position = (points[0] + points[1]) * 0.5
+	p.hp = p.max_hp
+	p.invuln_time = 0.0
+	main._tick_enemies(0.94)
+	_check(main.boss_hazards.is_empty() and p.hp == p.max_hp, "封路预警期间不伤害玩家")
+	main._tick_enemies(0.02)
+	main._tick_boss_hazards(0.1)
+	_check(main.boss_hazards.size() == 3 and main.boss_hazards[1]["position"] == points[1] and p.hp == p.max_hp, "三个封路区锁定且间隙无伤害")
+	p.position = points[1]
+	main._tick_boss_hazards(0.1)
+	var after_field: float = p.hp
+	p.invuln_time = 0.0
+	main._tick_boss_hazards(0.1)
+	_check(is_equal_approx(after_field, p.max_hp - boss.contact_damage * 0.65) and p.hp == after_field, "持续区域伤害有独立节拍，不逐帧伤害")
+	p.position = (points[0] + points[1]) * 0.5
+	main._tick_boss_hazards(2.5)
+	_check(main.boss_hazards.is_empty(), "封路持续结束后清除")
+	# Phase shift discards phase-one projectiles and does not strike nearby players.
+	boss.boss_phase = 1
+	boss.hp = boss.max_hp
+	boss.position = start
+	p.position = start + Vector2(240, 0)
+	boss._begin_boss_attack("claw", p.position)
+	main._resolve_boss_attack(boss, "claw")
+	boss.hp = boss.max_hp * 0.5
+	p.position = boss.position
+	p.hp = p.max_hp
+	p.invuln_time = 0.0
+	main._tick_enemies(0.02)
+	_check(boss.boss_phase == 2 and boss.boss_action == "phase_shift" and main.boss_hazards.is_empty() and p.hp == p.max_hp, "转阶段清掉上一阶段危险并不造成接触伤害")
+	var before: float = boss.hp
+	boss.take_damage(50)
+	boss.burn_timer = 0.5
+	boss.burn_dps = 20
+	main._tick_enemies(0.1)
+	_check(boss.hp == before, "转阶段短暂无敌覆盖直伤和灼烧，不能被火系绕过")
+	boss.burn_timer = 0.0
+	boss.burn_dps = 0.0
+	# Exercise autonomous legal selection across longer encounters without forcing moves.
+	seed(20261204)
+	for phase in [1, 2]:
+		boss.boss_phase = phase
+		boss.hp = boss.max_hp if phase == 1 else boss.max_hp * 0.45
+		boss.boss_action = "idle"
+		boss.boss_cooldown = 0.0
+		boss.boss_skill_cooldowns.clear()
+		boss.boss_last_action = ""
+		var seen: Array[String] = []
+		var bounded := true
+		var locked := true
+		for tick_index in range(1500):
+			var old_action: String = boss.boss_action
+			var old_end: Vector2 = boss.boss_charge_end
+			var distances := [100.0, 240.0, 390.0, 570.0]
+			var distance: float = distances[int(tick_index / 65) % distances.size()]
+			var direction := Vector2.from_angle(float(tick_index) * 0.009)
+			boss.position = boss.position.clamp(combat.ARENA_MIN, combat.ARENA_MAX)
+			p.position = (boss.position + direction * distance).clamp(PLAYER_SCRIPT.WORLD_MIN, PLAYER_SCRIPT.WORLD_MAX)
+			p.invuln_time = 1.0
+			main._tick_enemies(0.06)
+			main._tick_boss_hazards(0.06)
+			bounded = bounded and main.boss_hazards.size() <= combat.MAX_HAZARDS
+			if old_action in ["charge_windup", "charge"]:
+				locked = locked and boss.boss_charge_end == old_end
+			if boss.boss_action.ends_with("_windup") and boss.boss_action != old_action:
+				var action_name: String = boss.boss_action.trim_suffix("_windup")
+				if not seen.has(action_name):
+					seen.append(action_name)
+		_check(seen.size() == (4 if phase == 1 else 5) and bounded and locked, "阶段%d自主战斗循环覆盖全部合法招式、锁定轨迹且危险数量受控" % phase)
+		main._clear_boss_hazards()
+	boss._begin_boss_attack("blockade", start + Vector2(200, 0))
+	main._resolve_boss_attack(boss, "blockade")
+	boss.hp = 0.0
+	main._remove_dead_enemies()
+	_check(main.state == "victory" and main.boss_hazards.is_empty(), "尸王死亡立即清理所有危险并保持胜利结算")
+	_check(main.boss_ground_vfx_layer.z_index < p.z_index and main.boss_hit_vfx_layer.z_index > p.z_index, "Boss预警在角色下方、爪波位于角色上方")
+	var atlas: Texture2D = main.BOSS_VFX_SCRIPT.ATLAS
+	_check(atlas.get_size() == Vector2(512, 512), "尸王正式透明特效图集尺寸")
+	for i in range(4):
+		var img := atlas.get_image().get_region(Rect2i(main.BOSS_VFX_SCRIPT.frame_region(i)))
+		_check(img.get_used_rect().has_area() and img.get_pixel(0,0).a < 0.01, "尸王素材第%d格有效且透明" % i)
+	main.queue_free()
+	await process_frame
+
+
+
+func _test_wood_runtime() -> void:
+	var main: Variant = MAIN_SCENE.instantiate()
+	root.add_child(main)
+	main.set_process(false)
+	var player: Variant = main.player
+	var enemies: Array = main.enemies
+	for i in range(enemies.size()):
+		enemies[i].position = player.position + Vector2(130.0 + float(i % 3) * 45.0, float(i / 3) * 43.0 - 50.0)
+		enemies[i].max_hp = 300.0
+		enemies[i].hp = 300.0
+	var target: Variant = enemies[0]
+	main.skills["peachwood_sword"] = {"level": 5, "branch": "guardian", "evolved": "greenwood_guardian"}
+	player.hp = player.max_hp - 15.0
+	var before_hp: float = player.hp
+	main._cast_auto_skill("peachwood_sword", target)
+	_check(main.wood_vines.size() == 4 and main.projectiles.is_empty(), "万藤锁魂真实捕获四个不同目标")
+	var roots: Array[Vector2] = []
+	for vine in main.wood_vines:
+		var foot: Vector2 = vine["foot"]
+		var enemy: Variant = vine["target"].get_ref()
+		_check(foot.is_equal_approx(enemy.position + Vector2(0, vine["size"].y * 0.4)), "每株枝条从独立目标脚下发芽")
+		if not roots.has(foot):
+			roots.append(foot)
+	_check(roots.size() == 4, "进阶四个目标拥有四个独立根点")
+	var player_pos: Vector2 = player.position
+	var target_pos: Vector2 = target.position
+	player.position += Vector2(-20, 10)
+	target.position += Vector2(13, -6)
+	target.hop_height = 20.0
+	main._tick_wood_vines(0.02)
+	_check(main.wood_vines[0]["foot"].is_equal_approx(roots[0] + Vector2(13, -6)), "枝条只跟随目标地面足点，不随施法者移动或跳跃离地")
+	player.position = player_pos
+	target.position = target_pos
+	target.hop_height = 0.0
+
+	_check(main.wood_ground_vfx_layer.z_index < player.z_index and main.wood_bind_vfx_layer.z_index > player.z_index, "木系枝条前后景分层")
+	var vfx = main.WOOD_VFX_SCRIPT
+	_check(vfx.visual_weights(-0.01, 0.0, false) == Vector4.ZERO, "起手预备期不绘制地面长藤")
+	_check(vfx.visual_weights(0.05, 0.0, false) == Vector4(1, 0, 0, 0), "萌芽阶段")
+	_check(vfx.visual_weights(0.2, 0.0, false).is_equal_approx(Vector4(0, 1, 0, 0)), "生长阶段")
+	_check(vfx.visual_weights(0.3, 0.0, true) == Vector4(0, 0, 1, 0), "命中成熟阶段")
+	_check(vfx.visual_weights(0.4, 0.12, true) == Vector4(0, 0, 0, 1), "命中后枯萎阶段")
+	_check(vfx.visual_weights(0.05, 0.12, false) == Vector4(1, 0, 0, 0), "提前取消只淡出萌芽而非突然长成枯枝")
+	var foot := Vector2(200, 100)
+	for age in [0.0, 0.05, 0.2, 0.3, 0.7]:
+		var rect: Rect2 = vfx.branch_rect(foot, Vector2(56, 76), age, 0.0, false)
+		_check((rect.position + rect.size * vfx.FOOT_PIVOT).is_equal_approx(foot) and rect.size.x < 90.0, "枝条始终固定于目标足底且限制为局部特效")
+	var basic_rect: Rect2 = vfx.branch_rect(foot, Vector2(56, 76), 0.4, 0.0, false)
+	var evolved_rect: Rect2 = vfx.branch_rect(foot, Vector2(56, 76), 0.4, 0.0, true)
+	_check(evolved_rect.size.x > basic_rect.size.x and evolved_rect.size.y > basic_rect.size.y, "进阶枝条轮廓更强但仍局限于目标脚下")
+	_check(vfx.frame_region(2, true).position == Vector2(384, 0) and vfx.frame_region(2, false).position == Vector2(384, 192), "成熟枝条前后层使用不同帧")
+	for texture in [vfx.BRANCH_ATLAS, vfx.LEAF, vfx.ICON]:
+		var image: Image = texture.get_image()
+		_check(not image.is_empty() and image.detect_alpha() != Image.ALPHA_NONE, "木系正式组件具备有效透明通道")
+	# Exercise the real draw callbacks during growth, bind, tightening and fading.
+	for t in range(65):
+		main._tick_wood_vines(0.033)
+		await process_frame
+	_check(player.hp > before_hp and player.hp < player.max_hp, "噬灵分支按真实伤害恢复少量生命且不超出上限")
+	_check(main.wood_vines.is_empty(), "木系运行时最终释放所有藤蔓")
+	main.skills["peachwood_sword"] = {"level": 1, "branch": "", "evolved": ""}
+	target.hp = 300.0
+	main._cast_auto_skill("peachwood_sword", target)
+	_check(main.wood_vines.size() == 1, "基础木系只锁定一个敌人")
+	target.hp = 0.0
+	main._tick_wood_vines(0.05)
+	_check(not main.wood_vines[0]["hit"] and main.wood_vines[0]["fade"] > 0.0, "提前死亡的目标不会被重复结算，藤蔓安全退场")
+	main._tick_wood_vines(0.4)
+	_check(main.wood_vines.is_empty(), "取消的藤蔓也会完整清理")
+	main.queue_free()
+	await process_frame
+
+
+func _test_camera_follow(main: Variant) -> void:
+	var camera := main.get_node_or_null("GameplayCamera") as Camera2D
+	_check(camera != null, "主场景创建独立 GameplayCamera")
+	if camera == null or main.player == null:
+		return
+	_check(main.get_viewport().get_camera_2d() == camera, "GameplayCamera 成为当前活动相机")
+	_check(camera.global_position.is_equal_approx(main.player.global_position), "启动时相机中心对准主角")
+	_check(is_equal_approx(main._camera_zoom_for_size(Vector2(1280.0, 720.0)), 1.0), "基准窗口保持 1:1 战斗镜头")
+	_check(is_equal_approx(main._camera_zoom_for_size(Vector2(800.0, 600.0)), 0.625), "800×600 窗口自动缩小镜头以扩大可见战场")
+	_check(is_equal_approx(main._camera_zoom_for_size(Vector2(640.0, 360.0)), 0.5), "640×360 窗口按比例缩小镜头，保留基准战场视野比例")
+	var original_position: Vector2 = main.player.position
+	main.player.position = original_position + Vector2(25.0, 10.0)
+	main._process(0.0)
+	_check(camera.global_position.is_equal_approx(main.player.global_position), "主角移动后相机同步跟随")
+	main.player.position = original_position
+	main._process(0.0)
+
+
+func _test_render_hierarchy(main: Variant) -> void:
+	_check(main.player.visible and main.player.z_index >= 20, "主角位于背景上方且可见")
+	_check(not main.player.z_as_relative, "主角使用明确的世界绘制层级")
+	if not main.enemies.is_empty():
+		_check(main.enemies[0].visible and main.enemies[0].z_index >= 20, "怪物位于背景上方且可见")
+	var canvas_layer := main.hud.get_parent() as CanvasLayer
+	_check(canvas_layer != null, "HUD 挂载在 CanvasLayer 上")
+	if canvas_layer != null:
+		_check(canvas_layer.layer >= 10 and not canvas_layer.follow_viewport_enabled, "HUD 使用独立屏幕空间图层")
+	_check(main.hud.visible and main.hud.z_index >= 100, "HUD 可见且位于 UI 图层前景")
+
+
+func _test_hud_presentation(main: Variant) -> void:
+	var hud: Variant = main.hud
+	var objective: Dictionary = hud.objective_data()
+	_check(str(main.player.character_display_name) == "龙虎山天师", "默认玩家角色名固定为龙虎山天师")
+	_check(objective.get("title", "").contains("镇压尸潮"), "战斗 HUD 显示当前阶段目标")
+	_check(objective.get("detail", "").contains("倒计时"), "战斗 HUD 显示尸王登场倒计时")
+	_check(float(objective.get("progress", -1.0)) >= 0.0 and float(objective.get("progress", 2.0)) <= 1.0, "任务进度条比例限制在 0 到 1")
+	_check(hud._upgrade_category("fire_talisman") == "攻击技能", "攻击技能卡显示正确类别")
+	_check(hud._upgrade_category("general_swift_step") == "通用强化", "通用强化卡显示正确类别")
+	_check(hud._upgrade_category("active_skill_upgrade") == "主动道术", "主动道术升级卡显示正确类别")
+	_check(hud._upgrade_category("cultivation_water") == "元素修炼", "元素修炼卡显示独立类别")
+
+
+func _test_hud_tooltips_and_boss_profile(main: Variant) -> void:
+	var hud: Variant = main.hud
+	var original_state: String = main.state
+	var original_elapsed: float = main.elapsed_seconds
+	var original_boss_profile: Dictionary = main.stage_boss_profile.duplicate(true)
+	main.state = "playing"
+	main.elapsed_seconds = 23.0
+	var profile: Dictionary = main.get_boss_ui_profile()
+	_check(str(profile.get("name", "")) == "义庄尸王" and str(profile.get("portrait_path", "")).ends_with("enemy_boss.svg"), "首关尸王使用该关专属Boss名称和头像资源")
+	_check(hud.BOSS_UI_PORTRAIT_DEFAULT.get_size() == Vector2(128.0, 128.0), "当前Boss使用独立写实头像资源")
+	_check(hud.HUD_ACTION_ATLAS.get_size() == Vector2(384.0, 128.0), "E/Q/R三个技能按钮使用独立插画图集")
+	var goal: Dictionary = hud.objective_data()
+	_check(int(goal.get("remaining_seconds", -1)) == 457 and str(goal.get("boss_name", "")) == "义庄尸王", "Boss倒计时与Boss身份按关卡配置动态计算")
+	main.elapsed_seconds = 421.0
+	_check(int(hud.objective_data().get("remaining_seconds", -1)) == 59, "尸王登场前一分钟进入预警区间")
+	main.elapsed_seconds = 23.0
+	var view: Vector2 = main.get_viewport_rect().size
+	var touch: Dictionary = hud._touch_layout(view)
+	var pause_center: Vector2 = hud._reference_hud_layout(view)["pause_center"]
+	_check(hud.reference_action_at(pause_center) == "pause", "鎏金暂停徽章中心保持可点击热区")
+	var cast_pos: Vector2 = touch["skill_center"]
+	var heal_pos: Vector2 = touch["heal_center"]
+	_check(hud.reference_tooltip_at(cast_pos) == "active" and hud.reference_tooltip_at(heal_pos) == "heal", "主动道术与青瓷丹瓶均支持技能说明热区")
+	_check(hud.reference_tooltip_at(touch["secondary_center"]) == "reserved_active", "R第二主动技能预留槽支持独立说明热区")
+	_check(hud.reference_action_at(heal_pos) == "heal" and hud.reference_action_at(cast_pos) == "cast" and hud.reference_action_at(touch["secondary_center"]).is_empty(), "E/Q可正常操作，R预留槽不会误触发")
+	_check(str(hud.tooltip_details("active").get("name", "")) == "镇尸诀" and str(hud.tooltip_details("heal").get("name", "")) == "回春丹", "技能说明与实际技能、治疗名称一致")
+	_check(hud.begin_touch_inspect(31, heal_pos), "触屏按下治疗图标进入长按判断而非立即使用")
+	hud._advance_tooltips(0.53)
+	_check(hud.touch_tooltip_long and hud.end_touch_inspect(31, heal_pos).is_empty(), "长按青瓷丹瓶弹出说明且松手不扣除治疗次数")
+	_check(hud.begin_touch_inspect(32, heal_pos) and hud.end_touch_inspect(32, heal_pos) == "heal", "短按青瓷丹瓶仍能触发原治疗行为")
+	_check(hud.begin_touch_inspect(33, cast_pos) and hud.end_touch_inspect(33, cast_pos) == "cast", "短按主动法术仍能释放")
+	_check(hud.begin_touch_inspect(34, cast_pos), "主动技能支持长按")
+	hud._advance_tooltips(0.55)
+	_check(hud.end_touch_inspect(34, cast_pos).is_empty(), "长按主动法术仅查看说明不触发施法")
+	var rect: Rect2 = hud._reference_hud_layout(view)["slots"]
+	var unit: float = hud._reference_hud_layout(view)["scale"]
+	main.skills["copper_coin_sword"] = {"level":3, "branch":"pierce", "evolved":""}
+	var icon_center := rect.position + Vector2(rect.size.x * 0.5, 130.0 * unit)
+	_check(hud.reference_tooltip_at(icon_center) == "skill:copper_coin_sword", "右侧窄技能栏图标支持鼠标悬停与触屏长按识别")
+	var details: Dictionary = hud.tooltip_details("skill:copper_coin_sword")
+	_check(str(details.get("name", "")) == "铜钱剑" and str(details.get("stat", "")).contains("贯穿"), "技能说明读取当前实际等级、分支与冷却，而不是固定占位数据")
+	main.skills.erase("copper_coin_sword")
+	main.elapsed_seconds = original_elapsed
+	main.stage_boss_profile = original_boss_profile
+	main.state = original_state
+
+
+func _test_sprite_assets(main: Variant) -> void:
+	var background := load("res://assets/sprites/graveyard_background.svg") as Texture2D
+	var atlas := load("res://assets/sprites/player_taoist_views_hd.webp") as Texture2D
+	var walk_atlas := load("res://assets/sprites/player_taoist_walk_cycle.png") as Texture2D
+	var portrait := load("res://assets/sprites/player_taoist_portrait.tres") as Texture2D
+	var front := load("res://assets/sprites/player_taoist_front.tres") as Texture2D
+	var side_left := load("res://assets/sprites/player_taoist_side_left.tres") as Texture2D
+	var back := load("res://assets/sprites/player_taoist_back.tres") as Texture2D
+	var side_right := load("res://assets/sprites/player_taoist_side_right.tres") as Texture2D
+	_check(background != null and background.get_size() == Vector2(2400.0, 1600.0), "义庄背景以 2400×1600 原生画布加载，避免放大模糊")
+	var background_source := FileAccess.get_file_as_string("res://assets/sprites/graveyard_background.svg")
+	_check(background_source.contains("id=\"ruined-yizhuang-hall\"") and background_source.contains("id=\"ground-ritual-marks\""), "义庄背景包含灵堂建筑与低对比地面符纹细节")
+	_check(atlas != null and atlas.get_size() == Vector2(96.0, 220.0), "高清背剑主角图集包含四向视图和 HUD 头像区域")
+	_check(walk_atlas != null and walk_atlas.get_size() == Vector2(384.0, 368.0), "主角四向行走动画图集包含 4×4 个透明帧")
+	_check(portrait != null and portrait.get_size() == Vector2(48.0, 48.0), "背剑主角 64×64 HUD 头像可加载")
+	_check(front != null and side_left != null and back != null and side_right != null, "主角四向背剑 AtlasTexture 资源全部可加载")
+	_check(front.get_size() == Vector2(48.0, 86.0) and side_left.get_size() == Vector2(48.0, 86.0) and back.get_size() == Vector2(48.0, 86.0) and side_right.get_size() == Vector2(48.0, 86.0), "高清主角四向视图使用统一 48×86 区域")
+	_check(main.player.PLAYER_SPRITE_FRAMES.get_animation_names().size() == 21, "主角运行时引用新背剑 SpriteFrames，共21个动作")
+	_check(main.player.PLAYER_DRAW_SIZE.x >= 50.0 and main.player.PLAYER_DRAW_SIZE.x <= 54.0 and main.player.PLAYER_DRAW_SIZE.y >= 70.0 and main.player.PLAYER_DRAW_SIZE.y <= 74.0, "主角绘制尺寸略小于普通行尸且保持统一比例")
+	main.player.facing = Vector2.DOWN
+	_check(main.player._player_sprite_texture() == main.player.PLAYER_SPRITE_FRAMES.get_frame_texture("idle_south", 0), "向下朝向选择主角正面")
+	main.player.facing = Vector2.LEFT
+	_check(main.player._player_sprite_texture() == main.player.PLAYER_SPRITE_FRAMES.get_frame_texture("idle_west", 0), "向左朝向选择左侧面且不镜像剑柄")
+	main.player.facing = Vector2.UP
+	_check(main.player._player_sprite_texture() == main.player.PLAYER_SPRITE_FRAMES.get_frame_texture("idle_north", 0), "向上朝向选择主角背面")
+	main.player.facing = Vector2.RIGHT
+	_check(main.player._player_sprite_texture() == main.player.PLAYER_SPRITE_FRAMES.get_frame_texture("idle_east", 0), "向右朝向选择右侧面")
+	main.player.facing = Vector2.DOWN
+	var walker: Variant = ENEMY_SCRIPT.new()
+	root.add_child(walker)
+	walker.setup("walker")
+	_check(walker.WALKER_IDLE_TEXTURE != null and walker.WALKER_WALK_TEXTURE != null, "旧版行尸 SVG 保留为回退资源")
+	var concept_walker: Texture2D = walker._sprite_texture_for_kind("walker")
+	var concept_jumper: Texture2D = walker._sprite_texture_for_kind("jumper")
+	var concept_armored: Texture2D = walker._sprite_texture_for_kind("armored")
+	var concept_boss: Texture2D = walker._sprite_texture_for_kind("boss")
+	_check(concept_walker != null and concept_walker.get_size() == Vector2(192.0, 192.0), "行尸使用独立透明序列帧")
+	_check(concept_jumper != null and concept_armored != null and concept_boss != null, "跳僵、铁甲尸和尸王均使用独立素材")
+	_check(concept_walker != concept_jumper and concept_jumper != concept_armored and concept_armored != concept_boss, "四类怪物引用互不混淆的独立 AtlasTexture")
+	_check(walker._sprite_draw_size_for_kind("walker").y >= 70.0, "普通行尸恢复可辨认的全身比例")
+	_check(walker._sprite_draw_size_for_kind("armored").y >= 76.0, "铁甲尸保留独立且更厚重的绘制比例")
+	_check(walker._sprite_draw_size_for_kind("boss").y > walker._sprite_draw_size_for_kind("walker").y, "尸王仍保持独立的精英体型")
+	_check(walker.has_method("_draw_enemy_signature"), "怪物绘制包含分类型眼部/符纹/材质识别细节")
+	walker.is_moving = false
+	_check(walker._sprite_texture_for_kind("walker") == concept_walker, "行尸静止时使用四向待机帧")
+	walker.is_moving = true
+	_check(walker._sprite_texture_for_kind("walker") != concept_walker, "行尸移动时切换行走序列帧")
+	for direction in [Vector2.RIGHT, Vector2.UP, Vector2.DOWN, Vector2.LEFT]:
+		walker.facing_direction = direction
+		var animation_name: String = walker._sprite_animation_name()
+		_check(walker.WALKER_FRAMES.has_animation(animation_name) and walker.WALKER_FRAMES.get_frame_count(animation_name) == 8, "行尸四向独立八帧行走：" + animation_name)
+		var initial_frame: Texture2D = walker._sprite_texture_for_kind("walker")
+		walker.animation_time += 0.125
+		_check(walker._sprite_texture_for_kind("walker") != initial_frame, "行尸动画随时间推进：" + animation_name)
+		walker.is_moving = false
+		_check(walker.WALKER_FRAMES.get_frame_count(walker._sprite_animation_name()) == 4, "行尸四向四帧待机")
+		walker.is_moving = true
+	_check(walker._sprite_texture_for_kind("armored") != concept_armored, "铁甲尸移动时切换独立重甲动画")
+	walker.boss_phase = 2
+	_check(walker._sprite_texture_for_kind("boss") != concept_boss, "尸王二阶段切换独立暴走素材")
+	walker.queue_free()
+	var jumper: Variant = ENEMY_SCRIPT.new()
+	root.add_child(jumper)
+	jumper.setup("jumper")
+	for direction in [Vector2.RIGHT, Vector2.UP, Vector2.DOWN, Vector2.LEFT]:
+		jumper.facing_direction = direction
+		jumper.is_moving = false
+		_check(jumper.JUMPER_FRAMES.get_frame_count(jumper._sprite_animation_name()) == 4, "跳僵四向待机")
+		jumper.is_moving = true
+		var name: String = jumper._sprite_animation_name()
+		_check(jumper.JUMPER_FRAMES.get_frame_count(name) == 4, "跳僵四向四姿势跳跃：" + name)
+		var poses: Array[Texture2D] = []
+		for phase in [0.0, TAU * 0.25, TAU * 0.6, TAU * 0.85]:
+			jumper.gait_phase = phase
+			poses.append(jumper._sprite_texture_for_kind("jumper"))
+		_check(poses[0] != poses[1] and poses[1] != poses[2] and poses[2] != poses[3], "跳跃各阶段使用不同姿势而不是静态位移")
+	jumper.queue_free()
+	var armored: Variant = ENEMY_SCRIPT.new()
+	root.add_child(armored)
+	armored.setup("armored")
+	for direction in [Vector2.RIGHT, Vector2.UP, Vector2.DOWN, Vector2.LEFT]:
+		armored.facing_direction = direction
+		armored.is_moving = false
+		_check(armored.ARMORED_FRAMES.get_frame_count(armored._sprite_animation_name()) == 4, "铁甲尸四向待机")
+		armored.is_moving = true
+		var name: String = armored._sprite_animation_name()
+		_check(armored.ARMORED_FRAMES.get_frame_count(name) == 4 and armored.ARMORED_FRAMES.get_animation_speed(name) < 8, "铁甲尸四向重步动画：" + name)
+		armored.gait_phase = 0.0
+		var initial: Texture2D = armored._sprite_texture_for_kind("armored")
+		armored.gait_phase = PI
+		_check(armored._sprite_texture_for_kind("armored") != initial, "铁甲尸重步随实际步态相位推进")
+	armored.queue_free()
+	var sprite_boss: Variant = ENEMY_SCRIPT.new()
+	root.add_child(sprite_boss)
+	sprite_boss.setup("boss")
+	for direction in [Vector2.RIGHT, Vector2.UP, Vector2.DOWN, Vector2.LEFT]:
+		sprite_boss.facing_direction = direction
+		sprite_boss.is_moving = false
+		sprite_boss.boss_phase = 1
+		sprite_boss.boss_action = "idle"
+		var phase_one: Texture2D = sprite_boss._sprite_texture_for_kind("boss")
+		sprite_boss.boss_phase = 2
+		_check(sprite_boss._sprite_texture_for_kind("boss") != phase_one, "尸王四向二阶段独立素材")
+		for phase in [1, 2]:
+			sprite_boss.boss_phase = phase
+			var frames: SpriteFrames = sprite_boss._animated_frames_for_kind("boss")
+			sprite_boss.boss_action = "idle"
+			sprite_boss.is_moving = true
+			_check(frames.get_frame_count(sprite_boss._sprite_animation_name()) == 4, "尸王两阶段四向步态")
+			sprite_boss.is_moving = false
+			var poses: Array[Texture2D] = []
+			for action in ["charge_windup", "slam_windup", "zone_windup"]:
+				sprite_boss.boss_action = action
+				_check(frames.has_animation(sprite_boss._sprite_animation_name()), "尸王技能独立动作：" + action)
+				poses.append(sprite_boss._sprite_texture_for_kind("boss"))
+			_check(poses[0] != poses[1] and poses[1] != poses[2] and poses[0] != poses[2], "尸王三个技能使用独立姿势")
+			sprite_boss.boss_action = "phase_shift"
+			_check(sprite_boss._sprite_texture_for_kind("boss") == poses[2], "尸王转阶段映射施法姿态")
+	sprite_boss.queue_free()
+
+	var fire_profile: Dictionary = PROJECTILE_SCRIPT.visual_profile_for_skill("fire_talisman")
+	var thunder_profile: Dictionary = PROJECTILE_SCRIPT.visual_profile_for_skill("thunder_talisman")
+	var metal_profile: Dictionary = PROJECTILE_SCRIPT.visual_profile_for_skill("copper_coin_sword")
+	_check(fire_profile["primary"] != thunder_profile["primary"], "火符和雷符投射物采用不同主色")
+	_check(thunder_profile["primary"] == Color("#dcefff") and thunder_profile["core"] == Color("#ffffff"), "雷符统一使用银白主色与纯白核心")
+	_check(metal_profile["primary"] != fire_profile["primary"], "金系剑气与火系具备独立颜色")
+	var gilded_sword: Texture2D = PROJECTILE_SCRIPT.METAL_SWORD_TEXTURE
+	var metal_slash: Texture2D = main.METAL_VFX_SCRIPT.IMPACT_TEXTURE
+	_check(gilded_sword != null and gilded_sword.get_size() == Vector2(96.0, 176.0), "金系御剑流加载独立透明鎏金铜钱法剑素材")
+	_check(metal_slash != null and metal_slash.get_size() == Vector2(768.0, 384.0), "金系命中加载8帧独立透明锋刃图集")
+	_check(main.metal_vfx_layer.z_index > 30, "金系命中动画在怪物和弹体上方绘制")
+	_check(main.METAL_VFX_SCRIPT.frame_index(0.0) == 0 and main.METAL_VFX_SCRIPT.frame_index(1.0) == 7, "金系命中序列首尾正确非循环")
+	var slash_image := metal_slash.get_image()
+	for frame in range(main.METAL_VFX_SCRIPT.FRAME_COUNT):
+		var region: Rect2 = main.METAL_VFX_SCRIPT.frame_region(frame)
+		var frame_image := slash_image.get_region(Rect2i(region))
+		_check(Rect2(Vector2.ZERO, metal_slash.get_size()).encloses(region) and frame_image.get_used_rect().has_area() and frame_image.get_pixel(0, 0).a <= 0.02, "金系第%d帧范围有效、非空且透明" % frame)
+	_check(main.METAL_VFX_SCRIPT.SECOND_STRIKE_DELAY > 0.0 and main.METAL_VFX_SCRIPT.SECOND_STRIKE_DELAY + main.METAL_VFX_SCRIPT.IMPACT_DURATION <= main.METAL_VFX_SCRIPT.EVOLVED_DURATION, "金锋剑阵两次斩光错峰且完整播放")
+	_check(gilded_sword.get_image().get_pixel(0, 0).a == 0.0, "铜钱剑透明边缘")
+	var fluid_vfx = main.FIRE_WATER_VFX_SCRIPT
+	for fluid_atlas in [fluid_vfx.FIRE_HIT, fluid_vfx.WATER_HIT, fluid_vfx.ICE_FIELD, fluid_vfx.STEAM, fluid_vfx.ICE_STATUS, fluid_vfx.BURN_STATUS]:
+		var texture: Texture2D = fluid_atlas
+		var fluid_image := texture.get_image()
+		_check(texture.get_size() == Vector2(768, 384), "火水特效为统一8帧透明图集")
+		for frame in range(8):
+			var region: Rect2 = fluid_vfx.frame_region(frame)
+			var piece := fluid_image.get_region(Rect2i(region))
+			_check(Rect2(Vector2.ZERO, texture.get_size()).encloses(region) and piece.get_used_rect().has_area() and piece.get_pixel(0, 0).a <= 0.02, "火水图集第%d帧范围有效、非空、透明" % frame)
+	_check(fluid_vfx.frame_index(0.0) == 0 and fluid_vfx.frame_index(1.0) == 7 and fluid_vfx.status_frame(8.1 / 12.0) == 0, "非循环命中末帧及灼烧状态循环正确")
+	_check(main.fire_water_ground_vfx_layer.z_index < 20 and main.fire_water_hit_vfx_layer.z_index > 30, "水域位于演员下层且火水命中位于受击上层")
+	for orb in [PROJECTILE_SCRIPT.FIRE_ORB_TEXTURE, PROJECTILE_SCRIPT.WATER_ORB_TEXTURE]:
+		var orb_image: Image = orb.get_image()
+		_check(orb.get_size() == Vector2(192, 192) and orb_image.get_used_rect().has_area() and orb_image.get_pixel(0, 0).a == 0.0, "火球和水球采用独立透明绘画素材")
+
+	var terrain_vfx = main.EARTH_THUNDER_VFX_SCRIPT
+	var element_atlases: Array = [[terrain_vfx.EARTH_WARNING, 4, 2], [terrain_vfx.EARTH_SPIKE, 8, 4], [terrain_vfx.EARTH_SEAL, 8, 4], [terrain_vfx.EARTH_HIT, 8, 4], [terrain_vfx.THUNDER_HIT, 8, 4], [terrain_vfx.THUNDER_GROUND, 8, 4]]
+	for atlas_info in element_atlases:
+		var texture: Texture2D = atlas_info[0]
+		var image := texture.get_image()
+		var count: int = atlas_info[1]
+		var columns: int = atlas_info[2]
+		_check(texture.get_size() == Vector2(columns * 192, 384) and terrain_vfx.frame_index(1.0, count) == count - 1, "雷土图集尺寸及非循环末帧正确")
+		for i in range(count):
+			var rect: Rect2 = terrain_vfx.frame_region(i, columns)
+			var piece := image.get_region(Rect2i(rect))
+			_check(Rect2(Vector2.ZERO, texture.get_size()).encloses(rect) and piece.get_used_rect().has_area() and piece.get_pixel(0, 0).a <= 0.02, "雷土图集第%d帧有效且透明" % i)
+	_check(main.earth_ground_vfx_layer.z_index < 20 and main.earth_thunder_hit_vfx_layer.z_index > 30, "地裂岩刺与受击电弧分离图层，保留怪物轮廓")
+	var bolt: PackedVector2Array = terrain_vfx.bolt_points(Vector2(20, 40), Vector2(312, 121), 0.0)
+	var bolt_next: PackedVector2Array = terrain_vfx.bolt_points(Vector2(20, 40), Vector2(312, 121), 0.07)
+	_check(bolt[0] == Vector2(20, 40) and bolt[-1] == Vector2(312, 121) and bolt != bolt_next and bolt_next[0] == bolt[0] and bolt_next[-1] == bolt[-1], "动态雷弧闪烁但起终点始终锁定实际目标")
+	var sky_end := Vector2(180.0, 260.0)
+	var sky_paths: Array = terrain_vfx.sky_bolt_paths(sky_end, 220.0, 0.04)
+	var next_sky: Array = terrain_vfx.sky_bolt_paths(sky_end, 220.0, 0.09)
+	var sky_trunk: PackedVector2Array = sky_paths[0]
+	_check(sky_paths.size() == 6 and sky_trunk[0].y == sky_end.y - 220.0 and sky_trunk[-1] == sky_end and sky_paths != next_sky, "天雷从高空下击、主干与多级分支自然闪烁且终点固定")
+	_check(terrain_vfx.STRIKE_DURATION <= 0.15 and terrain_vfx.STRIKE_CONTACT_TIME < terrain_vfx.CHAIN_START and terrain_vfx.EVOLVED_STAGGER > terrain_vfx.STRIKE_CONTACT_TIME, "短促落雷先触达，再产生错峰连锁")
+
+	_check(PROJECTILE_SCRIPT.METAL_SWORD_DRAW_SIZE.x < PLAYER_SCRIPT.PLAYER_DRAW_SIZE.x and PROJECTILE_SCRIPT.METAL_SWORD_DRAW_SIZE.y < PLAYER_SCRIPT.PLAYER_DRAW_SIZE.y, "御剑素材保持小于主角的克制战斗比例")
+	_check(not PLAYER_SCRIPT.cast_uses_paper("metal") and PLAYER_SCRIPT.cast_uses_paper("fire") and PLAYER_SCRIPT.cast_uses_paper("lightning"), "金系改用御剑起手，不绘制纸符；其他元素符箓不变")
+	var water_profile: Dictionary = PROJECTILE_SCRIPT.visual_profile_for_skill("water_array")
+	_check(water_profile["primary"] != fire_profile["primary"] and water_profile["element"] == "water", "水系投射物拥有独立的水球视觉配置")
+	_check(thunder_profile["element"] == "lightning", "雷系视觉配置统一标记为 lightning")
+	_check(PLAYER_SCRIPT.cast_element_for_skill("copper_coin_sword") == "metal", "铜钱剑施法采用金系聚气特效")
+	_check(PLAYER_SCRIPT.cast_element_for_skill("water_array") == "water", "寒潮阵施法采用水系聚气特效")
+	_check(PLAYER_SCRIPT.cast_element_for_skill("fire_talisman") == "fire", "火符施法采用火系聚气特效")
+	_check(PLAYER_SCRIPT.cast_element_for_skill("thunder_talisman") == "lightning" and PLAYER_SCRIPT.cast_element_for_skill("five_thunder") == "lightning", "雷符与五雷敕令共用雷系聚气特效")
+	_check(PLAYER_SCRIPT.cast_element_for_skill("peachwood_sword") == "wood" and PLAYER_SCRIPT.cast_element_for_skill("earth_formation") == "earth", "木系和土系具备独立元素聚气反馈")
+
+
+
+func _test_upgrade_rerolls(main: Variant) -> void:
+	main.reset_rerolls_for_new_stage()
+	_check(main.REROLLS_PER_STAGE == 3 and main.rerolls_remaining == 3, "每个关卡提供3次共享升级刷新机会")
+	_check(not main.can_reroll_level_cards() and not main._reroll_level_cards(), "非升级弹窗不能刷新或扣除次数")
+	main.player.level = 1
+	main.primary_element = ""
+	main.skills.clear()
+	main.artifacts.clear()
+	main.level_cards.clear()
+	main.state = "playing"
+	main._open_upgrade_choices()
+	_check(main.state == "level_up" and main.can_reroll_level_cards(), "普通升级三选一显示可用刷新")
+	var old_signature: String = main._level_card_set_signature(main.level_cards)
+	var input_refresh := InputEventMouseButton.new()
+	input_refresh.button_index = MOUSE_BUTTON_LEFT
+	input_refresh.pressed = true
+	input_refresh.position = main.hud._level_up_layout(main.get_viewport_rect().size)["reroll"].get_center()
+	_check(main.hud.reroll_button_at(input_refresh.position) and main.hud.card_index_at(input_refresh.position) == -1, "刷新按钮热区与三张升级卡互不重叠")
+	main._input(input_refresh)
+	_check(main.rerolls_remaining == 2 and main._level_card_set_signature(main.level_cards) != old_signature, "鼠标点击刷新后更换合法候选且消耗1次")
+	_check(main.state == "level_up" and main.skills.is_empty() and main.player.level == 1, "刷新不会选择卡片、升级技能或改变角色等级")
+	main._open_upgrade_choices()
+	_check(main.rerolls_remaining == 2, "普通升级弹窗重新生成不会重置关卡剩余刷新次数")
+	_check(main._reroll_level_cards() and main.rerolls_remaining == 1, "第二次刷新继续消耗共享次数")
+	_check(main._reroll_level_cards() and main.rerolls_remaining == 0, "第三次刷新耗尽当前关卡配额")
+	_check(not main.can_reroll_level_cards() and not main._reroll_level_cards() and main.rerolls_remaining == 0, "刷新次数耗尽后不允许第四次刷新")
+	main.reset_rerolls_for_new_stage()
+	_check(main.rerolls_remaining == 3, "进入下一关可重新获得3次刷新")
+
+	# Forced Lv3 skill branch is a real two-way choice, never refreshable.
+	main.level_cards.clear()
+	main.skills["fire_talisman"] = {"level": 2, "branch": "", "evolved": ""}
+	main.state = "playing"
+	main.player.level = 3
+	main._open_upgrade_choices()
+	var branch_signature: String = main._level_card_set_signature(main.level_cards)
+	_check(not main.can_reroll_level_cards() and not main._reroll_level_cards(), "Lv3强制分支不可刷新或跳过")
+	_check(main.rerolls_remaining == 3 and main._level_card_set_signature(main.level_cards) == branch_signature, "强制分支刷新拒绝后不会损失刷新次数或改变分支")
+	main.skills["fire_talisman"] = {"level": 3, "branch": "flame", "evolved": ""}
+	main.player.level = 6
+	main.state = "playing"
+	main._open_upgrade_choices()
+	var has_commit := false
+	for card in main.level_cards:
+		if str(card.get("name", "")).begins_with("立道突破"):
+			has_commit = true
+	_check(has_commit, "Lv6升级首轮出现必要主修突破")
+	main._reroll_level_cards()
+	var retained_commit := false
+	for card in main.level_cards:
+		if str(card.get("name", "")).begins_with("立道突破"):
+			retained_commit = true
+	_check(retained_commit, "Lv6普通候选刷新仍保留必要的主修突破")
+	# Restore the state expected by later build and combat tests.
+	main.skills.clear()
+	main.artifacts.clear()
+	main.primary_element = ""
+	main.player.level = 1
+	main.level_cards.clear()
+	main.state = "playing"
+	main.reset_rerolls_for_new_stage()
+
+
+func _test_skill_build_system(main: Variant) -> void:
+	var original_player_level: int = int(main.player.level)
+	_check(main.AUTO_SKILL_DEFS.size() == 6, "首版配置六种自动攻击技能")
+	_check(main.ARTIFACT_DEFS.size() == 6, "首版配置六种被动法器")
+	_check(main.ELEMENT_DEFS.size() == 6, "六大元素各自拥有攻击、修炼与法宝进化配置")
+	_check(main.GENERAL_UPGRADE_DEFS.size() == 4, "通用强化池只包含四项设计内容")
+	_check(main._ordinary_enemy_cap() == 24, "前期尸潮存在明确存活上限")
+	main.elapsed_seconds = 400.0
+	_check(main._ordinary_enemy_cap() == 46, "中后期尸潮压力按阶段提升")
+	main.elapsed_seconds = 0.0
+	main.player.level = 1
+	main.primary_element = ""
+	main.artifacts.clear()
+	main.skills.clear()
+	main.skill_cooldowns.clear()
+	main.level_cards.clear()
+	main.state = "playing"
+
+	main._open_upgrade_choices()
+	var skill_card_index := -1
+	var general_count := 0
+	var early_artifact_count := 0
+	var early_cultivation_count := 0
+	for i in range(main.level_cards.size()):
+		var card: Dictionary = main.level_cards[i]
+		if str(card.get("kind", "")) == "skill_acquire":
+			skill_card_index = i
+		if str(card.get("kind", "")) == "general_upgrade":
+			general_count += 1
+		if str(card.get("kind", "")) == "artifact_acquire":
+			early_artifact_count += 1
+		if str(card.get("kind", "")) == "element_cultivation":
+			early_cultivation_count += 1
+	_check(skill_card_index >= 0, "早期升级候选优先提供正式攻击技能")
+	_check(general_count <= 1, "每次升级最多出现一张通用强化卡")
+	_check(early_artifact_count == 0 and early_cultivation_count == 0, "主修未确定前不出现流派法器或元素修炼卡")
+	if skill_card_index >= 0:
+		main._select_upgrade(skill_card_index)
+	_check(main.skills.size() == 1, "选择攻击技能后正式技能进入构筑")
+	main.skills.clear()
+	main.skill_cooldowns.clear()
+	main.level_cards.clear()
+	main.state = "playing"
+
+	main.player.level = 3
+	main.skills["fire_talisman"] = {"level": 2, "branch": "", "evolved": ""}
+	main._open_upgrade_choices()
+	var branch_count := 0
+	var branch_info_count := 0
+	for card in main.level_cards:
+		if str(card.get("kind", "")) == "skill_branch" and str(card.get("skill_id", "")) == "fire_talisman":
+			branch_count += 1
+		if str(card.get("kind", "")) == "branch_required_info":
+			branch_info_count += 1
+	_check(branch_count == 2 and branch_info_count == 1, "Lv3 关键分支只提供两条有效路线和一张不可选提示")
+	main._select_upgrade(2)
+	_check(main.state == "level_up" and str(main.skills["fire_talisman"]["branch"]).is_empty(), "点击分支提示卡不会跳过关键分支")
+	main._select_upgrade(0)
+	_check(main.state == "playing" and int(main.skills["fire_talisman"]["level"]) == 3 and not str(main.skills["fire_talisman"]["branch"]).is_empty(), "选择分支后技能升至 Lv3 并锁定分支")
+	main.skills.clear()
+	main.level_cards.clear()
+	main.state = "playing"
+
+	main.player.level = 4
+	main.primary_element = ""
+	main.skills["water_array"] = {"level": 3, "branch": "cold", "evolved": ""}
+	_check(main._skill_level_cap("water_array") == 3, "角色等级不足 Lv6 时主修技能暂时封顶 Lv3")
+	main._open_upgrade_choices()
+	var early_breakthrough := false
+	var early_water_upgrade := false
+	var early_artifact := false
+	var early_cultivation := false
+	for card in main.level_cards:
+		if str(card.get("name", "")).begins_with("立道突破"):
+			early_breakthrough = true
+		if str(card.get("kind", "")) == "skill_level" and str(card.get("skill_id", "")) == "water_array":
+			early_water_upgrade = true
+		if str(card.get("kind", "")) == "artifact_acquire":
+			early_artifact = true
+		if str(card.get("kind", "")) == "element_cultivation":
+			early_cultivation = true
+	_check(not early_breakthrough and not early_water_upgrade, "角色 Lv4 不会出现确定主修的突破选项")
+	_check(not early_artifact and not early_cultivation, "角色 Lv4 不会提前出现核心法器或元素修炼")
+	_check(main._collect_element_cultivation_candidates().is_empty(), "主修未确定时元素修炼候选池为空")
+	main.level_cards.clear()
+	main.state = "playing"
+
+	main.player.level = 6
+	main._open_upgrade_choices()
+	var breakthrough_index := -1
+	for i in range(main.level_cards.size()):
+		var card: Dictionary = main.level_cards[i]
+		if str(card.get("kind", "")) == "skill_level" and str(card.get("skill_id", "")) == "water_array" and str(card.get("name", "")).begins_with("立道突破"):
+			breakthrough_index = i
+	_check(breakthrough_index >= 0, "角色达到 Lv6 后保证出现明确的立道突破卡")
+	if breakthrough_index >= 0:
+		main._select_upgrade(breakthrough_index)
+	_check(main.primary_element == "water" and int(main.skills["water_array"]["level"]) == 4, "确认突破后锁定水系主修并将技能升至 Lv4")
+	_check(main._skill_level_cap("water_array") == 5 and main._skill_level_cap("fire_talisman") == 3, "主修可升 Lv5，兼修最高 Lv3")
+
+	main.skills["fire_talisman"] = {"level": 3, "branch": "flame", "evolved": ""}
+	var core_candidates: Array[Dictionary] = main._collect_core_candidates()
+	var secondary_can_breakthrough := false
+	for card in core_candidates:
+		if str(card.get("kind", "")) == "skill_level" and str(card.get("skill_id", "")) == "fire_talisman":
+			secondary_can_breakthrough = true
+	_check(not secondary_can_breakthrough, "主修锁定后兼修元素不会再出现 Lv4 突破卡")
+
+	main.element_cultivation_levels = {"metal": 0, "wood": 0, "water": 0, "fire": 0, "earth": 0, "thunder": 0}
+	_check(main._element_cultivation_cap("water") == 3 and main._element_cultivation_cap("fire") == 1, "主修修炼可到 Lv3，兼修修炼仅 Lv1")
+	var cultivation_candidates: Array[Dictionary] = main._collect_element_cultivation_candidates()
+	var has_water_cultivation := false
+	var has_fire_cultivation := false
+	for card in cultivation_candidates:
+		if str(card.get("element_id", "")) == "water":
+			has_water_cultivation = true
+		if str(card.get("element_id", "")) == "fire":
+			has_fire_cultivation = true
+	_check(has_water_cultivation and has_fire_cultivation, "主修确定后可选择已获取攻击技能对应的元素修炼")
+	main._apply_upgrade(main._element_cultivation_card("fire"))
+	_check(main._cultivation_level("fire") == 1, "兼修元素修炼可获得一次辅助效果")
+	var secondary_cultivation_available := false
+	for card in main._collect_element_cultivation_candidates():
+		if str(card.get("element_id", "")) == "fire":
+			secondary_cultivation_available = true
+	_check(not secondary_cultivation_available, "兼修元素修炼达到 Lv1 后退出候选池")
+	main._apply_upgrade(main._element_cultivation_card("water"))
+	main._apply_upgrade(main._element_cultivation_card("water"))
+	_check(main._cultivation_level("water") == 2, "主修元素修炼可持续强化")
+	main.player.hp = 50.0
+	main.water_recovery_accumulator = 0.0
+	main._tick_element_cultivation(1.0)
+	_check(is_equal_approx(main.player.hp, 50.7), "水系清泉回元按修炼等级持续恢复生命")
+	main.player.hp = main.player.max_hp
+	main.water_recovery_accumulator = 0.0
+
+	main.primary_element = ""
+	main.skills.clear()
+	main.skills["water_array"] = {"level": 3, "branch": "cold", "evolved": ""}
+	main.artifacts.clear()
+	main.player.level = 4
+	_check(main._artifact_slot_cap() == 2, "立道前保留法器槽位上限，但不提前提供法器获取卡")
+	var pre_mainline_candidates: Array[Dictionary] = main._collect_core_candidates()
+	var pre_mainline_artifact := false
+	for card in pre_mainline_candidates:
+		if str(card.get("kind", "")) == "artifact_acquire":
+			pre_mainline_artifact = true
+	_check(not pre_mainline_artifact, "立道前候选池不出现会误导流派选择的核心法器")
+	main.primary_element = "water"
+	main.player.level = 6
+	main.skills["water_array"] = {"level": 4, "branch": "cold", "evolved": ""}
+	main.artifacts.clear()
+	main._open_upgrade_choices()
+	var core_artifact_guaranteed := false
+	for card in main.level_cards:
+		if str(card.get("kind", "")) == "artifact_acquire" and str(card.get("artifact_id", "")) == "cold_relic":
+			core_artifact_guaranteed = true
+	_check(core_artifact_guaranteed, "立道后优先提供主修元素对应的核心法宝")
+	main.level_cards.clear()
+	main.state = "playing"
+
+	for element_variant in main.ELEMENT_DEFS.keys():
+		var element_id := str(element_variant)
+		var element_def: Dictionary = main.ELEMENT_DEFS[element_id]
+		var skill_id := str(element_def["skill_id"])
+		var artifact_id := str(element_def["artifact_id"])
+		main.primary_element = element_id
+		main.skills.clear()
+		main.artifacts.clear()
+		var branch_options: Array = main.SKILL_BRANCHES[skill_id]
+		main.skills[skill_id] = {"level": 5, "branch": str(branch_options[0]["id"]), "evolved": ""}
+		main.artifacts[artifact_id] = {"level": 1}
+		var element_evolutions: Array[Dictionary] = main._collect_evolution_candidates()
+		var found_evolution := false
+		for card in element_evolutions:
+			if str(card.get("evolution_id", "")) == str(element_def["evolution_id"]):
+				found_evolution = true
+		_check(found_evolution, "%s系主修 Lv5 配合专属法宝可解锁最终进化" % str(element_def["name"]))
+	main.primary_element = "fire"
+	main.skills.clear()
+	main.artifacts.clear()
+	main.skills["water_array"] = {"level": 5, "branch": "cold", "evolved": ""}
+	main.artifacts["cold_relic"] = {"level": 1}
+	_check(main._collect_evolution_candidates().is_empty(), "非主修元素即使 Lv5 持有法宝也不能进化")
+	main.skills.clear()
+	main.artifacts.clear()
+	main.primary_element = ""
+	main.element_cultivation_levels = {"metal": 0, "wood": 0, "water": 0, "fire": 0, "earth": 0, "thunder": 0}
+	main.level_cards.clear()
+	main.state = "playing"
+
+	if not main.enemies.is_empty():
+		var target: Variant = main.enemies[0]
+		target.position = main.player.position + Vector2(100.0, 0.0)
+		var projectile_skills: Array[String] = ["fire_talisman", "copper_coin_sword", "water_array"]
+		for skill_variant in main.AUTO_SKILL_DEFS.keys():
+			var skill_id := str(skill_variant)
+			main.skills.clear()
+			main.skill_cooldowns.clear()
+			main.skills[skill_id] = {"level": 1, "branch": "", "evolved": ""}
+			target.hp = target.max_hp
+			var projectile_count: int = int(main.projectiles.size())
+			var hp_before: float = target.hp
+			main._cast_auto_skill(skill_id, target)
+			if skill_id == "earth_formation":
+				main._tick_pending_area_attacks(0.22)
+			if skill_id == "peachwood_sword":
+				main._tick_wood_vines(0.8)
+				main.wood_vines.clear()
+			if skill_id in projectile_skills:
+				_check(main.projectiles.size() > projectile_count, "%s 会发射独立技能投射物" % str(main.AUTO_SKILL_DEFS[skill_id]["name"]))
+			else:
+				_check(target.hp < hp_before, "%s 会对范围内敌人造成伤害" % str(main.AUTO_SKILL_DEFS[skill_id]["name"]))
+			for projectile in main.projectiles:
+				projectile.queue_free()
+			main.projectiles.clear()
+		main.skills.clear()
+		main.skill_cooldowns.clear()
+
+	main.player.level = original_player_level
+
+
+func _test_responsive_layout() -> void:
+	var hud: Variant = HUD_SCRIPT.new()
+	root.add_child(hud)
+	var view_sizes: Array[Vector2] = [Vector2(1280.0, 720.0), Vector2(1067.0, 744.0), Vector2(800.0, 600.0), Vector2(640.0, 360.0)]
+	for view in view_sizes:
+		var layout: Dictionary = hud._level_up_layout(view)
+		var panel: Rect2 = layout["panel"]
+		var cards: Array = layout["cards"]
+		var reroll_rect: Rect2 = layout["reroll"]
+		_check(reroll_rect.position.x >= 0.0 and reroll_rect.end.x <= view.x and reroll_rect.end.y <= view.y and reroll_rect.position.y >= panel.end.y, "刷新按钮在小屏幕布局中可见且位于升级卡下方")
+		_check(panel.position.x >= 0.0 and panel.position.y >= 0.0 and panel.end.x <= view.x + 0.1 and panel.end.y <= view.y + 0.1, "升级面板适配视口 %dx%d" % [roundi(view.x), roundi(view.y)])
+		_check(cards.size() == 3, "升级面板始终保留三张可选卡片")
+		var all_inside := true
+		var no_overlap := true
+		for i in range(cards.size()):
+			var card_rect: Rect2 = cards[i]
+			if not panel.has_point(card_rect.position) or not panel.has_point(card_rect.end - Vector2(1.0, 1.0)):
+				all_inside = false
+			if i > 0:
+				var previous: Rect2 = cards[i - 1]
+				if previous.end.x > card_rect.position.x:
+					no_overlap = false
+		_check(all_inside, "三张升级卡均位于面板内")
+		_check(no_overlap, "三张升级卡之间不重叠")
+	hud.queue_free()
+
+func _test_reference_hud_layout() -> void:
+	var hud: Variant = HUD_SCRIPT.new()
+	root.add_child(hud)
+	var center_rect := Rect2(17.0, 23.0, 241.0, 37.0)
+	var center_origin: Vector2 = hud._center_text_origin(center_rect, "居中测试 07:43", 16)
+	var font: Font = ThemeDB.fallback_font
+	var center_width: float = font.get_string_size("居中测试 07:43", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 16).x
+	var visual_center_x: float = center_origin.x + center_width * 0.5
+	var visual_center_y: float = center_origin.y + (font.get_descent(16) - font.get_ascent(16)) * 0.5
+	_check(is_equal_approx(visual_center_x, center_rect.get_center().x) and is_equal_approx(visual_center_y, center_rect.get_center().y), "HUD文字按字体实际宽高水平和垂直居中")
+	_check(hud._format_kill_count(0) == "0" and hud._format_kill_count(9999) == "9999", "击杀统计在一万以内显示完整整数")
+	_check(hud._format_kill_count(12000) == "1.2万" and hud._format_kill_count(100000) == "10万", "击杀统计高数值自动缩写，避免挤压卡片")
+	_check(hud._format_kill_count(10000000) == "1000万" and hud._format_kill_count(100000000) == "1.0亿", "超大击杀数仍保持紧凑可读")
+	for view in [Vector2(1672.0, 941.0), Vector2(1303.0, 609.0), Vector2(1076.0, 606.0), Vector2(1067.0, 600.0), Vector2(1280.0, 720.0), Vector2(800.0, 600.0), Vector2(640.0, 360.0)]:
+		_check(hud._reference_frame_rect(view) == Rect2(Vector2.ZERO, view), "游戏金红装饰边框从视口(0,0)延伸至完整屏幕边缘")
+		var layout: Dictionary = hud._reference_hud_layout(view)
+		var status: Rect2 = layout["status"]
+		var kills: Rect2 = layout["kills"]
+		var objective: Rect2 = layout["objective"]
+		var slots: Rect2 = layout["slots"]
+		var xp: Rect2 = layout["xp"]
+		var pause_center: Vector2 = layout["pause_center"]
+		var offset: Vector2 = layout["offset"]
+		var design_scale: float = layout["scale"]
+		_check(kills.position.is_equal_approx(offset + Vector2(160.0, 218.0) * design_scale) and kills.size.is_equal_approx(Vector2(270.0, 72.0) * design_scale), "击杀牌按原型图位置和290×82尺寸还原")
+		_check(objective.position.is_equal_approx(offset + Vector2(1110.0, 0.0) * design_scale) and objective.size.is_equal_approx(Vector2(510.0, 211.0) * design_scale), "尸王卡按原型图加高并保持右上定位")
+		_check(slots.position.is_equal_approx(offset + Vector2(1508.0, 210.0) * design_scale) and slots.size.is_equal_approx(Vector2(112.0, 410.0) * design_scale), "自动技能栏按原型图加宽并延长垂穗")
+		_check(xp.position.is_equal_approx(offset + Vector2(456.0, 820.0) * design_scale), "经验底栏回到原型图底部居中位置")
+		for key in ["status", "objective", "time", "slots", "xp", "boss", "kills"]:
+			var rect: Rect2 = layout[key]
+			_check(rect.position.x >= -0.1 and rect.position.y >= -0.1 and rect.end.x <= view.x + 0.1 and rect.end.y <= view.y + 0.1, "定稿HUD的%s适配%d×%d" % [key, roundi(view.x), roundi(view.y)])
+		_check(status.end.x < objective.position.x and status.end.x < layout["boss"].position.x, "方案C玩家卡与右上尸王卡、顶部Boss血条分区")
+		_check(layout["boss"].end.x <= objective.position.x - 9.9 * design_scale, "顶部Boss血条与右上尸王卡保留至少10设计单位间距")
+		_check(absf(layout["boss"].get_center().x - (offset.x + 836.0 * design_scale)) <= 0.1, "顶部Boss血条缩窄后仍保持画板水平居中")
+		_check(kills.position.y >= status.end.y - 20.0 * design_scale and kills.end.y < xp.position.y, "击杀统计按原型图与人物卡下沿轻微交叠，并与经验栏分离")
+		_check(absf(kills.get_center().x - (status.get_center().x + 50.0 * design_scale)) <= 0.1, "击杀牌按原型图偏右50设计单位")
+		_check(is_equal_approx(status.size.x, 490.0 * float(layout["scale"])) and is_equal_approx(objective.size.x, 510.0 * float(layout["scale"])) and is_equal_approx(status.size.y, 235.0 * float(layout["scale"])) and is_equal_approx(objective.size.y, 211.0 * float(layout["scale"])), "人物卡与尸王卡使用原型图的加高比例")
+		_check(objective.end.x <= pause_center.x - 18.0 * float(layout["scale"]), "尸王卡与右上暂停徽章保留安全距离")
+		_check(pause_center.x + 20.0 * float(layout["scale"]) <= view.x - 6.0 * float(layout["scale"]) and pause_center.y - 20.0 * float(layout["scale"]) >= offset.y + 8.0 * float(layout["scale"]), "暂停徽章与屏幕上、右边缘保留安全距离")
+		_check(slots.size.x <= 116.0 * float(layout["scale"]) and slots.size.y < view.y * 0.52, "右侧自动技能栏保持窄幅竖排")
+		_check(slots.size.is_equal_approx(Vector2(112.0, 410.0) * design_scale), "自动技能栏加大技能徽章尺寸与Lv等级显示空间")
+		var touch: Dictionary = hud._touch_layout(view)
+		_check(touch["cluster_rect"].size.is_equal_approx(Vector2(330.0, 273.0) * float(touch["scale"])), "E/Q/R技能组按原型图420×360比例还原")
+		_check(touch["joystick_rect"].size.is_equal_approx(Vector2(300.0, 285.0) * float(touch["scale"])) and touch["joystick_center"].is_equal_approx(offset + Vector2(212.0, 748.0) * design_scale), "左下摇杆按原型图放大并移动到正确位置")
+		_check(is_equal_approx(float(touch["joystick_radius"]), 108.0 * design_scale) and is_equal_approx(float(touch["joystick_move_radius"]), 49.0 * design_scale), "摇杆视觉缩放不改变原有触控移动范围")
+		_check(is_equal_approx(float(touch["skill_radius"]), 60.0 * design_scale) and is_equal_approx(float(touch["heal_radius"]), 60.0 * design_scale) and is_equal_approx(float(touch["skill_hit_radius"]), 64.0 * design_scale) and is_equal_approx(float(touch["heal_hit_radius"]), 64.0 * design_scale), "E/Q视觉半径与原型一致且实际触控热区保持64设计单位")
+		var skill_center: Vector2 = touch["skill_center"]
+		var heal_center: Vector2 = touch["heal_center"]
+		var secondary_center: Vector2 = touch["secondary_center"]
+		var cluster_rect: Rect2 = touch["cluster_rect"]
+		_check(absf(heal_center.x - (cluster_rect.position.x + 110.0 / 435.0 * cluster_rect.size.x)) <= 0.2 and absf(heal_center.y - (cluster_rect.position.y + 238.0 / 360.0 * cluster_rect.size.y)) <= 0.2, "E治疗按钮中心与原型技能组素材锚点一致")
+		_check(absf(skill_center.x - (cluster_rect.position.x + 325.0 / 435.0 * cluster_rect.size.x)) <= 0.2 and absf(secondary_center.y - (cluster_rect.position.y + 104.0 / 360.0 * cluster_rect.size.y)) <= 0.2, "Q/R主动技能按钮中心与原型技能组素材锚点一致")
+		var joystick_center: Vector2 = touch["joystick_center"]
+		_check(objective.end.y <= slots.position.y + 22.0 * design_scale and slots.end.y < heal_center.y - float(touch["heal_radius"]), "尸王卡、自动技能栏与底部操作区按原型图分层")
+		_check(heal_center.x < secondary_center.x and secondary_center.x < skill_center.x and secondary_center.y < heal_center.y, "E/Q/R按参考图三角形排列：E左下、R上方、Q右下")
+		_check(absf(heal_center.y - skill_center.y) <= 0.1 and secondary_center.y < heal_center.y, "E/Q底部对齐，R主动技能位于上方")
+		_check(heal_center.distance_to(secondary_center) > float(touch["heal_radius"]) + float(touch["secondary_radius"]), "E与R按钮视觉区域不重叠")
+		_check(skill_center.distance_to(secondary_center) > float(touch["skill_radius"]) + float(touch["secondary_radius"]), "Q与R按钮视觉区域不重叠")
+		_check(xp.position.x > joystick_center.x + float(touch["joystick_radius"]) and xp.end.x < heal_center.x - float(touch["heal_hit_radius"]), "底部经验条避开虚拟摇杆及右下E/Q/R技能区")
+		_check(xp.size.y <= 125.0 * float(layout["scale"]) and xp.position.y > offset.y + 780.0 * float(layout["scale"]) and view.y - xp.end.y >= 0.0, "底部经验条贴近原型图底边但不越界")
+		_check(pause_center.x > slots.position.x and pause_center.y + 19.0 * float(layout["scale"]) < slots.position.y, "右上暂停与自动技能栏分离")
+		_check(heal_center.y > offset.y + 700.0 * float(layout["scale"]) and heal_center.y < offset.y + 900.0 * float(layout["scale"]), "E/Q/R操作区锚定底部且保留安全边距")
+	_check(load("res://assets/sprites/hud_portrait_player.webp").get_size() == Vector2(192.0, 192.0), "角色卡使用192px写实青年道士肖像素材")
+	_check(load("res://assets/sprites/hud_portrait_boss.webp").get_size() == Vector2(128.0, 128.0), "尸王卡使用独立写实Boss肖像素材")
+	_check(load("res://assets/sprites/hud_skill_buttons.webp").get_size() == Vector2(384.0, 128.0), "E/Q/R使用独立技能按钮插画图集")
+	_check(load("res://assets/sprites/hud_reference/screen_frame.svg").get_size() == Vector2(1672.0, 941.0), "全屏金红装饰边框使用独立透明SVG素材")
+	_check(load("res://assets/sprites/hud_reference/pause_button.svg").get_size() == Vector2(64.0, 64.0), "暂停按钮使用独立鎏金圆形徽章素材")
+	_check(load("res://assets/sprites/hud_reference/player_card_ornate.svg").get_size() == Vector2(520.0, 250.0) and load("res://assets/sprites/hud_reference/boss_card_ornate.svg").get_size() == Vector2(580.0, 240.0) and load("res://assets/sprites/hud_reference/kill_card.svg").get_size() == Vector2(330.0, 100.0), "人物、尸王头像框与击杀牌使用原型比例的独立高细节素材")
+	_check(load("res://assets/sprites/hud_reference/joystick.svg").get_size() == Vector2(360.0, 340.0) and load("res://assets/sprites/hud_reference/skill_cluster.svg").get_size() == Vector2(435.0, 360.0) and load("res://assets/sprites/hud_reference/auto_rail.svg").get_size() == Vector2(92.0, 365.0) and load("res://assets/sprites/hud_reference/xp_footer.svg").get_size() == Vector2(720.0, 122.0), "摇杆、技能组、自动技能栏与经验底栏使用原型图比例")
+	var player_card_svg := FileAccess.get_file_as_string("res://assets/sprites/hud_reference/player_card_ornate.svg")
+	var boss_card_svg := FileAccess.get_file_as_string("res://assets/sprites/hud_reference/boss_card_ornate.svg")
+	_check(player_card_svg.contains("url(#gem)") and player_card_svg.contains("viewBox=\"0 0 520 250\"") and player_card_svg.contains("r=\"95\""), "玩家头像框保留红宝石、火焰丝带和加大鎏金浮雕")
+	_check(boss_card_svg.contains("url(#gem)") and boss_card_svg.contains("viewBox=\"0 0 580 240\"") and boss_card_svg.contains("r=\"96\""), "尸王头像框保留王冠、龙纹、赤焰和加大浮雕")
+	var cluster_svg := FileAccess.get_file_as_string("res://assets/sprites/hud_reference/skill_cluster.svg")
+	_check(cluster_svg.contains("M217 61") and cluster_svg.contains("viewBox=\"0 0 435 360\"") and not cluster_svg.contains(">X<"), "R主动技能槽使用中式符箓笔画，不再显示X占位符")
+	var screen_frame_svg := FileAccess.get_file_as_string("res://assets/sprites/hud_reference/screen_frame.svg")
+	_check(screen_frame_svg.contains("top-center-taiji") and screen_frame_svg.contains("bottom-center-flourish"), "全屏边框包含原型图顶部阴阳徽记与底部鎏金纹饰")
+	hud.queue_free()
+
+
+func _test_compact_hud_layout() -> void:
+	var hud: Variant = HUD_SCRIPT.new()
+	root.add_child(hud)
+	for view in [Vector2(1067.0, 600.0), Vector2(800.0, 600.0), Vector2(640.0, 360.0)]:
+		var layout: Dictionary = hud._hud_layout(view)
+		_check(bool(layout.get("compact", false)), "小视口 %dx%d 启用紧凑 HUD" % [roundi(view.x), roundi(view.y)])
+		for key in ["status", "time", "skill", "objective", "boss", "controls", "build"]:
+			var rect: Rect2 = layout[key]
+			_check(rect.position.x >= -0.1 and rect.position.y >= -0.1 and rect.end.x <= view.x + 0.1 and rect.end.y <= view.y + 0.1, "紧凑 HUD 的 %s 面板不越界 (%dx%d)" % [key, roundi(view.x), roundi(view.y)])
+		var status_rect: Rect2 = layout["status"]
+		var objective_rect: Rect2 = layout["objective"]
+		var time_rect: Rect2 = layout["time"]
+		var skill_rect: Rect2 = layout["skill"]
+		var controls_rect: Rect2 = layout["controls"]
+		var build_rect: Rect2 = layout["build"]
+		_check(status_rect.end.x < objective_rect.position.x and objective_rect.end.x < skill_rect.position.x, "小视口目标栏避开左右状态面板")
+		var reference_layout: Dictionary = hud._reference_hud_layout(view)
+		_check(reference_layout["objective"].position.y < reference_layout["slots"].position.y, "小视口右上Boss追踪栏与右侧技能栏垂直分离")
+		_check(reference_layout["time"] == Rect2(), "方案C不再常驻显示生存时间")
+		_check(controls_rect.end.y < build_rect.position.y, "小视口操作提示与构筑栏不重叠")
+		_check(layout["build"].size.y >= 32.0, "紧凑构筑栏为单行图标保留足够高度")
+		if view == Vector2(1067.0, 600.0):
+			_check(bool(layout.get("compact", false)), "1067×600 游戏视口切换紧凑 HUD，避免标准面板遮挡战场")
+		if view == Vector2(640.0, 360.0):
+			_check(bool(layout.get("ultra_compact", false)), "640×360 使用超紧凑 HUD")
+		var touch: Dictionary = hud._touch_layout(view)
+		var skill_center: Vector2 = touch["skill_center"]
+		var heal_center: Vector2 = touch["heal_center"]
+		var reserved_center: Vector2 = touch["secondary_center"]
+		_check(skill_center.x >= float(touch["skill_radius"]) and skill_center.x + float(touch["skill_radius"]) <= view.x, "小视口道术按钮完整显示")
+		_check(reserved_center.x + float(touch["secondary_radius"]) <= view.x, "小视口R预留技能按钮完整显示")
+		_check(heal_center.y + float(touch["heal_radius"]) <= view.y, "小视口治疗按钮完整显示")
+		_check(heal_center.x < reserved_center.x and reserved_center.x < skill_center.x and reserved_center.y < heal_center.y and absf(heal_center.y - skill_center.y) <= 0.1, "小视口E/Q/R保持原型三角形布局")
+		_check(skill_center.distance_to(heal_center) > float(touch["skill_radius"]) + float(touch["heal_radius"]), "小视口Q主动技能与E治疗道具视觉上不重叠")
+		_check(skill_center.distance_to(heal_center) > float(touch["skill_hit_radius"]) + float(touch["heal_hit_radius"]), "小视口Q主动技能与E治疗触控热区不重叠")
+		_check(skill_center.distance_to(reserved_center) > float(touch["skill_hit_radius"]) + float(touch["secondary_hit_radius"]), "小视口Q主动技能与R预留技能触控热区不重叠")
+		_check(heal_center.y > float(reference_layout["offset"].y) + 700.0 * float(touch["scale"]), "E/Q/R操作区保持贴近底部")
+	hud.queue_free()
+
+func _test_skill_art_assets() -> void:
+	var atlas := load("res://assets/sprites/skill_art_atlas.svg") as Texture2D
+	var cultivation_atlas := load("res://assets/sprites/element_cultivation_atlas.svg") as Texture2D
+	var card_atlas := load("res://assets/sprites/skill_card_art_atlas.svg") as Texture2D
+	var water_card_art := load("res://assets/sprites/water_cold_tide_card.svg") as Texture2D
+	_check(atlas != null, "国风技能插画图集可加载")
+	_check(cultivation_atlas != null, "六大元素修炼专属插画图集可加载")
+	_check(card_atlas != null, "横向高细节技能卡插画图集可加载")
+	_check(water_card_art != null, "寒潮阵专属高细节水冰漩涡插画可加载")
+	if water_card_art != null:
+		_check(water_card_art.get_size() == Vector2(640.0, 416.0), "寒潮阵插画使用 640×416 横向构图")
+	if atlas != null:
+		_check(atlas.get_size() == Vector2(768.0, 128.0), "六种技能插画共享 768×128 图集")
+	if cultivation_atlas != null:
+		_check(cultivation_atlas.get_size() == Vector2(768.0, 128.0), "六种元素修炼插画共享 768×128 图集")
+	if card_atlas != null:
+		_check(card_atlas.get_size() == Vector2(3840.0, 208.0), "十二种技能/修炼卡插画使用 3840×208 横向图集")
+	var hud: Variant = HUD_SCRIPT.new()
+	root.add_child(hud)
+	_check(hud._uses_water_formation_card_art("water_array"), "寒潮阵升级卡使用独立水系主视觉")
+	_check(hud._uses_water_formation_card_art("ice_array"), "冰魄阵进化卡复用水冰主视觉")
+	_check(hud._uses_water_formation_card_art("cold_relic"), "寒魄法器卡复用水冰主视觉")
+	_check(not hud._uses_water_formation_card_art("fire_talisman"), "火符卡保持火系独立主视觉")
+	_check(hud._skill_art_region("fire_talisman").position.x == 0.0, "火符使用专属插画帧")
+	_check(hud._skill_art_region("thunder_talisman").position.x == 128.0, "雷符使用专属插画帧")
+	_check(hud._skill_art_region("copper_coin_sword").position.x == 256.0, "铜钱剑使用独立武器插画帧")
+	_check(hud._wood_icon_for("peachwood_sword") == hud.WOOD_SKILL_ICON, "青藤缚邪使用独立藤蔓插画")
+	_check(hud._skill_art_region("water_array").position.x == 512.0, "水阵使用专属插画帧")
+	_check(hud._skill_art_region("earth_formation").position.x == 640.0, "地刺使用专属插画帧")
+	_check(hud._skill_card_art_region("fire_talisman").position.x == 0.0, "火符卡使用横向火符主视觉")
+	_check(hud._skill_card_art_region("thunder_talisman").position.x == 320.0, "雷符卡使用横向雷符主视觉")
+	_check(hud._skill_card_art_region("copper_coin_sword").position.x == 640.0, "铜钱剑卡使用横向御剑主视觉")
+	_check(hud._skill_card_art_region("peachwood_sword").size == Vector2.ZERO, "青藤卡不再读取旧剑图集")
+	_check(hud._wood_icon_for("greenwood_guardian") == hud.WOOD_EVOLVED_ICON, "万藤锁魂使用独立进阶藤蔓插画")
+	_check(hud._skill_card_art_region("body_jade").position.x == 2240.0, "护身玉佩使用灵玉主视觉")
+	_check(hud._skill_card_art_region("water_array").position.x == 1280.0, "水阵卡使用横向水阵主视觉")
+	_check(hud._skill_card_art_region("earth_formation").position.x == 1600.0, "地刺卡使用横向地刺主视觉")
+	var card_svg_source := FileAccess.get_file_as_string("res://assets/sprites/skill_card_art_atlas.svg")
+	var earth_start := card_svg_source.find('<g transform="translate(1600 0)">')
+	var earth_end := card_svg_source.find('<g transform="translate(1920 0)">')
+	var earth_art := card_svg_source.substr(earth_start, earth_end - earth_start) if earth_start >= 0 and earth_end > earth_start else ""
+	_check(earth_art.contains("<title>土系地刺：多格裂地岩柱与石屑震波</title>"), "土系地刺插画明确表达多格裂地岩柱与石屑震波")
+	_check(not earth_art.contains("#ef6529") and not earth_art.contains("#ffd16c"), "土系地刺插画不复用火系高饱和火焰配色")
+	_check(hud._skill_card_art_region("cultivation_metal").position.x == 1920.0, "金系修炼卡有独立横向插画")
+	_check(hud._skill_card_art_region("cultivation_thunder").position.x == 3520.0, "雷系修炼卡有独立横向插画")
+	_check(hud._cultivation_art_region("cultivation_metal").position.x == 0.0, "金系修炼使用专属剑意插画")
+	_check(hud._cultivation_art_region("cultivation_wood").position.x == 128.0, "木系修炼使用专属青木插画")
+	_check(hud._cultivation_art_region("cultivation_water").position.x == 256.0, "水系修炼使用专属清泉插画")
+	_check(hud._cultivation_art_region("cultivation_fire").position.x == 384.0, "火系修炼使用专属余烬插画")
+	_check(hud._cultivation_art_region("cultivation_earth").position.x == 512.0, "土系修炼使用专属地脉插画")
+	_check(hud._cultivation_art_region("cultivation_thunder").position.x == 640.0, "雷系修炼使用专属引雷插画")
+	_check(hud.has_method("_center_text") and hud.has_method("_draw_wrapped_text"), "升级卡支持居中标题与多行技能说明")
+	hud.queue_free()
+
+
+func _test_end_screen_layout() -> void:
+	var hud: Variant = HUD_SCRIPT.new()
+	root.add_child(hud)
+	var view := Vector2(1280.0, 720.0)
+	var panel: Rect2 = hud.end_panel_rect(view)
+	_check(panel.has_point(Vector2(view.x * 0.5 - 150.0, view.y * 0.5 - 65.0)), "结算面板覆盖标题区域")
+	_check(panel.has_point(Vector2(view.x * 0.5 - 145.0, view.y * 0.5 - 20.0)), "结算面板覆盖统计文字区域")
+	_check(panel.has_point(Vector2(view.x * 0.5 - 120.0, view.y * 0.5 + 28.0)), "结算面板覆盖重新开始提示区域")
+	hud.queue_free()
+
+
+func _test_player() -> void:
+	var player: Variant = PLAYER_SCRIPT.new()
+	root.add_child(player)
+	player.position = Vector2(100.0, 100.0)
+	player.mobile_move = Vector2.RIGHT
+	player.tick(0.1)
+	_check(player.position.x > 100.0, "玩家触屏移动输入可驱动位移")
+	_check(player.is_moving, "玩家移动时进入行走动画状态")
+	_check(player.gait_phase > 0.0, "玩家移动时更新连续步态动画相位")
+	var moving_speed: float = player.velocity.length()
+	_check(moving_speed > 0.0 and moving_speed < player.move_speed, "玩家起步采用加速度过渡而非瞬间达到最高速度")
+	player.mobile_move = Vector2.ZERO
+	player.tick(0.02)
+	_check(player.velocity.length() < moving_speed, "玩家松开输入后平滑减速而非瞬间停住")
+	player.trigger_attack(Vector2.LEFT)
+	_check(player.attack_pulse > 0.0 and player.facing.x < 0.0, "自动攻击触发短促转向/挥击反馈")
+
+	player.hp = 100.0
+	player.invuln_time = 0.0
+	player.take_damage(20.0)
+	_check(is_equal_approx(player.hp, 80.0), "玩家受伤正确扣除生命")
+	player.take_damage(20.0)
+	_check(is_equal_approx(player.hp, 80.0), "受击无敌窗口阻止连续伤害")
+	player.heal(50.0)
+	_check(is_equal_approx(player.hp, 100.0), "治疗不会超过最大生命")
+	player.queue_free()
+
+
+func _test_player_animation_frames() -> void:
+	var player: Variant = PLAYER_SCRIPT.new()
+	root.add_child(player)
+	var frames: SpriteFrames = player.PLAYER_SPRITE_FRAMES
+	var all_directional_frames_valid := true
+	for direction in [Vector2.DOWN, Vector2.LEFT, Vector2.UP, Vector2.RIGHT]:
+		player.facing = direction
+		for state in ["idle", "walk", "cast", "hit", "attack"]:
+			player.animation_state = state
+			player.animation_frame_index = 0
+			var name: String = player._sprite_animation_name()
+			var expected: int = {"idle": 4, "walk": 8, "cast": 6, "hit": 3, "attack": 4}[state]
+			_check(frames.has_animation(name) and frames.get_frame_count(name) == expected, "主角四向独立动画 " + name)
+			var first_frame: Texture2D = player._current_animation_texture()
+			player.animation_frame_index = expected - 1
+			var last_frame: Texture2D = player._current_animation_texture()
+			_check(first_frame != last_frame and first_frame == frames.get_frame_texture(name, 0) and last_frame == frames.get_frame_texture(name, expected - 1), "主角动作选择实际对应帧：" + name)
+			for frame_index in range(expected):
+				if frames.get_frame_texture(name, frame_index).get_size() != Vector2(192.0, 192.0):
+					all_directional_frames_valid = false
+	_check(all_directional_frames_valid, "主角所有方向动作采用统一192×192透明帧")
+	player.animation_state = "death"
+	_check(frames.get_frame_count("death") == 6 and not frames.get_animation_loop("death"), "主角新六帧真实倒地动画非循环")
+	var walker_size: Vector2 = ENEMY_SCRIPT.WALKER_DRAW_SIZE
+	_check(player.PLAYER_DRAW_SIZE.x < walker_size.x and player.PLAYER_DRAW_SIZE.y < walker_size.y, "主角绘制尺寸略小于普通行尸")
+	_check(player.PLAYER_WALK_DRAW_SIZE == player.PLAYER_DRAW_SIZE, "待机与行走尺寸完全一致，切换时不缩放跳变")
+	_check(player.PLAYER_ATTACK_FRAMES.size() == 4, "主角旧攻击节奏槽保留兼容")
+	_check(player.PLAYER_CAST_FRAMES.size() == 6 and player.CAST_DURATION >= 0.38, "主角技能施放状态具有独立六段动作节奏")
+	_check(player.CAST_TALISMAN_REACH <= 8.0, "施法符纸限制在手部附近，不再绘制从身体伸出的长臂火把")
+	_check(player.PLAYER_HIT_FRAMES.size() == 3, "主角受击状态保持 3 帧节奏")
+	_check(player.PLAYER_DEATH_FRAMES.size() == 6, "主角倒地状态保留 6 帧节奏")
+	var all_frames_load := true
+	for legacy_frames in [player.PLAYER_IDLE_FRAMES, player.PLAYER_ATTACK_FRAMES, player.PLAYER_HIT_FRAMES, player.PLAYER_DEATH_FRAMES]:
+		for texture in legacy_frames:
+			if texture == null or texture.get_width() <= 0 or texture.get_height() <= 0:
+				all_frames_load = false
+	_check(all_frames_load and all_directional_frames_valid, "主角旧回退资源与新四向动作均可加载")
+	player.facing = Vector2.DOWN
+	player.animation_state = "idle"
+	player.animation_frame_index = 0
+	player.animation_frame_elapsed = 0.0
+	player.is_moving = true
+	player.velocity = Vector2.RIGHT * player.move_speed
+	var fast_walk_frame_duration: float = player._animation_frame_duration("walk")
+	player.velocity = Vector2.RIGHT * player.move_speed * 0.5
+	var slow_walk_frame_duration: float = player._animation_frame_duration("walk")
+	_check(fast_walk_frame_duration < slow_walk_frame_duration, "行走帧播放速度随移动速度变化")
+	player.velocity = Vector2.RIGHT * player.move_speed
+	player._update_animation(0.01)
+	_check(player.animation_state == "walk", "移动输入切换到四向逐帧行走动画")
+	player._update_animation(0.08)
+	_check(player.animation_frame_index == 1, "八帧行走动画在最高移动速度下与步态周期同步")
+	player.trigger_attack(Vector2.RIGHT)
+	player._update_animation(0.01)
+	_check(player.animation_state == "cast" and player.cast_animation_timer > 0.0, "自动攻击触发独立施法动作状态")
+	_check(player.facing == Vector2.RIGHT, "施法动作锁定释放方向，避免移动中朝向跳变")
+	player.invuln_time = 0.0
+	player.take_damage(1.0)
+	player._update_animation(0.01)
+	_check(player.animation_state == "hit", "受到伤害后播放独立受击动画")
+	player.hp = 0.0
+	player._update_animation(0.01)
+	_check(player.animation_state == "death", "生命归零后切换到一次性倒地动画")
+	player._update_animation(1.0)
+	_check(player.animation_frame_index == player.PLAYER_DEATH_FRAMES.size() - 1, "倒地动画结束后停留在最后一帧")
+	player.queue_free()
+
+
+func _test_enemy_variants() -> void:
+	var walker: Variant = ENEMY_SCRIPT.new()
+	root.add_child(walker)
+	walker.setup("walker")
+	_check(is_equal_approx(walker.max_hp, 34.0), "行尸基础属性正确")
+	var old_x: float = walker.position.x
+	walker.tick(0.05, Vector2(100.0, 0.0), Vector2.ZERO)
+	_check(walker.position.x > old_x, "普通敌人会追踪玩家")
+	_check(walker.velocity.length() < walker.move_speed, "普通敌人起步采用加速度过渡")
+	walker.tick(0.45, Vector2(100.0, 0.0), Vector2.ZERO)
+	_check(walker.gait_phase > 0.0, "普通敌人追踪时更新连续步态动画")
+	_check(walker.footstep_flash > 0.0, "普通敌人移动时产生交替步态反馈")
+	walker.queue_free()
+
+	var jumper: Variant = ENEMY_SCRIPT.new()
+	root.add_child(jumper)
+	jumper.setup("jumper")
+	_check(jumper.move_speed > 100.0 and jumper.contact_damage == 10.0, "跳僵具备独立速度和伤害")
+	jumper.queue_free()
+
+	var armored: Variant = ENEMY_SCRIPT.new()
+	root.add_child(armored)
+	armored.setup("armored")
+	_check(armored.max_hp > 2.0 * 34.0, "铁甲尸具有更高生命值")
+	armored.queue_free()
+
+	var boss: Variant = ENEMY_SCRIPT.new()
+	root.add_child(boss)
+	boss.setup("boss")
+	boss.apply_slow(2.0, 0.35)
+	_check(boss.is_boss and boss.max_hp >= 1000.0, "尸王具备 Boss 标识和独立生命值")
+	_check(is_equal_approx(boss.slow_multiplier, 0.72), "Boss 对减速效果具有抗性")
+	_check(is_equal_approx(boss.slow_timer, 0.7), "Boss 减速持续时间受到抗性缩短")
+	boss.hp = boss.max_hp * 0.5
+	boss.tick(0.016, Vector2(180.0, 0.0), Vector2.ZERO)
+	_check(boss.boss_phase == 2 and boss.boss_action == "phase_shift", "尸王生命降至一半后进入暴走转阶段")
+	boss.boss_phase = 1
+	boss.hp = boss.max_hp
+	boss.boss_action = "slam_windup"
+	boss.boss_action_timer = 0.01
+	boss.tick(0.02, Vector2(180.0, 0.0), Vector2.ZERO)
+	_check(boss.boss_attack_event == "slam", "尸王震地预警结束后触发攻击事件")
+	boss.queue_free()
+
+
+func _test_xp_orb() -> void:
+	var orb: Variant = XP_ORB_SCRIPT.new()
+	root.add_child(orb)
+	orb.setup(1)
+	orb.position = Vector2.ZERO
+	_check(orb.tick(0.016, Vector2.ZERO, 92.0), "玩家接触灵气球时可拾取")
+	orb.queue_free()
+
+
+func _has_skill_effect(main: Variant, effect_kind: String) -> bool:
+	for effect in main.skill_effects:
+		if str(effect.get("kind", "")) == effect_kind:
+			return true
+	return false
+
+
+
+func _test_combat_visuals(main: Variant) -> void:
+	var projectile_visual: Variant = PROJECTILE_SCRIPT.new()
+	root.add_child(projectile_visual)
+	projectile_visual.setup(null, 1.0, "fire_talisman")
+	projectile_visual._record_trail_point(Vector2.ZERO)
+	projectile_visual._record_trail_point(Vector2(12.0, 0.0))
+	_check(projectile_visual.trail_history.size() == 2, "投射物飞行时采样并保留连续轨迹点")
+	_check(projectile_visual.PROJECTILE_VISUAL_SCALE < 1.0 and projectile_visual.PROJECTILE_VISUAL_SCALE > 0.8 and projectile_visual.MAX_TRAIL_POINTS >= 4, "投射物主体缩至角色尺寸的克制比例并保留多帧拖尾")
+	_check(projectile_visual.DEFAULT_MAX_TRAVEL_DISTANCE > 0.0, "所有投射物具有默认最大飞行距离")
+	var sword_image: Image = PROJECTILE_SCRIPT.METAL_SWORD_TEXTURE.get_image()
+	var slash_image: Image = main.METAL_VFX_SCRIPT.IMPACT_TEXTURE.get_image()
+	_check(sword_image.get_pixel(0, 0).a < 0.05 and sword_image.get_pixel(48, 15).a > 0.8, "金系飞剑贴图透明背景且铜钱剑实体可见")
+	_check(slash_image.get_pixel(0, 0).a < 0.05, "金系斩击贴图无不透明边缘背景")
+	main._spawn_skill_effect("metal_impact", Vector2(320.0, 260.0), 25.0, 0.18, 0.47)
+	var sampled_slash: Dictionary = main.skill_effects[main.skill_effects.size() - 1]
+	_check(is_equal_approx(float(sampled_slash.get("angle", -99.0)), 0.47), "金系斩击方向作为纯视觉属性保留，不影响伤害判定")
+	main.skill_effects.pop_back()
+	projectile_visual.queue_free()
+
+	var range_projectile: Variant = PROJECTILE_SCRIPT.new()
+	root.add_child(range_projectile)
+	range_projectile.setup(null, 1.0, "copper_coin_sword")
+	range_projectile.behavior = "pierce"
+	range_projectile.travel_direction = Vector2.RIGHT
+	range_projectile.position = Vector2.ZERO
+	range_projectile.max_travel_distance = 32.0
+	range_projectile.speed = 1000.0
+	range_projectile.tick(0.1, [])
+	_check(not range_projectile.alive and is_equal_approx(range_projectile.position.x, 32.0), "贯穿投射物达到最大飞行距离后停止，不会无限向外飞行")
+	range_projectile.queue_free()
+	var temp_enemy: Variant = ENEMY_SCRIPT.new()
+	temp_enemy.setup("walker")
+	temp_enemy.position = main.player.position + Vector2(50.0, 0.0)
+	main.add_child(temp_enemy)
+	main.enemies.append(temp_enemy)
+	var splash_enemy: Variant = ENEMY_SCRIPT.new()
+	splash_enemy.setup("walker")
+	splash_enemy.position = main.player.position + Vector2(80.0, 0.0)
+	main.add_child(splash_enemy)
+	main.enemies.append(splash_enemy)
+	_test_combat_ranges(main, temp_enemy, splash_enemy)
+	main.skills.clear()
+	main.skills["fire_talisman"] = {"level": 1, "branch": "", "evolved": ""}
+	main.fire_zone_timer = 0.01
+	main.fire_zones.clear()
+	main._tick_fire_zones(0.02)
+	_check(main.fire_zones.size() == 1, "火符按固定间隔自动生成持续火焰区域")
+	_check(main.has_method("_draw_fire_zones") and is_instance_valid(main.fire_water_ground_vfx_layer), "火场与寒潮水域拥有独立的持续效果绘制层")
+	var fire_cells: PackedVector2Array = main._ground_effect_cells("fire")
+	var field_vfx = main.FIRE_FIELD_VFX_SCRIPT
+	_check(fire_cells.is_empty() and field_vfx.FLAMES.get_size() == Vector2(1024, 512), "火场使用8帧完整连片火海，不再拼接小火堆")
+	_check(field_vfx.FLOW.get_size() == Vector2(1024, 512) and field_vfx.FPS == 12.0, "进化火场具有独立8帧金色火浪")
+	for atlas_spec in [[field_vfx.FLAMES, true], [field_vfx.FLOW, false]]:
+		var atlas_texture: Texture2D = atlas_spec[0]
+		var atlas_pixels: Image = atlas_texture.get_image()
+		var previous_frame: Image = null
+		for component_index in range(8):
+			var component_region: Rect2 = field_vfx.frame_region(component_index)
+			var component: Image = atlas_pixels.get_region(Rect2i(component_region))
+			_check(component.get_used_rect().has_area() and component.get_pixel(0, 0).a <= 0.02 and component.get_pixel(255, 255).a <= 0.02, "火海组件%d有效且透明边角" % component_index)
+			var inner := 0
+			var inner_burning := 0
+			var footprint := 0
+			var footprint_burning := 0
+			var gray_pixels := 0
+			var outer_bright := 0
+			var edge_changed := 0
+			for y in range(1, 256, 3):
+				for x in range(1, 256, 3):
+					var pixel := component.get_pixel(x, y)
+					var distance: float = Vector2(x - 127.5, y - 127.5).length() * field_vfx.BASE_DIAMETER / 256.0
+					if distance < 0.85:
+						inner += 1
+						if pixel.a > 0.45:
+							inner_burning += 1
+					if distance < 1.0:
+						footprint += 1
+						if pixel.a > 0.1:
+							footprint_burning += 1
+					if distance > 1.24 and pixel.a > 0.05:
+						outer_bright += 1
+					if pixel.a > 0.12 and pixel.r - pixel.b < 0.08 and pixel.r < 0.85:
+						gray_pixels += 1
+					if previous_frame != null and distance > 0.85 and distance < 1.24 and absf(pixel.a - previous_frame.get_pixel(x, y).a) > 0.13:
+						edge_changed += 1
+			_check(gray_pixels == 0, "火海组件%d无灰尘或灰雾像素" % component_index)
+			if atlas_spec[1]:
+				_check(float(inner_burning) / float(inner) >= 0.95 and float(footprint_burning) / float(footprint) >= 0.90, "火海第%d帧中心高密度燃烧且覆盖至少90%%伤害范围" % component_index)
+				_check(outer_bright == 0, "火海第%d帧外侧火舌在容差内自然消散" % component_index)
+			if previous_frame != null:
+				_check(component.get_data() != previous_frame.get_data(), "火海组件%d并非静态重复" % component_index)
+				if atlas_spec[1]:
+					_check(edge_changed > 8, "火海第%d帧外围火舌随动画变化" % component_index)
+			previous_frame = component
+	_check(not main.fire_zones[0]["evolved_visual"] and not main.fire_zones[0].has("visual_clusters"), "普通火场只绘制连片火海")
+	var loop_valid := true
+	for component_index in range(17):
+		loop_valid = loop_valid and field_vfx.frame_index((float(component_index) + 0.1) / 12.0, 0) == component_index % 8
+	_check(loop_valid and field_vfx.frame_index(0.0, 3, 1.15) == 3, "火海与独立火浪可错相循环")
+	var base_rect: Rect2 = field_vfx.field_rect(Vector2(100.0, 200.0), 78.0)
+	var flow_rect: Rect2 = field_vfx.field_rect(Vector2(100.0, 200.0), 78.0, true)
+	_check(base_rect.get_center().is_equal_approx(Vector2(100.0, 200.0)) and flow_rect.get_center().is_equal_approx(base_rect.get_center()) and flow_rect.size.x < base_rect.size.x, "火海与内部火浪保持同一真实伤害中心")
+	var water_cells: PackedVector2Array = main._ground_effect_cells("water")
+	var earth_cells: PackedVector2Array = main._ground_effect_cells("earth")
+	var water_vfx = main.FIRE_WATER_VFX_SCRIPT
+	_check(water_cells.is_empty() and water_vfx.WATER_FIELD.get_size() == Vector2(512, 512), "寒潮使用独立旋涡流体材质而非平面8帧水域")
+	var water_rect: Rect2 = water_vfx.water_field_rect(Vector2(102.0, 211.0), 85.0)
+	var ice_rect: Rect2 = water_vfx.water_field_rect(water_rect.get_center(), 85.0, true)
+	_check(water_rect.get_center().is_equal_approx(Vector2(102.0, 211.0)) and ice_rect.get_center().is_equal_approx(water_rect.get_center()) and ice_rect.size.x < water_rect.size.x, "旋涡和冰晶共用真实伤害中心")
+	_check(water_vfx.water_flow_spin(0.5, 0.2) > water_vfx.water_flow_spin(0.5, 0.8) and water_vfx.water_flow_spin(0.0, 0.2) == 0.0, "旋涡内圈速度比外圈快而非整图刚体旋转")
+	var flow: Image = water_vfx.WATER_FIELD.get_image()
+	var clear := 0
+	var visible := 0
+	var translucent := 0
+	var outer := 0
+	var sectors := {}
+	for y in range(1, 512, 4):
+		for x in range(1, 512, 4):
+			var position := Vector2(x - 255.5, y - 255.5)
+			var r: float = position.length() * water_vfx.WATER_FIELD_DIAMETER / 512.0
+			var a := flow.get_pixel(x, y).a
+			if r < 0.95:
+				if a < 0.10:
+					clear += 1
+				else:
+					visible += 1
+					if a < 0.67:
+						translucent += 1
+					if r > 0.55:
+						sectors[int(floor(fposmod(position.angle(), TAU) / (TAU / 8.0)))] = true
+			elif r > 1.23 and a > 0.04:
+				outer += 1
+	_check(visible > clear and clear > 100 and sectors.size() == 8, "旋涡全方向有流体及自然断开的水纹间隙")
+	_check(float(translucent) / maxf(float(visible), 1.0) > 0.80 and outer == 0 and flow.get_pixel(0, 0).a < 0.02, "水谷透明、外围无规则底板")
+	var spray_a: Dictionary = water_vfx.spray_sample(Vector2(10, 20), 85.0, 0.35, 2)
+	var spray_b: Dictionary = water_vfx.spray_sample(Vector2(10, 20), 85.0, 0.45, 2)
+	_check(Vector2(spray_a["point"]) != Vector2(spray_b["point"]) and Vector2(spray_a["point"]).y <= Vector2(spray_a["ground"]).y and Vector2(spray_a["ground"]).distance_to(Vector2(10, 20)) < 85.0, "水滴沿旋流轨迹移动并有离地高度")
+	var ice_texture: Texture2D = water_vfx.ICE_FIELD
+	var ice_coverage: Array[float] = []
+	var ice_pixels := ice_texture.get_image()
+	for index in range(8):
+		var current := ice_pixels.get_region(Rect2i(water_vfx.frame_region(index)))
+		var inside := 0
+		var covered := 0
+		for y in range(1, 192, 3):
+			for x in range(1, 192, 3):
+				if Vector2(x - 95.5, y - 95.5).length() * water_vfx.ICE_OVERLAY_DIAMETER / 192.0 < 1.0:
+					inside += 1
+					if current.get_pixel(x, y).a > 0.1:
+						covered += 1
+		var coverage := float(covered) / float(inside)
+		ice_coverage.append(coverage)
+		_check(coverage > 0.005 and coverage < 0.25, "冰晶第%d帧仅局部晶簇及霜纹" % index)
+	_check(ice_coverage[4] > ice_coverage[0] * 3.0 and ice_coverage[7] < ice_coverage[4], "冰晶经历凝结、增强与消散的独立动画")
+	# Exercise real pooled material/sprite lifecycle with two simultaneous fields.
+	var ground = main.fire_water_ground_vfx_layer
+	var effects_before: Array[Dictionary] = main.skill_effects.duplicate(true)
+	main.skill_effects.clear()
+	main._spawn_skill_effect("water_field", Vector2(90, 100), 85.0, 1.15)
+	main._spawn_skill_effect("ice_field", Vector2(240, 200), 133.0, 1.15)
+	main._tick_skill_effects(0.3)
+	var slot_a: Sprite2D = ground._water_slots[0]
+	var slot_b: Sprite2D = ground._water_slots[1]
+	var ice_a: Sprite2D = slot_a.get_meta("ice")
+	var ice_b: Sprite2D = slot_b.get_meta("ice")
+	_check(slot_a.visible and slot_b.visible and not ice_a.visible and ice_b.visible and slot_a.position == Vector2(90, 100) and slot_b.position == Vector2(240, 200), "普通与冰魄旋涡可同时显示且冰晶仅进阶分支可见")
+	_check(slot_a.material != slot_b.material and is_equal_approx(float(slot_a.material.get_shader_parameter("age")), 0.3) and float(slot_b.material.get_shader_parameter("frozen")) == 1.0, "每个旋涡具有独立流速时间和进阶色调")
+	main._tick_skill_effects(1.2)
+	_check(not slot_a.visible and not slot_b.visible and not ice_b.visible, "持续水系过期后隐藏所有水流与冰晶")
+	main._spawn_skill_effect("water_field", Vector2(330, 420), 85.0, 1.15)
+	_check(ground._water_slots[0] == slot_a and slot_a.position == Vector2(330, 420) and not ice_a.visible, "旋涡池复用且无旧特效残留")
+	main.skill_effects = effects_before
+	main._queue_element_vfx_redraw()
+	var terrain = main.EARTH_THUNDER_VFX_SCRIPT
+	var earth_points: PackedVector2Array = terrain.earth_clusters(Vector2(90, 100), 100.0)
+	_check(earth_points.size() == 5 and earth_points == terrain.earth_clusters(Vector2(90, 100), 100.0), "地裂预警和岩刺爆发采用一致的五处自然分布点")
+	var cluster_radius_ok := true
+	for point in earth_points:
+		cluster_radius_ok = cluster_radius_ok and point.distance_to(Vector2(90, 100)) < 100.0
+	_check(cluster_radius_ok, "土系所有岩刺的接地点位于原判定范围内")
+	_check(earth_cells.is_empty(), "土系地刺改用自然多裂纹与岩刺贴图，不使用平铺格子")
+	_check(main.AUTO_SKILL_DEFS.has("earth_formation") and main.AUTO_SKILL_DEFS["earth_formation"].get("name", "") == "地刺", "土系保留内部技能 ID 并将显示名称调整为地刺")
+	_check(main.has_method("_draw_support_array"), "通用辅助阵拥有独立的金色几何阵纹绘制器")
+	var hp_before_zone: float = temp_enemy.hp
+	main._tick_fire_zones(0.3)
+	_check(temp_enemy.hp < hp_before_zone, "持续火焰区域周期性灼烧范围内敌人")
+	for old_projectile in main.projectiles:
+		old_projectile.queue_free()
+	main.projectiles.clear()
+	main.skills.clear()
+	main.skills["fire_talisman"] = {"level": 1, "branch": "", "evolved": ""}
+	temp_enemy.hp = temp_enemy.max_hp
+	splash_enemy.hp = splash_enemy.max_hp
+	main._cast_auto_skill("fire_talisman", temp_enemy)
+	_check(main.projectiles.size() == 1, "火符释放独立火球弹体")
+	_check(main.player.cast_element == "fire", "火符触发主角通用施法动作并使用火系聚气表现")
+	if not main.projectiles.is_empty():
+		main.projectiles[0].speed = 10000.0
+		main._tick_projectiles(0.1)
+	_check(temp_enemy.hp < temp_enemy.max_hp, "火球命中主目标并结算直击伤害")
+	_check(splash_enemy.hp < splash_enemy.max_hp, "火球爆炸会对范围内其他敌人造成溅射伤害")
+	_check(main.skill_effects.size() > 0, "火球命中后生成爆燃/蒸汽特效")
+	for old_projectile in main.projectiles:
+		old_projectile.queue_free()
+	main.projectiles.clear()
+	main.skills.clear()
+	main.skills["water_array"] = {"level": 1, "branch": "", "evolved": ""}
+	temp_enemy.hp = temp_enemy.max_hp
+	splash_enemy.hp = splash_enemy.max_hp
+	temp_enemy.wet_timer = 0.0
+	splash_enemy.wet_timer = 0.0
+	main._cast_auto_skill("water_array", temp_enemy)
+	_check(main.projectiles.size() == 1, "寒潮阵先发射水球而非瞬间结算范围伤害")
+	_check(main.player.cast_element == "water", "寒潮阵触发主角通用施法动作并使用水系聚气表现")
+	_check(is_equal_approx(temp_enemy.hp, temp_enemy.max_hp), "水球飞行时不会提前造成伤害")
+	if not main.projectiles.is_empty():
+		main.projectiles[0].speed = 10000.0
+		main._tick_projectiles(0.1)
+	_check(temp_enemy.hp < temp_enemy.max_hp and splash_enemy.hp < splash_enemy.max_hp, "水球命中后对周围敌人造成范围伤害")
+	_check(temp_enemy.wet_timer > 0.0 and splash_enemy.wet_timer > 0.0, "水花溅射对范围内敌人施加湿润状态")
+	var saw_water_splash := false
+	for effect in main.skill_effects:
+		if str(effect.get("kind", "")) == "water_splash":
+			saw_water_splash = true
+	_check(saw_water_splash, "水球命中后显示独立水花溅射特效")
+	var saw_water_field := false
+	var water_field_duration := 0.0
+	for effect in main.skill_effects:
+		if str(effect.get("kind", "")) == "water_field":
+			saw_water_field = true
+			water_field_duration = float(effect.get("duration", 0.0))
+	_check(saw_water_field, "寒潮命中后留下独立的持续旋涡流动视觉")
+	_check(is_equal_approx(water_field_duration, main.WATER_FIELD_VISUAL_DURATION), "水域残留时长由独立视觉参数控制")
+	var hp_after_water_impact: float = temp_enemy.hp
+	main._tick_skill_effects(main.WATER_FIELD_VISUAL_DURATION)
+	_check(is_equal_approx(temp_enemy.hp, hp_after_water_impact), "持续水域残留只负责视觉，不追加伤害结算")
+	for old_projectile in main.projectiles:
+		old_projectile.queue_free()
+	main.projectiles.clear()
+	main.skills.clear()
+	main.skill_effects.clear()
+	main.skills["thunder_talisman"] = {"level": 1, "branch": "chain", "evolved": ""}
+	temp_enemy.hp = temp_enemy.max_hp
+	splash_enemy.hp = splash_enemy.max_hp
+	var projectiles_before_thunder: int = main.projectiles.size()
+	main._cast_auto_skill("thunder_talisman", temp_enemy)
+	_check(main.projectiles.size() == projectiles_before_thunder, "雷符采用瞬时雷击，不生成普通飞行弹体")
+	_check(main.player.cast_element == "lightning", "雷系瞬时攻击也触发通用施法动作")
+	_check(temp_enemy.hp < temp_enemy.max_hp, "瞬时主雷击命中首个目标并造成伤害")
+	var sky_count := 0
+	var saw_primary_sky := false
+	var saw_delayed_chain := false
+	var saw_hand_arc := false
+	var expected_hand_origin: Vector2 = main.player.cast_hand_world_position((temp_enemy.position - main.player.position).normalized())
+	for effect in main.skill_effects:
+		if bool(effect.get("sky_strike", false)):
+			sky_count += 1
+			var sky_origin: Vector2 = effect["from"]
+			var sky_target: Vector2 = effect["to"]
+			saw_primary_sky = sky_origin.y < sky_target.y - 170.0 and absf(sky_origin.x - sky_target.x) < 0.1 and sky_target.distance_to(temp_enemy.position) < 0.1 and effect.has("ground_position")
+		if str(effect.get("kind", "")) != "lightning_chain":
+			continue
+		var arc_origin: Vector2 = effect.get("from", Vector2.ZERO)
+		var arc_target: Vector2 = effect.get("to", Vector2.ZERO)
+		if arc_origin.distance_to(expected_hand_origin) < 0.1:
+			saw_hand_arc = true
+		if arc_origin.distance_to(temp_enemy.position) < 0.1 and arc_target.distance_to(splash_enemy.position) < 0.1 and float(effect.get("delay", 0.0)) > 0.0:
+			saw_delayed_chain = true
+	_check(sky_count == 1 and saw_primary_sky and not saw_hand_arc, "普通雷符仅主雷从空中劈向实际命中目标，不从玩家手部发射")
+	_check(saw_delayed_chain and splash_enemy.hp < splash_enemy.max_hp, "连锁雷击立即结算实际伤害，仅显示错峰电弧")
+	_check(main.player.cast_element == "lightning", "雷符触发主角通用施法动作并使用雷系聚气表现")
+
+	# Metal's pierce branch must physically pass through a second enemy, not jump to a nearby target.
+	for old_projectile in main.projectiles:
+		old_projectile.queue_free()
+	main.projectiles.clear()
+	main.skills.clear()
+	main.skills["copper_coin_sword"] = {"level": 3, "branch": "pierce", "evolved": ""}
+	temp_enemy.position = main.player.position + Vector2(50.0, 0.0)
+	splash_enemy.position = main.player.position + Vector2(80.0, 0.0)
+	temp_enemy.hp = temp_enemy.max_hp
+	splash_enemy.hp = splash_enemy.max_hp
+	main._cast_auto_skill("copper_coin_sword", temp_enemy)
+	_check(main.player.cast_element == "metal", "铜钱剑触发主角通用施法动作并使用金系聚气表现")
+	_check(main.projectiles.size() == 1 and main.projectiles[0].behavior == "pierce", "铜钱剑贯穿分支启用直线穿透行为")
+	if not main.projectiles.is_empty():
+		main._tick_projectiles(0.1)
+		_check(temp_enemy.hp < temp_enemy.max_hp, "铜钱剑贯穿首个目标")
+		main._tick_projectiles(0.1)
+	_check(splash_enemy.hp < splash_enemy.max_hp, "铜钱剑沿原始直线穿透并命中第二个目标")
+
+	# Returning sword follows a shallow arc back to the player and can strike a different enemy.
+	for old_projectile in main.projectiles:
+		old_projectile.queue_free()
+	main.projectiles.clear()
+	main.skills.clear()
+	main.skills["copper_coin_sword"] = {"level": 3, "branch": "return", "evolved": ""}
+	temp_enemy.position = main.player.position + Vector2(50.0, 0.0)
+	splash_enemy.position = main.player.position + Vector2(25.0, -25.0)
+	temp_enemy.hp = temp_enemy.max_hp
+	splash_enemy.hp = splash_enemy.max_hp
+	main._cast_auto_skill("copper_coin_sword", temp_enemy)
+	if not main.projectiles.is_empty():
+		main._tick_projectiles(0.1)
+		_check(main.projectiles.size() == 1 and main.projectiles[0].is_returning, "铜钱剑命中后进入回旋返程")
+		main._tick_projectiles(0.1)
+	_check(splash_enemy.hp < splash_enemy.max_hp, "回旋返程沿弧线命中另一名敌人")
+
+	# Wood uses delayed physical vines, not projectiles.
+	for old_projectile in main.projectiles:
+		old_projectile.queue_free()
+	main.projectiles.clear()
+	main.wood_vines.clear()
+	main.skills.clear()
+	main.skills["peachwood_sword"] = {"level": 3, "branch": "chase", "evolved": ""}
+	temp_enemy.position = main.player.position + Vector2(50.0, 0.0)
+	splash_enemy.position = main.player.position + Vector2(80.0, 0.0)
+	temp_enemy.hp = temp_enemy.max_hp
+	splash_enemy.hp = splash_enemy.max_hp
+	main._cast_auto_skill("peachwood_sword", temp_enemy)
+	_check(main.wood_vines.size() == 2 and main.projectiles.is_empty(), "蔓生只生成两条独立追踪藤蔓，不生成飞剑")
+	_check(temp_enemy.hp == temp_enemy.max_hp and splash_enemy.hp == splash_enemy.max_hp, "青藤生长期间不提前结算伤害")
+	var cast_origin: Vector2 = main.wood_vines[0]["cast_origin"]
+	var old_foot: Vector2 = main.wood_vines[0]["foot"]
+	temp_enemy.position += Vector2(12, 15)
+	main._tick_wood_vines(0.05)
+	_check(main.wood_vines[0]["cast_origin"] == cast_origin and main.wood_vines[0]["foot"].is_equal_approx(old_foot + Vector2(12, 15)), "目标脚下根点追踪移动目标，施法原点仅用于范围检查")
+	main._tick_wood_vines(0.35)
+	_check(temp_enemy.hp == temp_enemy.max_hp and splash_enemy.hp == splash_enemy.max_hp, "枝条成熟前不结算伤害")
+	main._tick_wood_vines(0.12)
+	_check(temp_enemy.hp < temp_enemy.max_hp and splash_enemy.hp < splash_enemy.max_hp, "蔓生触达两名不同敌人后分别伤害")
+	_check(temp_enemy.wood_bind_timer > 0.0 and temp_enemy.freeze_timer == 0.0, "青藤施加独立缚足状态，不借用冰冻状态")
+	var after_contact: float = temp_enemy.hp
+	main._tick_wood_vines(0.35)
+	_check(temp_enemy.hp < after_contact, "收紧后的第二段伤害确实执行")
+	main._tick_wood_vines(1.0)
+	main._tick_wood_vines(0.3)
+	_check(main.wood_vines.is_empty(), "青藤结束后清理，避免永久残留")
+	temp_enemy.wood_bind_timer = 0.0
+	splash_enemy.wood_bind_timer = 0.0
+	var boss = ENEMY_SCRIPT.new()
+	boss.setup("boss")
+	boss.boss_action = "charge"
+	boss.apply_wood_bind(0.85)
+	_check(boss.wood_bind_timer == 0.0 and boss.slow_timer > 0.0 and boss.boss_action == "charge", "尸王抗缚足且冲撞状态不中断")
+	boss.free()
+
+	# Earth first shows a ground warning; damage is applied only after the short wind-up.
+	for old_projectile in main.projectiles:
+		old_projectile.queue_free()
+	main.projectiles.clear()
+	main.skills.clear()
+	main.skills["earth_formation"] = {"level": 1, "branch": "", "evolved": ""}
+	temp_enemy.position = main.player.position + Vector2(50.0, 0.0)
+	splash_enemy.position = main.player.position + Vector2(80.0, 0.0)
+	temp_enemy.hp = temp_enemy.max_hp
+	splash_enemy.hp = splash_enemy.max_hp
+	main.pending_area_attacks.clear()
+	main.skill_effects.clear()
+	main._cast_auto_skill("earth_formation", temp_enemy)
+	_check(main.pending_area_attacks.size() == 1 and is_equal_approx(temp_enemy.hp, temp_enemy.max_hp), "土系地刺先显示目标脚下自然裂纹预兆，不立即扣血")
+	var saw_earth_telegraph := false
+	for effect in main.skill_effects:
+		if str(effect.get("kind", "")) == "earth_telegraph":
+			saw_earth_telegraph = is_equal_approx(float(effect.get("duration", 0.0)), float(main.pending_area_attacks[0]["timer"])) and Vector2(effect["position"]).is_equal_approx(main.pending_area_attacks[0]["position"]) and is_equal_approx(float(effect["radius"]), float(main.pending_area_attacks[0]["radius"]))
+	_check(saw_earth_telegraph, "土系地裂预兆时长、中心、半径与实际攻击一致")
+	main._tick_pending_area_attacks(0.22)
+	_check(temp_enemy.hp < temp_enemy.max_hp, "地刺预兆结束后岩刺爆发并结算伤害")
+	var saw_earth_spike := false
+	for effect in main.skill_effects:
+		if str(effect.get("kind", "")) == "earth_spike":
+			saw_earth_spike = true
+	_check(saw_earth_spike, "地刺爆发时显示独立岩刺与碎石特效")
+	var actual_earth_contacts := false
+	for effect in main.skill_effects:
+		if effect.get("kind", "") == "earth_hits":
+			var points: PackedVector2Array = effect.get("points", PackedVector2Array())
+			actual_earth_contacts = points.has(temp_enemy.position) and points.has(splash_enemy.position) and points.size() <= main.EARTH_THUNDER_VFX_SCRIPT.MAX_EARTH_HIT_SPRITES
+	_check(actual_earth_contacts, "土系受击碎石仅在实际受损目标位置生成，且批次有上限")
+
+	# Verify that every final evolution has its own visible signature and matching artifact feedback.
+	for old_projectile in main.projectiles:
+		old_projectile.queue_free()
+	main.projectiles.clear()
+	main.skills.clear()
+	main.artifacts.clear()
+	main.fire_zones.clear()
+	main.pending_area_attacks.clear()
+	main.skill_effects.clear()
+	temp_enemy.position = main.player.position + Vector2(50.0, 0.0)
+	splash_enemy.position = main.player.position + Vector2(80.0, 0.0)
+	temp_enemy.hp = temp_enemy.max_hp
+	temp_enemy.wet_timer = 0.0
+	temp_enemy.burn_timer = 0.0
+	main.skills["fire_talisman"] = {"level": 5, "branch": "flame", "evolved": "heavenfire_array"}
+	main.artifacts["talisman_scroll"] = {"level": 1}
+	main._cast_auto_skill("fire_talisman", temp_enemy)
+	if not main.projectiles.is_empty():
+		main.projectiles[0].speed = 10000.0
+		main._tick_projectiles(0.1)
+	_check(main.fire_zones.size() > 0 and _has_skill_effect(main, "heavenfire_impact") and _has_skill_effect(main, "talisman_seal"), "焚天符阵具有独立爆燃与符箓法器反馈")
+	var saw_evolved_fire := false
+	for zone in main.fire_zones:
+		if bool(zone.get("evolved_visual", false)):
+			saw_evolved_fire = zone.has("visual_seed") and not zone.has("visual_clusters")
+	_check(saw_evolved_fire, "焚天符阵命中标记进化火海并叠加独立流动火浪")
+
+	for old_projectile in main.projectiles:
+		old_projectile.queue_free()
+	main.projectiles.clear()
+	main.skills.clear()
+	main.artifacts.clear()
+	main.skills["thunder_talisman"] = {"level": 5, "branch": "chain", "evolved": "five_thunder"}
+	main.artifacts["thunder_seal"] = {"level": 1}
+	temp_enemy.hp = temp_enemy.max_hp
+	main._cast_auto_skill("thunder_talisman", temp_enemy)
+	_check(_has_skill_effect(main, "five_thunder") and _has_skill_effect(main, "thunder_seal"), "五雷敕令具有五雷主效与天雷法印反馈")
+	# Isolate the target set so each staggered bolt corresponds to a real damage recipient.
+	var saved_enemies: Array = main.enemies.duplicate()
+	var saved_target_position: Vector2 = temp_enemy.position
+	var saved_target_wet: float = temp_enemy.wet_timer
+	var extra_targets: Array = []
+	main.enemies.clear()
+	temp_enemy.position = main.player.position + Vector2(100.0, 0.0)
+	temp_enemy.hp = temp_enemy.max_hp
+	temp_enemy.wet_timer = 0.0
+	main.enemies.append(temp_enemy)
+	for i in range(6):
+		var candidate = ENEMY_SCRIPT.new()
+		candidate.setup("walker")
+		candidate.position = temp_enemy.position + Vector2(25.0 + float(i) * 9.0, 30.0)
+		main.add_child(candidate)
+		main.enemies.append(candidate)
+		extra_targets.append(candidate)
+	for wet in [false, true]:
+		main.skill_effects.clear()
+		temp_enemy.hp = temp_enemy.max_hp
+		temp_enemy.wet_timer = 1.0 if wet else 0.0
+		for candidate in extra_targets:
+			candidate.hp = candidate.max_hp
+		main._cast_thunder_strike(temp_enemy, 10.0, "chain", "five_thunder")
+		var struck: Array = []
+		var actual_hits := 0
+		var sky_delays: Array = []
+		var arc_count := 0
+		for effect in main.skill_effects:
+			if bool(effect.get("sky_strike", false)):
+				var target_ref: WeakRef = effect["target_ref"]
+				struck.append(target_ref.get_ref())
+				sky_delays.append(effect["delay"])
+			elif effect.get("kind", "") == "lightning_chain":
+				arc_count += 1
+		for candidate in extra_targets:
+			if candidate.hp < candidate.max_hp:
+				actual_hits += 1
+				_check(struck.has(candidate) and is_equal_approx(candidate.max_hp - candidate.hp, 5.8), "进化落雷仅显示给实际受伤目标且不重复结算")
+		var chain_limit := 5 if wet else 4
+		_check(actual_hits == chain_limit and struck.size() == chain_limit + 1 and arc_count == chain_limit, "五雷敕令天雷次数与实际连锁目标上限一致（湿润:%s）" % wet)
+		_check(sky_delays[0] == 0.0 and is_equal_approx(float(sky_delays[-1]), chain_limit * main.EARTH_THUNDER_VFX_SCRIPT.EVOLVED_STAGGER), "五雷逐目标错峰从天而降")
+		_check(is_equal_approx(temp_enemy.max_hp - temp_enemy.hp, 13.5 if wet else 10.0) and temp_enemy.wet_timer == 0.0, "主雷击保留湿润增伤与消耗规则")
+	for candidate in extra_targets:
+		candidate.queue_free()
+	main.enemies.assign(saved_enemies)
+	temp_enemy.position = saved_target_position
+	temp_enemy.wet_timer = saved_target_wet
+	main.skill_effects.clear()
+
+	for old_projectile in main.projectiles:
+		old_projectile.queue_free()
+	main.projectiles.clear()
+	main.skills.clear()
+	main.artifacts.clear()
+	main.skills["copper_coin_sword"] = {"level": 5, "branch": "pierce", "evolved": "golden_sword_array"}
+	main.artifacts["sword_manual"] = {"level": 1}
+	temp_enemy.hp = temp_enemy.max_hp
+	main._cast_auto_skill("copper_coin_sword", temp_enemy)
+	if not main.projectiles.is_empty():
+		main._tick_projectiles(0.1)
+	_check(_has_skill_effect(main, "golden_sword_array") and _has_skill_effect(main, "sword_manual"), "金锋剑阵具有双剑气斩击与御剑诀反馈")
+
+	for old_projectile in main.projectiles:
+		old_projectile.queue_free()
+	main.projectiles.clear()
+	main.skills.clear()
+	main.artifacts.clear()
+	main.skills["peachwood_sword"] = {"level": 5, "branch": "guardian", "evolved": "greenwood_guardian"}
+	main.artifacts["body_jade"] = {"level": 1}
+	temp_enemy.hp = temp_enemy.max_hp
+	main._cast_auto_skill("peachwood_sword", temp_enemy)
+	_check(not main.wood_vines.is_empty() and bool(main.wood_vines[0]["evolved"]) and _has_skill_effect(main, "body_jade"), "万藤锁魂具有进阶动态藤蔓与护身玉反馈")
+	_check(main.wood_vines.size() <= 4, "噬灵进化捕获目标数受限")
+	main.wood_vines.clear()
+
+	for old_projectile in main.projectiles:
+		old_projectile.queue_free()
+	main.projectiles.clear()
+	main.skills.clear()
+	main.artifacts.clear()
+	main.skills["water_array"] = {"level": 5, "branch": "cold", "evolved": "ice_array"}
+	main.artifacts["cold_relic"] = {"level": 1}
+	temp_enemy.hp = temp_enemy.max_hp
+	temp_enemy.freeze_timer = 0.0
+	main._cast_auto_skill("water_array", temp_enemy)
+	if not main.projectiles.is_empty():
+		main.projectiles[0].speed = 10000.0
+		main._tick_projectiles(0.1)
+	_check(temp_enemy.freeze_timer > 0.0 and _has_skill_effect(main, "ice_splash") and _has_skill_effect(main, "ice_field") and _has_skill_effect(main, "cold_relic"), "冰魄阵实际冻结普通敌人并显示冰晶水域与寒魄法器反馈")
+
+	for old_projectile in main.projectiles:
+		old_projectile.queue_free()
+	main.projectiles.clear()
+	main.skills.clear()
+	main.artifacts.clear()
+	main.skills["earth_formation"] = {"level": 5, "branch": "mountain", "evolved": "earth_seal"}
+	main.artifacts["formation_manual"] = {"level": 1}
+	temp_enemy.hp = temp_enemy.max_hp
+	main._cast_auto_skill("earth_formation", temp_enemy)
+	main._tick_pending_area_attacks(0.22)
+	_check(_has_skill_effect(main, "earth_seal") and _has_skill_effect(main, "formation_seal"), "镇岳神印具有地脉印记与阵法真解反馈")
+
+	main.element_cultivation_levels = {"metal": 1, "wood": 1, "water": 1, "fire": 1, "earth": 1, "thunder": 1}
+	for element_id in ["metal", "wood", "water", "fire", "earth", "thunder"]:
+		main._spawn_cultivation_feedback(element_id, main.player.position, 24.0)
+	var all_cultivation_feedback := true
+	for element_id in ["metal", "wood", "water", "fire", "earth", "thunder"]:
+		if not _has_skill_effect(main, "cultivation_" + element_id):
+			all_cultivation_feedback = false
+	_check(all_cultivation_feedback, "六系元素修炼均有独立的战斗内反馈")
+	main.element_cultivation_levels = {"metal": 0, "wood": 0, "water": 0, "fire": 0, "earth": 0, "thunder": 0}
+
+
+	main._spawn_chain_effect(Vector2.ZERO, Vector2(80.0, 0.0), 0.24)
+	_check(str(main.skill_effects.back().get("kind", "")) == "lightning_chain", "雷符连锁伤害会生成可见的连接闪电")
+	for old_projectile in main.projectiles:
+		old_projectile.queue_free()
+	main.projectiles.clear()
+	main.fire_zones.clear()
+	main.pending_area_attacks.clear()
+	main.skill_effects.clear()
+	main.skills.clear()
+	main.artifacts.clear()
+	main.enemies.erase(temp_enemy)
+	main.enemies.erase(splash_enemy)
+	temp_enemy.queue_free()
+	splash_enemy.queue_free()
+
+func _test_round_area_boundaries(main: Variant) -> void:
+	var center := Vector2(810.0, 560.0)
+	var radius := 97.0
+	var helper = main.GROUND_AREA_VFX_SCRIPT
+	var footprint: Rect2 = helper.diameter_rect(center, radius)
+	_check(footprint.get_center() == center and footprint.size == Vector2.ONE * radius * 2.0, "共享圆形范围使用非零世界中心及真实直径")
+	var scaled_footprint: Rect2 = helper.diameter_rect(center, radius + 34.0)
+	_check(scaled_footprint.get_center() == center and scaled_footprint.size == Vector2.ONE * (radius + 34.0) * 2.0, "技能升级扩大圆形范围而不移动中心")
+	var saved_enemies: Array = main.enemies
+	var saved_skills: Dictionary = main.skills
+	var saved_zones: Array[Dictionary] = main.fire_zones
+	var saved_effects: Array[Dictionary] = main.skill_effects
+	main.enemies = []
+	main.skills = {}
+	main.fire_zones = [] as Array[Dictionary]
+	main.skill_effects = [] as Array[Dictionary]
+	for i in range(8):
+		var direction := Vector2.from_angle(TAU * i / 8.0)
+		for offset in [-2.0, 2.0]:
+			var dummy: Variant = ENEMY_SCRIPT.new()
+			dummy.setup("walker")
+			main.add_child(dummy)
+			dummy.position = center + direction * (radius + offset)
+			main.enemies.append(dummy)
+	for kind in ["water_splash", "earth", "steam", "wood", "fire_zone"]:
+		for dummy in main.enemies:
+			dummy.hp = dummy.max_hp
+		if kind == "fire_zone":
+			main.fire_zones.append({"position": center, "radius": radius, "time": 3.0, "duration": 3.0, "tick_timer": 0.0, "damage": 1.0})
+			main._tick_fire_zones(0.01)
+		else:
+			main._apply_area_damage(center, radius, 1.0, kind)
+		var boundary_correct := true
+		for i in range(main.enemies.size()):
+			var dummy: Variant = main.enemies[i]
+			boundary_correct = boundary_correct and ((dummy.hp < dummy.max_hp) == (i % 2 == 0))
+		_check(boundary_correct, "%s 八个方向半径内受伤、半径外不受伤" % kind)
+	for dummy in main.enemies:
+		dummy.queue_free()
+	main.enemies = saved_enemies
+	main.skills = saved_skills
+	main.fire_zones = saved_zones
+	main.skill_effects = saved_effects
+
+
+func _test_combat_ranges(main: Variant, temp_enemy: Variant, splash_enemy: Variant) -> void:
+	var saved_enemies: Array = main.enemies.duplicate()
+	var saved_target_position: Vector2 = temp_enemy.position
+	var saved_target_wet: float = temp_enemy.wet_timer
+	var saved_projectiles: Array = main.projectiles.duplicate()
+	var saved_skills: Dictionary = main.skills.duplicate(true)
+	var saved_cooldowns: Dictionary = main.skill_cooldowns.duplicate(true)
+	var saved_temp_position: Vector2 = temp_enemy.position
+	var saved_splash_position: Vector2 = splash_enemy.position
+	var saved_facing: Vector2 = main.player.facing
+	main.projectiles.clear()
+	main.enemies = [temp_enemy]
+
+	temp_enemy.position = main.player.position + Vector2(main.BASIC_ATTACK_RANGE + 40.0, 0.0)
+	main._auto_attack()
+	_check(main.projectiles.is_empty(), "基础符箓不会攻击 420 世界像素以外的敌人")
+	temp_enemy.position = main.player.position + Vector2(main.BASIC_ATTACK_RANGE - 40.0, 0.0)
+	main._auto_attack()
+	_check(main.projectiles.size() == 1, "基础符箓仍可攻击有限射程内的敌人")
+	if not main.projectiles.is_empty():
+		_check(is_equal_approx(main.projectiles[0].max_travel_distance, main.BASIC_PROJECTILE_MAX_RANGE), "基础符箓弹体具有独立最大飞行距离")
+	for projectile in main.projectiles:
+		projectile.queue_free()
+	main.projectiles.clear()
+
+	main.skills.clear()
+	main.skills["fire_talisman"] = {"level": 1, "branch": "", "evolved": ""}
+	main.skill_cooldowns.clear()
+	temp_enemy.position = main.player.position + Vector2(main.AUTO_SKILL_RANGE + 40.0, 0.0)
+	main._tick_combat_skills(0.016)
+	_check(main.projectiles.is_empty(), "自动技能不会索敌 460 世界像素以外的敌人")
+	main._cast_auto_skill("fire_talisman", temp_enemy)
+	_check(main.projectiles.is_empty(), "直接调用技能也不能绕过索敌距离限制")
+	temp_enemy.position = main.player.position + Vector2(main.AUTO_SKILL_RANGE - 40.0, 0.0)
+	main._cast_auto_skill("fire_talisman", temp_enemy)
+	_check(main.projectiles.size() == 1, "自动技能仍可攻击有限射程内的敌人")
+	if not main.projectiles.is_empty():
+		_check(is_equal_approx(main.projectiles[0].max_travel_distance, main.AUTO_SKILL_PROJECTILE_MAX_RANGE), "技能弹体具有独立最大飞行距离")
+	for projectile in main.projectiles:
+		projectile.queue_free()
+	main.projectiles.clear()
+
+	main.enemies = [temp_enemy, splash_enemy]
+	temp_enemy.position = main.player.position + Vector2(420.0, 0.0)
+	splash_enemy.position = main.player.position + Vector2(main.MAX_CHAIN_DISTANCE_FROM_PLAYER + 40.0, 0.0)
+	_check(main._find_nearest_chain_target(temp_enemy.position, 200.0, [temp_enemy]) == null, "雷电/剑气/追击的二次连锁不会越过玩家最大战斗距离")
+
+	main.enemies = saved_enemies
+	main.projectiles = saved_projectiles
+	main.skills = saved_skills
+	main.skill_cooldowns = saved_cooldowns
+	temp_enemy.position = saved_temp_position
+	splash_enemy.position = saved_splash_position
+	main.player.facing = saved_facing
+	main.player.queue_redraw()
+
+
+func _test_combat_and_progression(main: Variant) -> void:
+	var player: Variant = main.player
+	var target: Variant = main.enemies[0]
+	target.position = player.position + Vector2(100.0, 0.0)
+	target.hp = target.max_hp
+
+	main._auto_attack()
+	_check(main.projectiles.size() == 1, "基础符箓会自动锁定射程内敌人")
+	if not main.projectiles.is_empty():
+		var projectile: Variant = main.projectiles[0]
+		projectile.speed = 10000.0
+		main._tick_projectiles(0.1)
+		_check(target.hp < target.max_hp, "符箓命中后正确造成伤害")
+	else:
+		_check(false, "符箓命中后正确造成伤害（未生成投射物）")
+
+	target.hp = target.max_hp
+	target.position = player.position + Vector2(100.0, 0.0)
+	main.active_skill_cooldown = 0.0
+	main.cast_active_skill()
+	_check(target.hp < target.max_hp, "镇尸诀对范围内敌人造成伤害")
+	_check(main.active_skill_cooldown > 0.0, "镇尸诀施放后进入冷却")
+	_check(main.active_skill_effect_time > 0.0, "镇尸诀施放后触发范围视觉反馈")
+
+	player.hp = 100.0
+	player.invuln_time = 0.0
+	target.position = player.position + Vector2(1.0, 0.0)
+	target.move_speed = 0.0
+	main.enemies.clear()
+	main.enemies.append(target)
+	var hp_before_contact: float = player.hp
+	main._tick_enemies(0.016)
+	_check(player.hp < hp_before_contact, "敌人接触玩家时实际造成伤害")
+	_check(player.invuln_time > 0.0, "接触伤害触发受击无敌窗口")
+
+	var kills_before: int = main.kills
+	target.hp = 0.0
+	main._remove_dead_enemies()
+	_check(main.kills == kills_before + 1, "普通敌人死亡后击杀数增加")
+	_check(main.xp_orbs.size() == 1, "普通敌人死亡后掉落灵气球")
+
+	player.xp = 0
+	player.xp_to_next = 100
+	main._tick_xp_orbs(0.016)
+	var expected_xp := 1 if target.kind == "walker" else (2 if target.kind == "jumper" else 3)
+	_check(player.xp == expected_xp and main.xp_orbs.is_empty(), "不同敌人按威胁等级提供对应经验")
+
+	player.hp = 50.0
+	main.heal_charges = 2
+	main.use_heal()
+	_check(is_equal_approx(player.hp, 80.0), "治疗恢复最大生命的 30%")
+	_check(main.heal_charges == 1, "治疗消耗一次库存")
+
+	player.xp = player.xp_to_next
+	main.state = "playing"
+	main._maybe_level_up()
+	_check(main.state == "level_up" and main.level_cards.size() == 3, "经验达到阈值后进入三选一升级")
+	if main.state == "level_up":
+		main.level_cards.clear()
+		main.level_cards.append({"id": "acquire_fire_talisman", "kind": "skill_acquire", "skill_id": "fire_talisman", "name": "火符", "desc": "测试技能"})
+		main._select_upgrade(0)
+		_check(main.skills.has("fire_talisman"), "选择正式技能后写入局内技能构筑")
+		_check(main.state == "playing", "选择升级后恢复战斗")
+
+	var pause_event := InputEventKey.new()
+	pause_event.pressed = true
+	pause_event.keycode = KEY_ESCAPE
+	main._input(pause_event)
+	_check(main.state == "paused", "Esc 可暂停游戏")
+	main._input(pause_event)
+	_check(main.state == "playing", "再次按 Esc 可继续游戏")
+
+	main.elapsed_seconds = 479.99
+	main.boss_spawned = false
+	main._process(0.02)
+	_check(main.get_boss() != null, "达到约 8 分钟后生成尸王")
+	_check(main.state == "playing", "Boss 出场后游戏仍处于战斗状态")
+	var boss_objective: Dictionary = main.hud.objective_data()
+	_check(boss_objective.get("title", "").contains("击败尸王"), "尸王出现后当前目标切换为击败尸王")
+	var boss: Variant = main.get_boss()
+	boss.position = player.position + Vector2(250.0, 0.0)
+	var nearby_mob: Variant = ENEMY_SCRIPT.new()
+	nearby_mob.setup("walker")
+	nearby_mob.position = player.position + Vector2(80.0, 0.0)
+	main.add_child(nearby_mob)
+	main.enemies.append(nearby_mob)
+	_check(main._find_combat_target(player.position, 620.0) == boss, "尸王进入攻击范围后优先成为自动攻击目标")
+
+	# Boss targeting remains, but a projectile must stop at the first enemy on its path.
+	var saved_enemy_refs: Array = []
+	var saved_enemy_positions: Array[Vector2] = []
+	for enemy in main.enemies:
+		if enemy == boss or enemy == nearby_mob:
+			continue
+		saved_enemy_refs.append(enemy)
+		saved_enemy_positions.append(enemy.position)
+		enemy.position = player.position + Vector2(0.0, 500.0 + float(saved_enemy_positions.size()) * 70.0)
+	for old_projectile in main.projectiles:
+		old_projectile.queue_free()
+	main.projectiles.clear()
+	boss.hp = boss.max_hp
+	nearby_mob.hp = nearby_mob.max_hp
+	var boss_hp_before_blocked_shot: float = boss.hp
+	var mob_hp_before_blocked_shot: float = nearby_mob.hp
+	main._auto_attack()
+	_check(main.projectiles.size() == 1 and main.projectiles[0].target == boss, "尸王仍可作为基础攻击的优先锁定目标")
+	if not main.projectiles.is_empty():
+		main.projectiles[0].speed = 10000.0
+		main._tick_projectiles(0.1)
+	_check(nearby_mob.hp < mob_hp_before_blocked_shot, "尸王前方的小怪会优先承受弹道伤害")
+	_check(is_equal_approx(boss.hp, boss_hp_before_blocked_shot), "弹道命中挡路小怪时不会同时伤害尸王")
+	_check(main.projectiles.is_empty(), "弹道命中第一个碰撞目标后销毁")
+	for i in range(saved_enemy_refs.size()):
+		saved_enemy_refs[i].position = saved_enemy_positions[i]
+
+	main.enemies.erase(nearby_mob)
+	nearby_mob.queue_free()
+	boss.hp = 0.0
+	main._remove_dead_enemies()
+	_check(main.state == "victory", "尸王死亡后进入胜利结算")
+	var victory_objective: Dictionary = main.hud.objective_data()
+	_check(victory_objective.get("title", "").contains("任务完成"), "胜利后任务提示切换为已完成")
+	for i in range(100):
+		main._spawn_skill_effect("fire", Vector2.ZERO, 22.0, 0.2)
+	_check(main.skill_effects.size() <= 80, "密集战斗的短时特效数量保持有界")
+	main.skill_effects.clear()
+
+
+func _check(condition: bool, description: String) -> void:
+	if condition:
+		passed += 1
+		print("PASS: " + description)
+	else:
+		failed += 1
+		push_error("FAIL: " + description)
