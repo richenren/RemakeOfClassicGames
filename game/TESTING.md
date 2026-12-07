@@ -467,3 +467,4 @@ GitHub Actions 工作流：`.github/workflows/godot-prototype-tests.yml`
 ### 净化法坛面板、回春丹与红色整数伤害
 - Godot 4.7.2 本地2036项通过、0失败（新增13项）；伤害/生命统一10倍显示而实际结算保持原值；丹瓶满库存及空位状态、触屏热区、整数伤害和红色字体大小专项检查。
 - CI新增 `feedback-refine/` 4张视口，保留既有全套。见 [45号实施记录](../docs/45-净化法坛面板回春丹与整数伤害反馈.md)。
+- Godot 4.5.1 [CI 47790405570](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47790405570) 全部通过，四张新增实际视口人工核对。[整数伤害与净化面板](../docs/previews/combat-feedback-refined-render.jpg)、[回春丹三状态](../docs/previews/purification-potion-refined-render.jpg)。
