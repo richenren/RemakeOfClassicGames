@@ -493,3 +493,4 @@ GitHub Actions 工作流：`.github/workflows/godot-prototype-tests.yml`
 ### 方案 C 还原度复修
 - 本地Godot 4.7.2：2174项通过、0失败；新增50项法坛开放式布局断言。升级卡、战斗、奥义、输入与净化机制不变。
 - CI `clock-hud/` 从3张增加到4张，新增与反馈对应的00:16开局升级卡实际视口；原三张保留。见[47号文档复修记录](../docs/47-古铜刻漏战斗HUD与奥义布局.md)。
+- Godot 4.5.1 [CI 47800263261](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47800263261) 全部通过；已人工复核[开局升级](../docs/previews/scheme-c-early-choice-render.jpg)、[净化中](../docs/previews/scheme-c-altar-active-render.jpg)、[离坛衰减](../docs/previews/scheme-c-altar-decay-render.jpg)实际视口。

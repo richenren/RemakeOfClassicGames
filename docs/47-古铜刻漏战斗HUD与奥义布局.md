@@ -29,3 +29,4 @@
 - 右上目标字22px，横线及独立朱砂小印；原血书放大到150px宽，数字34px，保持原图及亮红警告；击杀标题20px、常态数字47px、斜向朱砂笔划。状态变化仍沿用原任务逻辑，长文本适配。计时、底部技能与升级卡、奥义未来预留规则不变。
 - 最后一张真实视口夹具复现用户反馈：00:16、Lv2、6击杀、首次升级三选一、法坛未开放；不得只用活动法坛截图验收。回滚点为本轮之前 `074a1e8`。
 - 本地回归2174项通过、0失败（新增50项，法坛各部件在五种视口布局内且不互相遮挡），保留历史所有测试。
+- Godot 4.5.1 [CI 47800263261](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47800263261) 导入、2174项回归、启动、Mesa真实视口及上传全部通过。人工复核开放法坛排版、空进度、活动60%玉绿进度、离坛58%暖赭衰减、朱砂小印及血书/斩邪字号，未见遮挡。真实渲染：[开局升级](previews/scheme-c-early-choice-render.jpg)、[法坛净化中](previews/scheme-c-altar-active-render.jpg)、[离坛衰减](previews/scheme-c-altar-decay-render.jpg)。
