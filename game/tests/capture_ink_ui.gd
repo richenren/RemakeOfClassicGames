@@ -61,6 +61,7 @@ func _capture() -> void:
 	await _capture_manor()
 	await _capture_refinements()
 	await _capture_lingfu_cards()
+	await _capture_supplement_and_depth()
 	await _capture_kill_pulse()
 	await _capture_health_pulse()
 	main.kills = 126
@@ -304,8 +305,10 @@ func _capture_blink() -> void:
 	for i in range(3):
 		if i == 1:
 			p.try_blink(Vector2.RIGHT)
+			p.tick(p.BLINK_MOVE_DURATION*0.5)
 			main.gameplay_camera.global_position = p.global_position
 		elif i == 2:
+			p.tick(p.BLINK_MOVE_DURATION*0.5)
 			p.blink_trail_time = 0.0
 			p.blink_cooldown = 2.8
 		p.queue_redraw()
@@ -321,10 +324,125 @@ func _capture_blink() -> void:
 	p.facing = original_facing
 	p.blink_cooldown = 0.0
 	p.blink_trail_time = 0.0
+	p.blink_elapsed = p.BLINK_MOVE_DURATION
 	p.invuln_time = original_invuln
+	# Fixed inspection camera: real intermediate player positions, one sample every 20ms.
+	p.try_blink(Vector2.RIGHT)
+	main.gameplay_camera.global_position=original
+	main.gameplay_camera.force_update_scroll()
+	for i in range(14):
+		if i>0:
+			p.tick(0.02)
+		p.queue_redraw()
+		main.hud.queue_redraw()
+		await process_frame
+		await RenderingServer.frame_post_draw
+		if root.get_texture().get_image().save_jpg(folder.path_join("motion-%02d.jpg"%i),0.91)!=OK:
+			push_error("Failed to capture moving blink")
+			quit(1)
+	p.position=original
+	p.facing=original_facing
+	p.blink_cooldown=0.0
+	p.blink_trail_time=0.0
+	p.blink_elapsed=p.BLINK_MOVE_DURATION
+	p.invuln_time=original_invuln
 	main.gameplay_camera.global_position = p.global_position
 	p.queue_redraw()
 	print("Saved 3 blink viewport states")
+
+
+func _capture_supplement_and_depth() -> void:
+	var folder:=out_dir.path_join("supplement-depth")
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder))!=OK:
+		quit(1)
+		return
+	var saved_cards: Array[Dictionary]=main.level_cards.duplicate(true)
+	var state: String=main.state
+	var original_pos: Vector2=main.player.position
+	var original_camera: Vector2=main.gameplay_camera.position
+	var saved_skills: Dictionary=main.skills.duplicate(true)
+	var saved_artifacts: Dictionary=main.artifacts.duplicate(true)
+	var saved_cultivation: Dictionary=main.element_cultivation_levels.duplicate(true)
+	var saved_fields: Array[Dictionary]=main.fire_zones.duplicate(true)
+	var saved_effects: Array[Dictionary]=main.skill_effects.duplicate(true)
+	var saved_wood: Array[Dictionary]=main.wood_vines.duplicate(true)
+	var boss=main.get_boss()
+	var was_spawned: bool=main.boss_spawned
+	var saved_elapsed: float=main.elapsed_seconds
+	if boss!=null:
+		main.enemies.erase(boss)
+		boss.hide()
+	main.boss_spawned=false
+	main.elapsed_seconds=132.0
+	main.state="level_up"
+	var ids:=["metal","wood","water","fire","earth","thunder"]
+	for row in range(2):
+		for group in range(2):
+			var cards: Array[Dictionary]=[]
+			for c in range(3):
+				var id: String=ids[group*3+c]
+				cards.append(main._artifact_card(main.ELEMENT_DEFS[id]["artifact_id"],"artifact_acquire") if row==0 else main._element_cultivation_card(id))
+			main.level_cards.assign(cards)
+			await _shot("supplement-depth/icons-%d-%d"%[row,group])
+	main.artifacts={"sword_manual":{"level":1},"talisman_scroll":{"level":1},"thunder_seal":{"level":1}}
+	for id in ids:
+		main.element_cultivation_levels[id]=1
+	main.state="paused"
+	await _shot("supplement-depth/ledger")
+	main.state="playing"
+	main.player.position=Vector2(1200,540)*main.manor.SCALE
+	main.player.z_index=main.manor.depth(main.player.position.y+30)
+	main.gameplay_camera.position=main.player.position
+	main.gameplay_camera.force_update_scroll()
+	main.fire_zones.clear()
+	main.skill_effects.clear()
+	main.wood_vines.clear()
+	var c: Vector2=Vector2(1270,521)*main.manor.SCALE
+	main._spawn_fire_zone(c,5,true)
+	main.fire_zones[0]["time"]=2.7
+	main.area_depth_vfx_layer.sync()
+	main.queue_redraw()
+	await _shot("supplement-depth/fire-edge")
+	main.fire_zones.clear()
+	main.skill_effects.clear()
+	main._spawn_skill_effect("ice_field",c,110,2)
+	main.skill_effects[0]["time"]=1.4
+	main._queue_element_vfx_redraw()
+	main.area_depth_vfx_layer.sync()
+	await _shot("supplement-depth/water-edge")
+	main.skill_effects.clear()
+	main._spawn_skill_effect("earth_seal",c,120,0.75)
+	main.skill_effects[0]["time"]=0.35
+	main._queue_element_vfx_redraw()
+	main.area_depth_vfx_layer.sync()
+	await _shot("supplement-depth/earth-edge")
+	main.skill_effects.clear()
+	main.wood_vines.assign([{"age":0.4,"fade":0.0,"foot":c+Vector2(0,30),"size":Vector2(52,75),"evolved":true,"hit":true,"grow":0.3,"bound":1.0,"seed":0}])
+	main._queue_wood_redraw()
+	main._queue_element_vfx_redraw()
+	main.area_depth_vfx_layer.sync()
+	await _shot("supplement-depth/wood-edge")
+	main.player.position=original_pos
+	main.player.z_index=main.manor.depth(original_pos.y+30)
+	main.gameplay_camera.position=original_camera
+	main.gameplay_camera.force_update_scroll()
+	main.skills=saved_skills
+	main.artifacts=saved_artifacts
+	main.element_cultivation_levels=saved_cultivation
+	main.level_cards=saved_cards
+	main.fire_zones=saved_fields
+	main.skill_effects=saved_effects
+	main.wood_vines=saved_wood
+	main._queue_element_vfx_redraw()
+	main._queue_wood_redraw()
+	main.area_depth_vfx_layer.sync()
+	main.state=state
+	main.elapsed_seconds=saved_elapsed
+	main.boss_spawned=was_spawned
+	if boss!=null:
+		main.enemies.append(boss)
+		boss.show()
+	print("Saved 9 supplement and depth viewport captures")
 
 
 func _capture_kill_pulse() -> void:

@@ -27,7 +27,15 @@ const COLS := 60
 const ROWS := 40
 const DIRS := [Vector2i(-1,0),Vector2i(1,0),Vector2i(0,-1),Vector2i(0,1)]
 const NAV_RADIUS := 39.0
+const GROUND_MASK_SHADER = preload("res://shaders/world_ground_mask.gdshader")
+const PROP_OCCLUSION_SHADER = preload("res://shaders/manor_prop_occlusion.gdshader")
+const MASK_SCALE := 4
 var footprints: Array[Rect2] = []
+var walkable_mask: ImageTexture
+var prop_material: ShaderMaterial
+var ground_mask_material: ShaderMaterial
+var elevated_mask_material: ShaderMaterial
+
 var sprites: Array[Sprite2D] = []
 var blocked := PackedByteArray()
 var flow := PackedInt32Array()
@@ -53,6 +61,40 @@ func _ready() -> void:
 		for r: Rect2 in piece["footprints"]:
 			footprints.append(Rect2(r.position*SCALE,r.size*SCALE))
 	_build_grid()
+	_build_visual_mask()
+
+
+func _build_visual_mask() -> void:
+	var image := Image.create(int(WORLD_SIZE.x)/MASK_SCALE,int(WORLD_SIZE.y)/MASK_SCALE,false,Image.FORMAT_L8)
+	image.fill(Color.WHITE)
+	for footprint in footprints:
+		var start := Vector2i((footprint.position/MASK_SCALE).floor())
+		var stop := Vector2i((footprint.end/MASK_SCALE).ceil())
+		image.fill_rect(Rect2i(start,stop-start),Color.BLACK)
+	walkable_mask = ImageTexture.create_from_image(image)
+	ground_mask_material = ShaderMaterial.new()
+	ground_mask_material.shader = GROUND_MASK_SHADER
+	ground_mask_material.set_shader_parameter("walkable_mask",walkable_mask)
+	elevated_mask_material = ground_mask_material.duplicate() as ShaderMaterial
+	elevated_mask_material.set_shader_parameter("foot_offset",12.0)
+	prop_material = ShaderMaterial.new()
+	prop_material.shader = PROP_OCCLUSION_SHADER
+	prop_material.set_shader_parameter("walkable_mask",walkable_mask)
+	sync_skill_occlusion(PackedVector3Array())
+	for sprite in sprites:
+		sprite.material = prop_material
+
+
+func sync_skill_occlusion(fields: PackedVector3Array) -> void:
+	if prop_material == null:
+		return
+	var count := mini(fields.size(),16)
+	var padded := PackedVector3Array()
+	padded.resize(16)
+	for i in range(count):
+		padded[i] = fields[i]
+	prop_material.set_shader_parameter("fields",padded)
+	prop_material.set_shader_parameter("field_count",count)
 
 
 func _draw() -> void:

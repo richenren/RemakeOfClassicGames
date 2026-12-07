@@ -51,6 +51,7 @@ func _run_tests() -> void:
 	await _test_boss_runtime()
 	await _test_blink_runtime()
 	await _test_manor_runtime()
+	await _test_area_depth_runtime()
 
 	main.queue_free()
 	await process_frame
@@ -100,7 +101,9 @@ func _test_manor_runtime() -> void:
 	_check(p.position.x<=coffin_stop.x+1.0 and map.is_free(p.position,13.0),"人物低帧率移动无法进入东侧棺材")
 	p.position=coffin_start
 	p.blink_cooldown=0.0
-	_check(main.cast_blink() and p.position.x<=coffin_stop.x+1.0 and map.is_free(p.position,13.0),"人物闪身无法穿过东侧斜棺")
+	_check(main.cast_blink() and p.position==coffin_start,"闪身首先锁定方向与路径")
+	p.tick(p.BLINK_MOVE_DURATION)
+	_check(p.position.x<=coffin_stop.x+1.0 and map.is_free(p.position,13.0),"人物闪身无法穿过东侧斜棺")
 	_check(map.is_free(Vector2(1280,535)*map.SCALE,39.0),"东侧净化任务预留位置仍具备通行空间")
 	var start := Vector2(1200,580)
 	var wall := Vector2(1200,250)
@@ -116,7 +119,9 @@ func _test_manor_runtime() -> void:
 	_check(p.position.y>=stopped.y-1.0 and map.is_free(p.position,13.0),"低帧率玩家正常走动不穿墙")
 	p.position=start
 	p.blink_cooldown=0
-	_check(main.cast_blink() and p.position.y>=stopped.y-1.0 and p.position.distance_to(start)<p.BLINK_DISTANCE,"闪身被建筑截断、仍可短距突围")
+	_check(main.cast_blink(),"合法短距闪身成功启动")
+	p.tick(p.BLINK_MOVE_DURATION)
+	_check(p.position.y>=stopped.y-1.0 and p.position.distance_to(start)<p.BLINK_DISTANCE,"闪身被建筑截断、仍可短距突围")
 	_check(p.blink_to==p.position,"闪身残影终点与碰撞一致")
 	p.position=stopped
 	p.blink_cooldown=0
@@ -152,6 +157,41 @@ func _test_manor_runtime() -> void:
 	await process_frame
 
 
+func _test_area_depth_runtime() -> void:
+	var main: Variant=MAIN_SCENE.instantiate()
+	root.add_child(main)
+	main.set_process(false)
+	var map: Variant=main.manor
+	var mask: Image=map.walkable_mask.get_image()
+	var blocked: Vector2=Vector2(1270,466)*map.SCALE
+	var open: Vector2=Vector2(1280,535)*map.SCALE
+	_check(mask.get_size()==Vector2i(600,400) and mask.get_pixelv(Vector2i(blocked/4)).r<0.05 and mask.get_pixelv(Vector2i(open/4)).r>0.95,"地表遮罩与真实建筑基脚一致")
+	var layers: Variant=main.area_depth_vfx_layer
+	main._spawn_fire_zone(open,5,true)
+	layers.sync()
+	_check(layers.used==16 and layers.slots[0].material==map.elevated_mask_material,"进阶火海原画及金色火浪各8条深度切片")
+	_check(layers.slots[0].z_index<layers.slots[7].z_index,"火焰切片按地面深度从后至前排序")
+	_check(layers.slots[0].region_rect.size.y==32 and layers.slots[0].region_rect.end.y==layers.slots[1].region_rect.position.y,"火焰切片源区域连续不缺失")
+	_check(int(map.prop_material.get_shader_parameter("field_count"))>=1,"屋檐局部淡化仅跟随有效技能区域")
+	var slots_count: int=layers.slots.size()
+	layers.sync()
+	_check(layers.slots.size()==slots_count,"持续特效复用精灵而非每帧新建")
+	main.fire_zones.clear()
+	main.skill_effects.clear()
+	main._spawn_skill_effect("earth_spike",open,100,0.5)
+	layers.sync()
+	_check(layers.used>0 and layers.used<=5 and layers.slots[0].z_index>=20,"岩刺簇按独立脚底排序，实体内根点不绘制")
+	main.skill_effects.clear()
+	main.wood_vines.assign([{"age":0.4,"fade":0.0,"foot":open+Vector2(0,30),"size":Vector2(52,75),"evolved":true,"hit":true}])
+	layers.sync()
+	_check(layers.used==2 and layers.slots[0].z_index<map.depth(open.y+30) and layers.slots[1].z_index>map.depth(open.y+30),"木系枝条分别在目标脚底前后排序")
+	main.wood_vines.clear()
+	layers.sync()
+	_check(layers.used==0 and not layers.slots[0].visible and int(map.prop_material.get_shader_parameter("field_count"))==0,"技能结束后隐藏池化切片并恢复建筑不透明")
+	main.queue_free()
+	await process_frame
+
+
 func _test_blink_runtime() -> void:
 	var main: Variant = MAIN_SCENE.instantiate()
 	root.add_child(main)
@@ -164,8 +204,8 @@ func _test_blink_runtime() -> void:
 	var active_cd: float = main.active_skill_cooldown
 	var heal: int = main.heal_charges
 	_check(main.cast_blink(), "闪身开局即可以使用")
-	_check(p.position.is_equal_approx(start+Vector2(1,-1).normalized()*150),"斜向闪身归一化为150px")
-	_check(p.blink_from==start and p.blink_to==p.position and p.blink_texture!=null and p.blink_trail_time>0,"残影锁定实际闪身起止点")
+	_check(p.position==start and p.blink_to.is_equal_approx(start+Vector2(1,-1).normalized()*150),"斜向闪身锁定150px目标而不瞬移")
+	_check(p.blink_from==start and p.blink_to!=p.position and p.blink_texture!=null and p.blink_trail_time>0,"残影锁定实际闪身起止点")
 	_check(is_equal_approx(p.blink_cooldown,p.BLINK_COOLDOWN) and is_equal_approx(p.invuln_time,p.BLINK_INVULN),"独立4秒冷却和0.20秒无敌")
 	_check(main.active_skill_cooldown==active_cd and main.heal_charges==heal and main.skills.is_empty(),"不占法术槽或消耗主动技能及治疗")
 	var hp: float = p.hp
@@ -173,8 +213,13 @@ func _test_blink_runtime() -> void:
 	_check(p.hp==hp,"闪身无敌复用现有伤害保护")
 	var end: Vector2 = p.position
 	_check(not main.cast_blink() and p.position==end,"冷却内连续按键不重复位移")
+	p.mobile_move = Vector2.LEFT
+	p.tick(0.09)
+	_check(p.position.distance_to(start)>65 and p.position.distance_to(start)<85 and p.position.distance_to(p.blink_to)>60,"闪身中段真实移动至约半程，不受方向输入干扰")
 	p.mobile_move = Vector2.ZERO
-	p.tick(0.21)
+	p.tick(0.09)
+	_check(p.position.is_equal_approx(p.blink_to),"连续位移在0.18秒抵达锁定终点")
+	p.tick(0.03)
 	_check(p.invuln_time==0.0 and p.blink_cooldown>0,"无敌先于冷却结束")
 	p.take_damage(10)
 	_check(p.hp==hp-10,"无敌结束后恢复受伤")
@@ -183,8 +228,9 @@ func _test_blink_runtime() -> void:
 	p.position = Vector2(PLAYER_SCRIPT.WORLD_MAX.x-20,900)
 	p.facing = Vector2.RIGHT
 	p.invuln_time = 0.6
-	_check(main.cast_blink() and p.position.x==PLAYER_SCRIPT.WORLD_MAX.x,"静止按朝向闪身，场界截断")
+	_check(main.cast_blink() and p.blink_to.x==PLAYER_SCRIPT.WORLD_MAX.x,"静止按朝向闪身，场界截断")
 	_check(p.invuln_time==0.6,"闪身不会缩短已有受击无敌")
+	p.tick(p.BLINK_MOVE_DURATION)
 	p.blink_cooldown = 0
 	p.invuln_time = 0
 	_check(not main.cast_blink() and p.blink_cooldown==0 and p.invuln_time==0,"朝场界无有效位移不消耗冷却或获得无敌")
@@ -202,7 +248,8 @@ func _test_blink_runtime() -> void:
 	key.keycode = KEY_SHIFT
 	key.pressed = true
 	main._input(key)
-	_check(p.position==start+Vector2.LEFT*150 and p.blink_cooldown>0,"Shift触发独立闪身")
+	_check(p.position==start and p.blink_to==start+Vector2.LEFT*150 and p.blink_cooldown>0,"Shift触发独立闪身")
+	p.tick(p.BLINK_MOVE_DURATION)
 	p.blink_cooldown=0
 	key.echo=true
 	main._input(key)
@@ -218,7 +265,8 @@ func _test_blink_runtime() -> void:
 	mouse.pressed = true
 	p.position = start
 	main._input(mouse)
-	_check(p.position==start+Vector2.LEFT*150 and p.blink_cooldown>0,"鼠标点击闪身")
+	_check(p.position==start and p.blink_to==start+Vector2.LEFT*150 and p.blink_cooldown>0,"鼠标点击闪身")
+	p.tick(p.BLINK_MOVE_DURATION)
 	p.blink_cooldown=0
 	p.position=start
 	var press := InputEventScreenTouch.new()
@@ -229,7 +277,8 @@ func _test_blink_runtime() -> void:
 	_check(p.position==start and hud.pressed_touch_index==42,"触屏按下不提前位移")
 	press.pressed=false
 	main._handle_screen_touch(press)
-	_check(p.position==start+Vector2.LEFT*150 and p.blink_cooldown>0,"触屏短按释放")
+	_check(p.position==start and p.blink_to==start+Vector2.LEFT*150 and p.blink_cooldown>0,"触屏短按释放")
+	p.tick(p.BLINK_MOVE_DURATION)
 	p.blink_cooldown=0
 	p.position=start
 	press.pressed=true
@@ -841,18 +890,31 @@ func _test_upgrade_rerolls(main: Variant) -> void:
 	main.skills["fire_talisman"] = {"level": 3, "branch": "flame", "evolved": ""}
 	main.player.level = 6
 	main.state = "playing"
-	main._open_upgrade_choices()
-	var has_commit := false
-	for card in main.level_cards:
-		if str(card.get("name", "")).begins_with("立道突破"):
-			has_commit = true
-	_check(has_commit, "Lv6升级首轮出现必要主修突破")
-	main._reroll_level_cards()
-	var retained_commit := false
-	for card in main.level_cards:
-		if str(card.get("name", "")).begins_with("立道突破"):
-			retained_commit = true
-	_check(retained_commit, "Lv6普通候选刷新仍保留必要的主修突破")
+	# A single Lv3 skill used to force the only preferred upgrade despite
+	# random weighting. Explicit offer gating must remove that guarantee.
+	var single_offered:=0
+	for i in range(128):
+		seed(i+7300)
+		main._open_upgrade_choices()
+		for card in main.level_cards:
+			if str(card.get("category",""))=="立道突破":
+				single_offered+=1
+	_check(single_offered>=20 and single_offered<=75,"单一Lv3技能在角色Lv6时突破不再必出")
+	# With several legal upgrades, Lv6 is no longer a forced break.
+	main.skills["water_array"]={"level":1,"branch":"","evolved":""}
+	main.skills["thunder_talisman"]={"level":1,"branch":"","evolved":""}
+	var offered:=0
+	for i in range(128):
+		seed(i+8100)
+		main._open_upgrade_choices()
+		for card in main.level_cards:
+			if str(card.get("category",""))=="立道突破":
+				offered+=1
+	_check(offered>0 and offered<128,"Lv6突破在合法候选池随机出现和缺席")
+	print("Lv6 seeded offer samples: single=%d/128, mixed=%d/128"%[single_offered,offered])
+	_check(main._collect_primary_breakthrough_candidates().size()==1,"Lv6合法突破仍持续保留资格")
+	var before: String=main._level_card_set_signature(main.level_cards)
+	_check(main._reroll_level_cards() and main._level_card_set_signature(main.level_cards)!=before,"Lv6刷新仍能随机更新候选")
 	# Restore the state expected by later build and combat tests.
 	main.skills.clear()
 	main.artifacts.clear()
@@ -951,14 +1013,19 @@ func _test_skill_build_system(main: Variant) -> void:
 	main.state = "playing"
 
 	main.player.level = 6
-	main._open_upgrade_choices()
 	var breakthrough_index := -1
-	for i in range(main.level_cards.size()):
-		var card: Dictionary = main.level_cards[i]
-		if str(card.get("kind", "")) == "skill_level" and str(card.get("skill_id", "")) == "water_array" and str(card.get("name", "")).begins_with("立道突破"):
-			breakthrough_index = i
-	_check(breakthrough_index >= 0, "角色达到 Lv6 后保证出现明确的立道突破卡")
-	if breakthrough_index >= 0:
+	for trial in range(128):
+		seed(6000+trial)
+		main._open_upgrade_choices()
+		for i in range(main.level_cards.size()):
+			var card: Dictionary=main.level_cards[i]
+			if str(card.get("kind",""))=="skill_level" and str(card.get("skill_id",""))=="water_array" and str(card.get("category",""))=="立道突破":
+				breakthrough_index=i
+				break
+		if breakthrough_index>=0:
+			break
+	_check(breakthrough_index>=0,"角色达到Lv6后可随机获得明确立道突破卡")
+	if breakthrough_index>=0:
 		main._select_upgrade(breakthrough_index)
 	_check(main.primary_element == "water" and int(main.skills["water_array"]["level"]) == 4, "确认突破后锁定水系主修并将技能升至 Lv4")
 	_check(main._skill_level_cap("water_array") == 5 and main._skill_level_cap("fire_talisman") == 3, "主修可升 Lv5，兼修最高 Lv3")
@@ -1261,6 +1328,8 @@ func _test_responsive_layout() -> void:
 		_check(objective.encloses(label_rect) and objective.encloses(digit_rect) and label_rect.end.x<digit_rect.position.x,"血色倒计时放大且标签与数字不重叠")
 
 	_check(hud._boss_countdown_color(333).r>hud._boss_countdown_color(333).g and hud._boss_countdown_color(60).r>hud._boss_countdown_color(333).r,"尸王倒计时使用血红色且末一分钟加强亮度")
+	var blood_art: Image=hud.BOSS_BLOOD_CALLIGRAPHY.get_image()
+	_check(blood_art.detect_alpha()!=Image.ALPHA_NONE and blood_art.get_size().x>blood_art.get_size().y*2 and blood_art.get_pixel(0,0).a<0.05,"血书尸王现身透明原画无黑底")
 	_check(hud._boss_warning_alpha(30.01,"playing",false)==0.0 and hud._boss_warning_alpha(30.0,"playing",false)==0.0,"仅最后30秒开始平滑红色警报")
 	_check(is_equal_approx(hud._boss_warning_alpha(29.375,"playing",false),0.15),"单次警报峰值可见且限制遮挡")
 	_check(is_equal_approx(hud._boss_warning_alpha(28.125,"playing",false),0.15) and is_zero_approx(hud._boss_warning_alpha(28.75,"playing",false)),"警报按1.25秒规律循环")
@@ -1485,6 +1554,19 @@ func _test_painted_selection_cards() -> void:
 			main.level_cards[0] = evolutions[0]
 			await process_frame
 	_check(unique_regions.size() == 24 and unique_pixels.size() == 24, "24张手绘插画无区域或像素重复")
+	var supplement: Texture2D=hud.ARTIFACT_CULTIVATION_ICON_ATLAS
+	var supplement_pixels: Image=supplement.get_image()
+	var seen: Dictionary={}
+	for col in range(elements.size()):
+		var element: String=elements[col]
+		var definition: Dictionary=main.ELEMENT_DEFS[element]
+		for row in range(2):
+			var id: String=str(definition["artifact_id"]) if row==0 else str(definition["icon"])
+			var region: Rect2=hud._artifact_cultivation_icon_region(id)
+			_check(region==Rect2(col*260+2,row*260+2,256,256),"补充插画独立区域："+id)
+			seen[hash(supplement_pixels.get_region(Rect2i(region)).get_data())]=true
+	_check(seen.size()==12 and supplement.get_size()==Vector2(1560,520),"12张正式补充插画无重复且尺寸正确")
+
 	for icon in ["body_jade", "cold_relic", "sword_manual", "cultivation_metal", "cultivation_wood", "cultivation_water", "cultivation_fire", "cultivation_earth", "cultivation_thunder", "control_art", "vitality", ""]:
 		_check(not hud._skill_selection_art_region(icon).has_area(), "%s 保留既有非技能插画路径" % icon)
 	for view in [Vector2(1280, 720), Vector2(960, 540), Vector2(720, 1280), Vector2(640, 360)]:

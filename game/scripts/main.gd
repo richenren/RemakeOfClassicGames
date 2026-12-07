@@ -16,6 +16,7 @@ const BOSS_COMBAT = preload("res://scripts/boss_combat.gd")
 const BOSS_VFX_SCRIPT = preload("res://scripts/boss_vfx.gd")
 const WOOD_VFX_SCRIPT = preload("res://scripts/wood_vfx.gd")
 const FIRE_FIELD_VFX_SCRIPT = preload("res://scripts/fire_field_vfx.gd")
+const AREA_DEPTH_VFX_SCRIPT = preload("res://scripts/area_depth_vfx.gd")
 
 const WORLD_SIZE := Vector2(2400.0, 1600.0)
 const MAX_ENEMIES := 100
@@ -33,6 +34,7 @@ var earth_ground_vfx_layer: Node2D
 var earth_thunder_hit_vfx_layer: Node2D
 var fire_water_ground_vfx_layer: Node2D
 var fire_water_hit_vfx_layer: Node2D
+var area_depth_vfx_layer: Node2D
 var wood_ground_vfx_layer: Node2D
 var wood_bind_vfx_layer: Node2D
 var wood_vines: Array[Dictionary] = []
@@ -66,6 +68,7 @@ const MAX_ARTIFACT_SLOTS := 3
 # Three shared refreshes per stage, never per level-up popup.
 const REROLLS_PER_STAGE := 3
 const MIN_PRIMARY_BREAKTHROUGH_PLAYER_LEVEL := 6
+const PRIMARY_BREAKTHROUGH_OFFER_CHANCE := 0.45
 
 const AUTO_SKILL_DEFS := {
 	"fire_talisman": {"name": "火符", "desc": "自动索敌投射火符，命中附加灼烧", "upgrade_desc": "火符伤害与灼烧效果提升", "damage": 15.0, "cooldown": 1.65},
@@ -176,6 +179,7 @@ func _ready() -> void:
 	earth_ground_vfx_layer.main_ref = self
 	earth_ground_vfx_layer.ground_layer = true
 	earth_ground_vfx_layer.z_index = 12
+	earth_ground_vfx_layer.material = manor.ground_mask_material
 	add_child(earth_ground_vfx_layer)
 	earth_thunder_hit_vfx_layer = EARTH_THUNDER_VFX_SCRIPT.new()
 	earth_thunder_hit_vfx_layer.name = "EarthThunderHitVFX"
@@ -187,6 +191,7 @@ func _ready() -> void:
 	fire_water_ground_vfx_layer.main_ref = self
 	fire_water_ground_vfx_layer.ground_layer = true
 	fire_water_ground_vfx_layer.z_index = 11
+	fire_water_ground_vfx_layer.material = manor.ground_mask_material
 	add_child(fire_water_ground_vfx_layer)
 	fire_water_hit_vfx_layer = FIRE_WATER_VFX_SCRIPT.new()
 	fire_water_hit_vfx_layer.name = "FireWaterHitVFX"
@@ -209,6 +214,10 @@ func _ready() -> void:
 	boss_ground_vfx_layer.main_ref = self
 	boss_ground_vfx_layer.z_index = 15
 	add_child(boss_ground_vfx_layer)
+	area_depth_vfx_layer = AREA_DEPTH_VFX_SCRIPT.new()
+	area_depth_vfx_layer.main_ref = self
+	area_depth_vfx_layer.name = "AreaDepthVFX"
+	add_child(area_depth_vfx_layer)
 	boss_hit_vfx_layer = BOSS_VFX_SCRIPT.new()
 	boss_hit_vfx_layer.name = "BossHitVFX"
 	boss_hit_vfx_layer.main_ref = self
@@ -268,6 +277,7 @@ func _process(delta: float) -> void:
 		elapsed_seconds += delta
 		active_skill_cooldown = maxf(0.0, active_skill_cooldown - delta)
 		player.tick(delta)
+		gameplay_camera.global_position = player.global_position
 		player.z_index = manor.depth(player.position.y+30.0)
 		manor.update_flow(player.position)
 
@@ -297,6 +307,7 @@ func _process(delta: float) -> void:
 		_remove_dead_enemies()
 		_tick_xp_orbs(delta)
 		_tick_skill_effects(delta)
+		area_depth_vfx_layer.sync()
 
 		if player.hp <= 0.0 and state == "playing":
 			state = "game_over"
@@ -835,17 +846,9 @@ func _open_upgrade_choices() -> void:
 		state = "level_up"
 		return
 
-	# Mainline commitment is deliberately delayed until character Lv6 and then
-	# guaranteed as one clear choice. Earlier levels build skills and branches only.
-	if primary_element.is_empty():
-		var breakthroughs := _collect_primary_breakthrough_candidates()
-		if not breakthroughs.is_empty():
-			breakthroughs.shuffle()
-			level_cards.append(breakthroughs[0])
-			_fill_level_cards(_collect_core_candidates(), _collect_general_candidates(), 3)
-			state = "level_up"
-			return
-	else:
+	# Lv6 is eligibility, not a guaranteed offer. Breakthrough candidates join
+	# the weighted pool with their own rarer weight; original mainline rules stay.
+	if not primary_element.is_empty():
 		# Once a mainline is chosen, guarantee its matching core relic before random relics.
 		var core_artifact_id := str(ELEMENT_DEFS[primary_element]["artifact_id"])
 		if _can_acquire_artifact(core_artifact_id):
@@ -857,6 +860,15 @@ func _open_upgrade_choices() -> void:
 			_append_card_if_new(evolutions[0])
 
 	_fill_level_cards(_collect_core_candidates(), _collect_general_candidates(), 3)
+	# Never strand a fully capped build with an empty popup. Only when there
+	# are no selectable alternatives, offer an eligible breakthrough.
+	if level_cards.is_empty():
+		var remaining_breakthroughs:=_collect_primary_breakthrough_candidates()
+		remaining_breakthroughs.shuffle()
+		for card in remaining_breakthroughs:
+			_append_card_if_new(card)
+			if level_cards.size()>=3:
+				break
 	state = "level_up"
 
 
@@ -935,6 +947,12 @@ func _collect_core_candidates() -> Array[Dictionary]:
 		result.append(card)
 	for card in artifact_candidates:
 		result.append(card)
+	# Independently roll each eligible breakthrough into this offer. Weighting
+	# alone would still guarantee it when the player owns a single Lv3 skill.
+	var breakthroughs := _collect_primary_breakthrough_candidates()
+	for card in breakthroughs:
+		if randf()<PRIMARY_BREAKTHROUGH_OFFER_CHANCE:
+			result.append(card)
 
 	for cultivation_card in _collect_element_cultivation_candidates():
 		result.append(cultivation_card)
@@ -1227,7 +1245,7 @@ func _has_new_skill_acquisition() -> bool:
 func _upgrade_weight(card: Dictionary) -> float:
 	match str(card.get("kind", "")):
 		"skill_level":
-			return 5.0
+			return 2.2 if str(card.get("category",""))=="立道突破" else 5.0
 		"element_cultivation":
 			return 2.6
 		"artifact_level":
@@ -2007,6 +2025,8 @@ func _tick_fire_zones(delta: float) -> void:
 		fire_zones[i] = zone
 	if had_fire_zones or not fire_zones.is_empty():
 		queue_redraw()
+		if is_instance_valid(fire_water_hit_vfx_layer):
+			fire_water_hit_vfx_layer.queue_redraw()
 
 
 func _spawn_fire_zone(center: Vector2, skill_level: int, evolved_burst: bool = false) -> void:
@@ -2145,8 +2165,8 @@ func _ground_effect_cells(_effect_kind: String) -> PackedVector2Array:
 
 
 func _draw_fire_zones() -> void:
-	for zone in fire_zones:
-		FIRE_FIELD_VFX_SCRIPT.draw_zone(self, zone)
+	if is_instance_valid(area_depth_vfx_layer):
+		area_depth_vfx_layer.sync()
 
 
 func cast_blink() -> bool:
@@ -2196,5 +2216,4 @@ func get_boss():
 
 func _draw() -> void:
 	_draw_skill_effects()
-	_draw_fire_zones()
 

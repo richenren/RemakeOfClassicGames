@@ -59,15 +59,7 @@ func _draw() -> void:
 		var foot: Vector2 = vine["foot"]
 		var size: Vector2 = vine["size"]
 		var evolved := bool(vine["evolved"])
-		var weights := visual_weights(age, fade, bool(vine["hit"]))
 		var rect := branch_rect(foot, size, age, fade, evolved)
-		var tint := Color(1.05, 1.11, 0.99, alpha) if evolved else Color(1.0, 1.04, 0.96, alpha)
-		for stage in range(4):
-			if weights[stage] <= 0.001:
-				continue
-			var color := tint
-			color.a *= weights[stage]
-			draw_texture_rect_region(BRANCH_ATLAS, rect, frame_region(stage, ground_layer), color)
 		if ground_layer:
 			continue
 		# Jade motes on the two damage beats; no beam or travelling vine from the caster.

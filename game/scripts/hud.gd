@@ -32,10 +32,16 @@ const HUD_XP_FOOTER_FRAME: Texture2D = preload("res://assets/sprites/hud_referen
 const HUD_PAUSE_FRAME: Texture2D = preload("res://assets/sprites/hud_reference/pause_button.svg")
 
 const INK_FONT: Font = preload("res://assets/sprites/ui_ink/zhenmo_ink_ui.otf")
+const ARTIFACT_CULTIVATION_ICON_ATLAS: Texture2D = preload("res://assets/sprites/ui_ink/artifact_cultivation_icons.webp")
+const ARTIFACT_CULTIVATION_ICON_IDS := [
+	["sword_manual","body_jade","cold_relic","talisman_scroll","formation_manual","thunder_seal"],
+	["cultivation_metal","cultivation_wood","cultivation_water","cultivation_fire","cultivation_earth","cultivation_thunder"]
+]
 const INK_ICONS: Texture2D = preload("res://assets/sprites/ui_ink/general_icons.webp")
 const INK_GRAIN: Texture2D = preload("res://assets/sprites/ui_ink/ink_grain.webp")
 const INK_JADE := Color("#82a99b")
 const INK_RED := Color("#c35d4f")
+const BOSS_BLOOD_CALLIGRAPHY: Texture2D = preload("res://assets/sprites/ui_ink/boss_blood_calligraphy.png")
 const BOSS_WARNING_SECONDS := 30.0
 const BOSS_WARNING_PERIOD := 1.25
 const BOSS_WARNING_MAX_ALPHA := 0.15
@@ -167,7 +173,7 @@ func _reference_hud_layout(view: Vector2, owned_count: int = -1, general_count: 
 		"time":Rect2(view.x*0.5-70*u, edge, 140*u, 36*u),
 		"boss":Rect2(view.x*0.5-245*u, edge+44*u, 490*u, 44*u),
 		"boss_health":Rect2(view.x*0.5-235*u,edge+70*u,470*u,16*u),
-		"objective":Rect2(view.x-edge-244*u, edge, 194*u, 62*u),
+		"objective":Rect2(view.x-edge-280*u, edge, 230*u, 62*u),
 		"pause_center":Vector2(view.x-edge-20*u, edge+20*u),
 		"slots":slots, "slot_cells":cells, "general_cells":passive_cells,
 		"skill_row":Rect2(origin,Vector2(width*row_scale,size*row_scale)),
@@ -437,7 +443,7 @@ func _draw_auto_skill_rail(rect: Rect2, unit: float) -> void:
 		_center_text_outline(level_rect, "Lv%d" % int(data.get("level", 1)), maxi(11, roundi(15.0 * unit)), Color("#fff0c7"), 1)
 
 func _boss_countdown_color(remaining: int) -> Color:
-	return Color("#ff4047") if remaining <= 60 else Color("#f52c38")
+	return Color("#ff1018") if remaining <= 60 else Color("#f50912")
 
 
 # Uses gameplay time, not the UI clock: a pause or card selection never advances the pulse.
@@ -469,9 +475,9 @@ func _draw_boss_arrival_warning(view: Vector2) -> void:
 func _boss_countdown_parts(rect: Rect2, remaining: int, u: float) -> Dictionary:
 	var label := "尸王现身"
 	var digits := "%02d:%02d" % [remaining/60,remaining%60]
-	var label_size := maxi(9,roundi(19*u))
-	var digit_size := maxi(13,roundi(26*u))
-	var label_width := INK_FONT.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,label_size).x
+	var label_size := maxi(12,roundi(34*u))
+	var digit_size := maxi(16,roundi(31*u))
+	var label_width := 112*u
 	var digit_width := INK_FONT.get_string_size(digits,HORIZONTAL_ALIGNMENT_LEFT,-1,digit_size).x
 	var gap := 7*u
 	var start := rect.get_center().x-(label_width+digit_width+gap)*0.5
@@ -486,7 +492,7 @@ func _draw_boss_blood_text(rect: Rect2, value: String, size: int, blood: Color, 
 	var inner := maxi(1,roundi(u))
 	draw_string_outline(INK_FONT,origin,value,HORIZONTAL_ALIGNMENT_LEFT,-1,size,edge,Color("#350608",0.95))
 	draw_string_outline(INK_FONT,origin,value,HORIZONTAL_ALIGNMENT_LEFT,-1,size,inner,blood)
-	draw_string(INK_FONT,origin,value,HORIZONTAL_ALIGNMENT_LEFT,-1,size,blood.lightened(0.12))
+	draw_string(INK_FONT,origin,value,HORIZONTAL_ALIGNMENT_LEFT,-1,size,blood.lightened(0.06))
 
 
 func _draw_reference_hud(view: Vector2) -> void:
@@ -509,7 +515,12 @@ func _draw_reference_hud(view: Vector2) -> void:
 	if str(goal["kind"]) == "survival":
 		var parts := _boss_countdown_parts(detail_rect,int(goal["remaining_seconds"]),u)
 		var blood := _boss_countdown_color(int(goal["remaining_seconds"]))
-		_draw_boss_blood_text(parts["label_rect"],parts["label"],parts["label_size"],blood,u)
+		var label_bounds: Rect2=parts["label_rect"]
+		var label_size := BOSS_BLOOD_CALLIGRAPHY.get_size()
+		var label_scale := minf(label_bounds.size.x/label_size.x,label_bounds.size.y/label_size.y)
+		var ink_rect:=Rect2(label_bounds.get_center()-label_size*label_scale*0.5,label_size*label_scale)
+		draw_texture_rect(BOSS_BLOOD_CALLIGRAPHY,ink_rect.grow(1.3*u),false,Color("#200004",0.92))
+		draw_texture_rect(BOSS_BLOOD_CALLIGRAPHY,ink_rect,false,blood)
 		_draw_boss_blood_text(parts["digit_rect"],parts["digits"],parts["digit_size"],blood,u)
 	else:
 		_center_text(detail_rect,str(goal["detail"]),maxi(8,roundi(12*u)),INK_JADE)
@@ -1865,12 +1876,24 @@ func _skill_selection_accent(icon_id: String, card_id: String) -> Color:
 	return _upgrade_color(card_id)
 
 
+func _artifact_cultivation_icon_region(id: String) -> Rect2:
+	for row in range(ARTIFACT_CULTIVATION_ICON_IDS.size()):
+		var column: int = ARTIFACT_CULTIVATION_ICON_IDS[row].find(id)
+		if column >= 0:
+			return Rect2(Vector2(column,row)*260+Vector2.ONE*2,Vector2.ONE*256)
+	return Rect2()
+
+
 func _draw_skill_card_illustration(art_rect: Rect2, icon_id: String, accent: Color, alpha: float = 1.0) -> void:
 	var image_rect:=art_rect.grow(-1.0)
 	var painted_region:=_skill_selection_art_region(icon_id)
 	var wood_icon:=_wood_icon_for(icon_id)
 	var modulate_art:=Color(1,1,1,alpha)
-	if _ink_icon_region(icon_id).has_area():
+	var supplement := _artifact_cultivation_icon_region(icon_id)
+	if supplement.has_area():
+		var side:=minf(image_rect.size.x,image_rect.size.y)
+		draw_texture_rect_region(ARTIFACT_CULTIVATION_ICON_ATLAS,Rect2(image_rect.get_center()-Vector2.ONE*side*0.5,Vector2.ONE*side),supplement,modulate_art,false,true)
+	elif _ink_icon_region(icon_id).has_area():
 		var side:=minf(image_rect.size.x,image_rect.size.y)
 		draw_texture_rect_region(INK_ICONS,Rect2(image_rect.get_center()-Vector2.ONE*side*0.5,Vector2.ONE*side),_ink_icon_region(icon_id),modulate_art)
 	elif painted_region.has_area():
@@ -1931,6 +1954,15 @@ func _draw_card_art(center: Vector2, icon_id: String, accent: Color, radius: flo
 	draw_circle(Vector2.ZERO, 24.0, Color(0.055, 0.05, 0.042, 0.98))
 	draw_circle(Vector2.ZERO, 20.5, Color(accent.r, accent.g, accent.b, 0.10))
 	draw_arc(Vector2.ZERO, 22.0, 0.0, TAU, 40, Color(accent.r, accent.g, accent.b, 0.92), 1.7)
+	var supplemental := _artifact_cultivation_icon_region(icon_id)
+	var painted := _skill_selection_art_region(icon_id)
+	var general := _ink_icon_region(icon_id)
+	if supplemental.has_area() or painted.has_area() or general.has_area():
+		var source := ARTIFACT_CULTIVATION_ICON_ATLAS if supplemental.has_area() else (SKILL_SELECTION_PAINTED_ATLAS if painted.has_area() else INK_ICONS)
+		var region := supplemental if supplemental.has_area() else (Rect2(painted.get_center()-Vector2.ONE*104,Vector2.ONE*208) if painted.has_area() else general)
+		draw_texture_rect_region(source,Rect2(-20,-20,40,40),region,Color.WHITE,false,true)
+		draw_set_transform(Vector2.ZERO,0.0,Vector2.ONE)
+		return
 	var wood_icon := _wood_icon_for(icon_id)
 	if wood_icon != null:
 		var size := wood_icon.get_size() * minf(42.0 / wood_icon.get_width(), 42.0 / wood_icon.get_height())
@@ -2300,6 +2332,8 @@ func _ink_slot(rect: Rect2, id: String, label: String, evolved: bool, u: float) 
 		else:
 			region = Rect2(region.get_center()-Vector2.ONE*104,Vector2.ONE*208)
 		draw_texture_rect_region(SKILL_SELECTION_PAINTED_ATLAS,art,region,Color.WHITE,false,true)
+	elif _artifact_cultivation_icon_region(id).has_area():
+		draw_texture_rect_region(ARTIFACT_CULTIVATION_ICON_ATLAS,art,_artifact_cultivation_icon_region(id),Color.WHITE,false,true)
 	elif _ink_icon_region(id).has_area():
 		draw_texture_rect_region(INK_ICONS,art,_ink_icon_region(id))
 	elif not id.is_empty():

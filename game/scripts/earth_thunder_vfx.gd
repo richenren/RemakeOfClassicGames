@@ -187,7 +187,7 @@ func _draw() -> void:
 		if ground_layer:
 			var ground := center
 			match kind:
-				"earth_telegraph", "earth_spike", "earth_seal":
+				"earth_telegraph":
 					_earth_ground(kind, ground, radius, progress, str(effect.get("visual_branch", "")))
 				"formation_seal":
 					_atlas(EARTH_WARNING, ground, Vector2.ONE * radius * 1.8, 1.0, 4, 2, Vector2(0.5, 0.5), 0.62 * (1.0 - progress))

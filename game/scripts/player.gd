@@ -49,6 +49,7 @@ const BLINK_DISTANCE := 150.0
 const BLINK_COOLDOWN := 4.0
 const BLINK_INVULN := 0.20
 const BLINK_TRAIL_DURATION := 0.26
+const BLINK_MOVE_DURATION := 0.18
 
 var main_ref: Node
 var manor
@@ -67,6 +68,7 @@ var xp_fractional: float = 0.0
 var invuln_time: float = 0.0
 var blink_cooldown := 0.0
 var blink_trail_time := 0.0
+var blink_elapsed := BLINK_MOVE_DURATION
 var blink_from := Vector2.ZERO
 var blink_to := Vector2.ZERO
 var blink_texture: Texture2D
@@ -109,13 +111,12 @@ func movement_input() -> Vector2:
 
 
 func try_blink(direction: Vector2) -> bool:
-	if hp <= 0.0 or blink_cooldown > 0.0:
+	if hp <= 0.0 or blink_cooldown > 0.0 or blink_elapsed < BLINK_MOVE_DURATION:
 		return false
 	var aim := direction.normalized() if direction.length_squared() > 0.001 else facing.normalized()
 	if aim.length_squared() < 0.001:
 		return false
-	# Current prototype has only world boundaries. When building collision is
-	# introduced, resolve this swept displacement against its obstacle geometry.
+	# Sweep the complete path before committing; move along it continuously.
 	var destination := (position + aim * BLINK_DISTANCE).clamp(WORLD_MIN, WORLD_MAX)
 	if manor!=null:
 		destination = manor.clip_segment(position,destination,collision_radius)
@@ -125,7 +126,7 @@ func try_blink(direction: Vector2) -> bool:
 	blink_to = destination
 	facing = aim
 	blink_texture = _player_sprite_texture()
-	position = destination
+	blink_elapsed = 0.0
 	velocity = Vector2.ZERO
 	blink_cooldown = BLINK_COOLDOWN
 	blink_trail_time = BLINK_TRAIL_DURATION
@@ -145,6 +146,22 @@ func tick(delta: float) -> void:
 	attack_animation_timer = maxf(0.0, attack_animation_timer - delta)
 	cast_animation_timer = maxf(0.0, cast_animation_timer - delta)
 	hit_animation_timer = maxf(0.0, hit_animation_timer - delta)
+
+	if blink_elapsed < BLINK_MOVE_DURATION:
+		blink_elapsed = minf(BLINK_MOVE_DURATION,blink_elapsed+delta)
+		var t := blink_elapsed/BLINK_MOVE_DURATION
+		# Ease in/out, but never teleport; actual physics position follows the trail.
+		var progress := smoothstep(0.0,1.0,t)
+		var destination := blink_from.lerp(blink_to,progress)
+		var resolved: Vector2 = manor.clip_segment(position,destination,collision_radius) if manor!=null else destination
+		position = resolved
+		if not resolved.is_equal_approx(destination):
+			blink_to = resolved
+			blink_elapsed = BLINK_MOVE_DURATION
+		velocity = Vector2.ZERO
+		is_moving = false
+		queue_redraw()
+		return
 
 	var move_vector := movement_input()
 	var desired_velocity := move_vector * move_speed
@@ -487,10 +504,11 @@ func _draw() -> void:
 		tint = Color(1.0, 1.0, 1.0, 0.62)
 
 	# Existing directional artwork, world-anchored ghosts; no new character art.
-	if blink_trail_time > 0.0 and blink_texture != null:
+	if blink_trail_time > 0.0 and blink_texture != null and blink_elapsed>0.0:
 		var fade := blink_trail_time / BLINK_TRAIL_DURATION
+		var travelled := blink_from.lerp(blink_to,smoothstep(0.0,1.0,blink_elapsed/BLINK_MOVE_DURATION))
 		for i in range(3):
-			var at := blink_from.lerp(blink_to, float(i) * 0.29) - position
+			var at := blink_from.lerp(travelled, float(i) * 0.29) - position
 			draw_texture_rect(blink_texture, Rect2(sprite_rect.position + at, sprite_rect.size), false, Color(0.68, 0.88, 0.85, fade * (0.24 + i * 0.08)))
 	# Layered soft shadow + warm floor bounce prevent the larger full-body sprite from reading as a flat sticker.
 	var shadow_y := PLAYER_DRAW_SIZE.y * 0.47
@@ -512,7 +530,7 @@ func _draw() -> void:
 
 	# Directional artwork is already oriented; never mirror the sword onto the wrong shoulder.
 	draw_set_transform(attack_offset + Vector2(0.0, bob), sprite_tilt, Vector2.ONE)
-	draw_texture_rect(_current_animation_texture(), sprite_rect, false, tint)
+	draw_texture_rect(blink_texture if blink_elapsed < BLINK_MOVE_DURATION and blink_texture!=null else _current_animation_texture(), sprite_rect, false, tint)
 	if animation_state == "cast":
 		_draw_cast_pose()
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

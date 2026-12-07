@@ -47,6 +47,9 @@ func _new_water_slot() -> Sprite2D:
 	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	var shader_material := ShaderMaterial.new()
 	shader_material.shader = WATER_FLOW_SHADER
+	if is_instance_valid(main_ref.manor) and main_ref.manor.walkable_mask!=null:
+		shader_material.set_shader_parameter("walkable_mask",main_ref.manor.walkable_mask)
+		shader_material.set_shader_parameter("use_world_mask",true)
 	sprite.material = shader_material
 	add_child(sprite)
 	var ice := Sprite2D.new()
@@ -57,6 +60,8 @@ func _new_water_slot() -> Sprite2D:
 	ice.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	# Sibling z order relative to the water, still below enemy sprites.
 	ice.z_index = 1
+	if is_instance_valid(main_ref.manor):
+		ice.material = main_ref.manor.ground_mask_material
 	add_child(ice)
 	sprite.set_meta("ice", ice)
 	_water_slots.append(sprite)
@@ -142,6 +147,26 @@ func _atlas(texture: Texture2D, center: Vector2, size: Vector2, progress: float,
 func _draw() -> void:
 	if not is_instance_valid(main_ref):
 		return
+	if not ground_layer:
+		for zone in main_ref.fire_zones:
+			if not bool(zone.get("evolved_visual",false)):
+				continue
+			var center: Vector2=zone["position"]
+			var radius:=float(zone["radius"])
+			var remaining:=float(zone["time"])
+			var age:=float(zone["duration"])-remaining
+			var fade:=clampf(remaining/0.15,0.0,1.0)
+			var phase:=posmod(int(zone["visual_seed"]),8)
+			for i in range(12):
+				var t:=fposmod(age*(0.8+float(i%3)*0.16)+float(i)*0.381,1.0)
+				var angle:=float(i)*2.399963+float(phase)
+				var anchor:=Vector2.from_angle(angle)*radius*sqrt((float(i)+0.5)/12.0)*0.76
+				if not main_ref.manor.is_free(center+anchor,0.0):
+					continue
+				var point:=center+anchor+Vector2(sin(angle+t*3.0)*radius*0.045,-t*radius*0.15)
+				var alpha:=sin(t*PI)*fade*0.83
+				draw_circle(point,1.5,Color("#ff8b35",alpha),true,-1.0,true)
+				draw_circle(point,0.65,Color("#ffe3a0",alpha),true,-1.0,true)
 	for effect in main_ref.skill_effects:
 		var kind := str(effect.get("kind", ""))
 		var center: Vector2 = effect.get("position", Vector2.ZERO)

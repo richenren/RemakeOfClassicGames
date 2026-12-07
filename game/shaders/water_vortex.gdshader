@@ -5,6 +5,12 @@ uniform float age = 0.0;
 uniform float opacity = 1.0;
 uniform float phase = 0.0;
 uniform float frozen = 0.0;
+uniform sampler2D walkable_mask : filter_linear, repeat_disable;
+uniform bool use_world_mask = false;
+varying vec2 world_pos;
+void vertex() {
+	world_pos = (MODEL_MATRIX * vec4(VERTEX,0.0,1.0)).xy;
+}
 
 void fragment() {
 	// Backtrace through a differential angular flow, not a rigid sprite rotation.
@@ -25,5 +31,8 @@ void fragment() {
 	water.rgb *= mix(vec3(1.0), vec3(0.88, 1.07, 1.14), frozen * 0.75);
 	water.rgb *= mix(1.0, crest, foam);
 	water.a *= opacity * (1.0 - smoothstep(0.91, 1.05, r));
+	if (use_world_mask) {
+		water.a *= smoothstep(0.08,0.92,texture(walkable_mask,world_pos/vec2(2400.0,1600.0)).r);
+	}
 	COLOR = water;
 }
