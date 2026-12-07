@@ -9,10 +9,10 @@ const WATER_FIELD_SIZE := Vector2(350,500)
 const WATER_ANCHOR_UV := Vector2(0.017,0.522)
 # Fixed polar roots: differing radii, angles and heights, never a moving wave.
 const FROST_CRYSTALS := [
-	Vector3(58,-11,23),Vector3(93,23,27),Vector3(119,-34,32),
-	Vector3(141,8,25),Vector3(173,35,34),Vector3(186,-17,31),
-	Vector3(222,-37,42),Vector3(235,14,35),Vector3(258,32,42),
-	Vector3(285,-6,35),Vector3(310,-28,40),Vector3(316,21,44)
+	Vector3(58,-11,29),Vector3(93,23,36),Vector3(119,-34,42),
+	Vector3(141,8,32),Vector3(173,35,46),Vector3(186,-17,39),
+	Vector3(222,-37,54),Vector3(235,14,43),Vector3(258,32,53),
+	Vector3(285,-6,44),Vector3(310,-28,54),Vector3(316,21,56)
 ]
 const IDS := ["metal","wood","water","fire","earth","thunder"]
 # Eight lesser suns surround one high central sun, with intentionally uneven
@@ -111,7 +111,7 @@ func sync() -> void:
 					var seed: Vector3=FROST_CRYSTALS[i]
 					var at: Vector2=controller.origin+controller.direction.rotated(deg_to_rad(seed.y))*seed.x
 					var onset: float=controller.WATER_GATHER_END+(controller.WATER_FULL_TIME-controller.WATER_GATHER_END)*seed.x/controller.WATER_REACH
-					var grow:=smoothstep(onset,onset+0.20,t)
+					var grow:=smoothstep(onset,onset+0.14,t)
 					var fade:=1-smoothstep(2.12,3.10,t)
 					_prop(i,"water",at,seed.z*maxf(0.1,grow),grow*fade*0.88,true)
 			"wood":
@@ -155,7 +155,14 @@ func _draw_ground() -> void:
 			# Source condensation only, followed by the fixed-origin shader reveal.
 			var gather:=sin(clampf(t/0.32,0.0,1.0)*PI)
 			if gather>0.0:
-				_art(ground,"water",origin+Vector2(0,12)+dir*8,Vector2(43,36),gather*0.65,dir.angle(),true)
+				var source:=origin+Vector2(0,17)+dir*9
+				_art(ground,"water",source,Vector2(48,38),gather*0.53,dir.angle(),true)
+				# Small, broken rings of condensation at the source, not a damage border.
+				ground.draw_set_transform(source,0.0,Vector2(1,0.52))
+				for i in range(3):
+					var a:=t*10.0+float(i)*TAU/3.0
+					ground.draw_arc(Vector2.ZERO,16.0+float(i)*4.0,a,a+1.7,16,Color("#b3d8e4",gather*0.62),1.6,true)
+				ground.draw_set_transform(Vector2.ZERO)
 			if t>=2.1:
 				var shatter:=smoothstep(2.1,2.65,t)
 				for at in controller.water_shatters:
@@ -209,8 +216,18 @@ func _draw_aerial() -> void:
 				var p:=smoothstep(1.42,1.95,t)
 				_art(aerial,"metal",origin+dir*(105+190*p)-Vector2(0,16),Vector2(225,180),1-p,dir.angle(),true)
 		"water":
-			# Enemy's existing freeze status art supplies body-bound frost;
-			# no wide opaque ice sheet on the aerial layer.
+			# Restrained lower-body crystallization follows a truly frozen enemy.
+			# Bosses have no new hard-freeze art; never paint over the upper body.
+			if t<2.1:
+				var shown:=0
+				for enemy in controller.main_ref.enemies:
+					if shown>=32:
+						break
+					if not is_instance_valid(enemy) or enemy.hp<=0 or enemy.freeze_timer<=0.0 or not controller.affected.has(enemy.get_instance_id()):
+						continue
+					var opacity:=minf(0.42,enemy.freeze_timer*0.8)
+					_art(aerial,"water",enemy.position+Vector2(0,15),Vector2(48,39),opacity,0,true)
+					shown+=1
 			if t>=2.1 and t<2.52:
 				var p:=clampf((t-2.1)/0.42,0,1)
 				for at in controller.water_shatters:

@@ -33,7 +33,15 @@ void fragment() {
 	float melt=1.0-smoothstep(2.13,3.10,age);
 	float edge=(1.0-smoothstep(5.0,32.0,abs(radius-front)))*(1.0-smoothstep(1.12,1.35,age));
 	float lum=dot(COLOR.rgb,vec3(0.2126,0.7152,0.0722));
-	// Keep ground texture visible under dark ice, bright branches remain defined.
-	COLOR.rgb=mix(COLOR.rgb,vec3(0.69,0.87,0.95),edge*0.34);
-	COLOR.a*=visibility*build*melt*mix(0.58,0.92,smoothstep(0.28,0.82,lum));
+	// Pale frost in the gaps softens the cracked sheet into matte icy ground.
+	// Small mottling and irregular seams prevent a flat glass plate.
+	float dapple=smoothstep(-0.40,0.70,ripple(p*1.70));
+	float thin_frost=(0.07+0.16*dapple)*smoothstep(0.0,20.0,radius);
+	float haze=edge*(0.08+0.11*smoothstep(-0.55,0.55,ripple(p+vec2(-age*52.0,0.0))));
+	float ice_alpha=COLOR.a*mix(0.55,0.91,smoothstep(0.26,0.80,lum));
+	float under_alpha=(thin_frost+haze)*(1.0-ice_alpha);
+	vec3 ice_color=mix(COLOR.rgb,vec3(0.67,0.79,0.84),0.17+edge*0.30);
+	vec3 frost_color=vec3(0.63,0.73,0.77);
+	float a=ice_alpha+under_alpha;
+	COLOR=vec4((ice_color*ice_alpha+frost_color*under_alpha)/max(a,0.001),a*visibility*build*melt);
 }
