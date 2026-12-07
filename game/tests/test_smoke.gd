@@ -39,6 +39,7 @@ func _run_tests() -> void:
 	_test_hud_tooltips_and_boss_profile(main)
 	_test_sprite_assets(main)
 	_test_upgrade_rerolls(main)
+	await _test_card_animation_transactions()
 	_test_skill_build_system(main)
 	await _test_artifact_skill_gate()
 
@@ -814,7 +815,10 @@ func _test_upgrade_rerolls(main: Variant) -> void:
 	input_refresh.pressed = true
 	input_refresh.position = main.hud._level_up_layout(main.get_viewport_rect().size)["reroll"].get_center()
 	_check(main.hud.reroll_button_at(input_refresh.position) and main.hud.card_index_at(input_refresh.position) == -1, "刷新按钮热区与三张升级卡互不重叠")
+	main.hud._advance_card_animation(0.4,Vector2.ZERO)
 	main._input(input_refresh)
+	_check(main.rerolls_remaining == 3 and main.hud.card_action=="refresh", "刷新先播放退场动效，不立即扣次数")
+	main.hud._advance_card_animation(0.14,Vector2.ZERO)
 	_check(main.rerolls_remaining == 2 and main._level_card_set_signature(main.level_cards) != old_signature, "鼠标点击刷新后更换合法候选且消耗1次")
 	_check(main.state == "level_up" and main.skills.is_empty() and main.player.level == 1, "刷新不会选择卡片、升级技能或改变角色等级")
 	main._open_upgrade_choices()
@@ -1140,6 +1144,87 @@ func _test_artifact_skill_gate() -> void:
 	await process_frame
 
 
+func _test_card_animation_transactions() -> void:
+	var main: Variant=MAIN_SCENE.instantiate()
+	root.add_child(main)
+	main.set_process(false)
+	var hud: Variant=main.hud
+	hud.set_process(false)
+	main.skills.clear()
+	main.general_upgrade_levels.clear()
+	main.player.xp=0
+	main.level_cards.assign([main._skill_card("fire_talisman","skill_acquire"),main._skill_card("water_array","skill_acquire"),main._general_card("vitality")])
+	main.state="level_up"
+	hud._advance_card_animation(0.04,Vector2.ZERO)
+	_check(hud._card_opacity(0)>0.0 and hud._card_opacity(1)==0.0 and hud._card_opacity(2)==0.0,"灵符卡错峰入场，首张先淡入")
+	_check(not hud.request_card_refresh(),"入场期间禁止误扣刷新次数")
+	hud._advance_card_animation(0.35,Vector2.ZERO)
+	var layout: Dictionary=hud._level_up_layout(main.get_viewport_rect().size)
+	var middle: Rect2=layout["cards"][1]
+	var unit: float=layout["scale"]
+	_check(hud._card_opacity(0)==1.0 and hud._card_opacity(2)==1.0,"入场动画有限时长后完全可见")
+	hud._advance_card_animation(0.12,middle.get_center())
+	_check(is_equal_approx(hud._animated_card_rect(middle,1,unit).position.y,middle.position.y-5*unit),"悬停卡片上浮5px")
+	_check(hud.card_index_at(hud._animated_card_rect(middle,1,unit).get_center())==1,"悬停后的绘制位置和点击热区一致")
+	var click:=InputEventMouseButton.new()
+	click.button_index=MOUSE_BUTTON_LEFT
+	click.pressed=true
+	click.position=hud._animated_card_rect(middle,1,unit).get_center()
+	main._input(click)
+	_check(hud.card_action=="select" and main.state=="level_up" and main.skills.is_empty(),"鼠标选择先锁定卡片，战斗与构筑保持暂停")
+	var old_elapsed: float=main.elapsed_seconds
+	main._input(click)
+	_check(not hud.request_card_selection(0) and not hud.request_card_refresh(),"确认动画拒绝重复点击及刷新")
+	hud._advance_card_animation(0.10,Vector2.ZERO)
+	_check(main.state=="level_up" and main.skills.is_empty() and main.elapsed_seconds==old_elapsed,"确认动效中不提前生效或推进计时")
+	_check(hud._card_opacity(1)>hud._card_opacity(0),"确认时选中卡保留微光，非选中卡退出")
+	hud._advance_card_animation(0.15,Vector2.ZERO)
+	_check(main.state=="playing" and main.skills.size()==1 and main.skills.has("water_array"),"动画结束仅提交一次鼠标选择")
+	main.level_cards.assign([main._general_card("vitality"),main._general_card("swift_step"),main._general_card("spirit_gain")])
+	main.state="level_up"
+	hud._advance_card_animation(0.35,Vector2.ZERO)
+	var key:=InputEventKey.new()
+	key.keycode=KEY_1
+	key.pressed=true
+	main._input(key)
+	_check(hud.card_action=="select" and not main.general_upgrade_levels.has("vitality"),"数字键与鼠标走相同动效事务")
+	hud._advance_card_animation(0.25,Vector2.ZERO)
+	_check(main.general_upgrade_levels.get("vitality",0)==1 and main.state=="playing","数字键选择准确执行")
+	main.level_cards.assign([main._general_card("swift_step"),main._general_card("spirit_gain"),main._general_card("vitality")])
+	main.state="level_up"
+	hud._advance_card_animation(0.35,Vector2.ZERO)
+	var touch:=InputEventScreenTouch.new()
+	touch.pressed=true
+	touch.index=0
+	touch.position=layout["cards"][0].get_center()
+	main._handle_screen_touch(touch)
+	_check(hud.card_action=="select" and main.state=="level_up","触屏选择使用相同动画事务")
+	hud._advance_card_animation(0.25,Vector2.ZERO)
+	_check(main.general_upgrade_levels.get("swift_step",0)==1 and main.state=="playing","触屏选择一次生效")
+	main._open_upgrade_choices()
+	hud._advance_card_animation(0.35,Vector2.ZERO)
+	main.rerolls_remaining=3
+	_check(hud.request_card_refresh() and not hud.request_card_refresh(),"刷新退场单事务拒绝重复输入")
+	hud._advance_card_animation(0.06,Vector2.ZERO)
+	_check(main.rerolls_remaining==3 and hud._card_opacity(0)<1.0,"刷新退场期间保留次数")
+	hud._advance_card_animation(0.08,Vector2.ZERO)
+	_check(main.rerolls_remaining==2 and hud.card_age==0.0 and main.state=="level_up","刷新仅扣一次并触发新卡入场")
+	_check(not hud.request_card_refresh(),"刷新后的新卡入场阶段拒绝连续扣除")
+	hud._advance_card_animation(0.35,Vector2.ZERO)
+	main.level_cards.assign([main._general_card("vitality"),main._general_card("spirit_gain")])
+	hud._advance_card_animation(0.35,Vector2.ZERO)
+	_check(hud.request_card_selection(0),"接受当前合法卡片")
+	main.level_cards.reverse()
+	hud._advance_card_animation(0.30,Vector2.ZERO)
+	_check(main.state=="level_up" and main.general_upgrade_levels.get("vitality",0)==1,"卡片身份或顺序改变时取消过期确认")
+	main.skills["water_array"]={"level":2,"branch":"","evolved":""}
+	main._open_upgrade_choices()
+	hud._advance_card_animation(0.35,Vector2.ZERO)
+	_check(not hud.request_card_selection(2) and not hud.request_card_refresh(),"强制分支提示和刷新保持不可操作")
+	main.queue_free()
+	await process_frame
+
+
 func _test_responsive_layout() -> void:
 	var hud: Variant = HUD_SCRIPT.new()
 	root.add_child(hud)
@@ -1166,7 +1251,7 @@ func _test_responsive_layout() -> void:
 		_check(no_overlap, "三张升级卡之间不重叠")
 		var battle: Dictionary=hud._reference_hud_layout(view,4,4)
 		_check(reroll_rect.end.y<battle["skill_row"].position.y and panel.position.y>battle["boss_health"].end.y,"升级面板及刷新按钮避让顶部Boss和底部技能区")
-		_check(panel.size.x<=view.x*0.70+0.1,"升级区域不超过视口宽度70%")
+		_check(panel.size.x<=view.x*0.56+0.1,"灵符卡区域不超过视口宽度56%")
 	_check(hud._boss_countdown_color(333).r>hud._boss_countdown_color(333).g and hud._boss_countdown_color(60).r>hud._boss_countdown_color(333).r,"尸王倒计时使用血红色且末一分钟加强亮度")
 	hud.queue_free()
 
@@ -1392,9 +1477,8 @@ func _test_painted_selection_cards() -> void:
 		var layout: Dictionary = hud._level_up_layout(view)
 		var scale: float = layout["scale"]
 		for rect: Rect2 in layout["cards"]:
-			var art := Rect2(rect.position + Vector2(8, 8) * scale, Vector2(rect.size.x - 16 * scale, minf(206 * scale, rect.size.y * 0.52)))
-			var unit := clampf(minf(art.size.x / 320, art.size.y / 208), 0.42, 1.0)
-			var bounds := art.grow(-4 * unit)
+			var art: Rect2 = hud._selection_art_rect(rect,scale)
+			var bounds := art.grow(-1.0)
 			var fitted: Rect2 = hud._skill_selection_fit_rect(bounds)
 			_check(art.encloses(fitted) and is_equal_approx(fitted.size.aspect(), 320.0 / 208.0), "%s 画幅适配保持比例且不越界" % str(view))
 	main.queue_free()

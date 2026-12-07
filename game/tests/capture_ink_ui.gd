@@ -60,6 +60,7 @@ func _capture() -> void:
 	await _capture_blink()
 	await _capture_manor()
 	await _capture_refinements()
+	await _capture_lingfu_cards()
 	await _capture_kill_pulse()
 	await _capture_health_pulse()
 	main.kills = 126
@@ -92,6 +93,102 @@ func _shot(name: String) -> void:
 		quit(1)
 		return
 	print("Saved graphic viewport: "+name)
+
+func _lingfu_frame(folder: String, name: String, delta: float, pointer: Vector2) -> void:
+	main.hud.ui_clock+=delta
+	main.hud._advance_card_animation(delta,pointer)
+	main.hud.queue_redraw()
+	await process_frame
+	await RenderingServer.frame_post_draw
+	var frame:=root.get_texture().get_image()
+	if frame.save_jpg(folder.path_join(name+".jpg"),0.91)!=OK:
+		push_error("Failed to capture lingfu animation "+name)
+		quit(1)
+
+
+func _capture_lingfu_cards() -> void:
+	var folder:=out_dir.path_join("lingfu")
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder))!=OK:
+		push_error("Cannot create lingfu capture folder")
+		quit(1)
+		return
+	var saved_cards: Array[Dictionary]=main.level_cards.duplicate(true)
+	var saved_skills: Dictionary=main.skills.duplicate(true)
+	var saved_general: Dictionary=main.general_upgrade_levels.duplicate(true)
+	var saved_artifacts: Dictionary=main.artifacts.duplicate(true)
+	var saved_cooldowns: Dictionary=main.skill_cooldowns.duplicate(true)
+	var saved_primary: String=main.primary_element
+	var saved_state: String=main.state
+	var saved_elapsed: float=main.elapsed_seconds
+	var saved_rerolls: int=main.rerolls_remaining
+	var saved_xp: int=main.player.xp
+	var boss=main.get_boss()
+	main.enemies.erase(boss)
+	boss.hide()
+	main.boss_spawned=false
+	main.elapsed_seconds=22.0
+	main.skills={"fire_talisman":{"level":1,"branch":"","evolved":""}}
+	main.primary_element=""
+	main.general_upgrade_levels.clear()
+	main.artifacts.clear()
+	main.rerolls_remaining=3
+	main.player.xp=0
+	main.hud.set_process(false)
+	var normal: Array[Dictionary]=[main._skill_card("thunder_talisman","skill_acquire"),main._skill_card("fire_talisman","skill_level"),main._general_card("spirit_sense")]
+	main.level_cards=normal.duplicate(true)
+	main.state="level_up"
+	main.hud.card_signature=""
+	var layout: Dictionary=main.hud._level_up_layout(root.get_texture().get_size())
+	var middle: Vector2=layout["cards"][1].get_center()
+	var away:=Vector2(20,20)
+	for i in range(8):
+		await _lingfu_frame(folder,"enter-%02d"%i,0.045,away)
+	for i in range(4):
+		await _lingfu_frame(folder,"hover-%02d"%i,0.04,middle)
+	var still:=root.get_texture().get_image()
+	if still.save_png(folder.path_join("confirmed-hover.png"))!=OK:
+		push_error("Failed to save hovered card screenshot")
+		quit(1)
+	if not main.hud.request_card_selection(1):
+		push_error("Fixture could not select fire card")
+		quit(1)
+	for i in range(7):
+		await _lingfu_frame(folder,"select-%02d"%i,0.04,middle)
+	# Restore the old set to demonstrate the real refresh transaction independently.
+	main.skills={"fire_talisman":{"level":1,"branch":"","evolved":""}}
+	main.level_cards=normal.duplicate(true)
+	main.state="level_up"
+	main.hud._advance_card_animation(0.4,away)
+	if not main.hud.request_card_refresh():
+		push_error("Fixture could not refresh normal cards")
+		quit(1)
+	for i in range(10):
+		await _lingfu_frame(folder,"refresh-%02d"%i,0.045,away)
+	# A real evolution candidate shows the exclusive gold border sweep.
+	main.primary_element="water"
+	main.skills={"water_array":{"level":5,"branch":"cold","evolved":""}}
+	main.artifacts={"cold_relic":{"level":1}}
+	var evolutions: Array[Dictionary]=main._collect_evolution_candidates()
+	main.level_cards.assign([evolutions[0],main._general_card("vitality"),main._skill_card("thunder_talisman","skill_acquire")])
+	main.hud._advance_card_animation(0.4,away)
+	await _lingfu_frame(folder,"evolution-00",0.12,away)
+	main.skills=saved_skills
+	main.general_upgrade_levels=saved_general
+	main.artifacts=saved_artifacts
+	main.skill_cooldowns=saved_cooldowns
+	main.primary_element=saved_primary
+	main.level_cards=saved_cards
+	main.state=saved_state
+	main.elapsed_seconds=saved_elapsed
+	main.rerolls_remaining=saved_rerolls
+	main.player.xp=saved_xp
+	main.enemies.append(boss)
+	boss.show()
+	main.boss_spawned=true
+	main.hud.card_signature=""
+	main.hud.set_process(true)
+	print("Saved 30 lingfu animation frames and hovered real viewport")
+
 
 func _capture_refinements() -> void:
 	var folder := out_dir.path_join("refinements")

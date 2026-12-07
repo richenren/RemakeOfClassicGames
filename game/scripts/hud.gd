@@ -60,6 +60,19 @@ var feedback_player_id := -1
 var feedback_boss_id := -1
 var hud_skill_levels: Dictionary = {}
 var hud_skill_flashes: Dictionary = {}
+# A short, presentation-only transaction. Gameplay remains paused until the
+# confirmed action commits; the order signature protects against stale cards.
+const CARD_ENTER_TIME := 0.20
+const CARD_STAGGER := 0.045
+const CARD_SELECT_TIME := 0.24
+const CARD_REFRESH_TIME := 0.13
+var card_age := 0.0
+var card_signature := ""
+var card_hover: Array[float] = [0.0,0.0,0.0]
+var card_action := ""
+var card_action_age := 0.0
+var card_pending_index := -1
+var card_pending_signature := ""
 const MOUSE_TOOLTIP_DELAY := 0.40
 const TOUCH_TOOLTIP_DELAY := 0.52
 var hovered_tooltip_key: String = ""
@@ -85,6 +98,7 @@ func _process(delta: float) -> void:
 			summary_selected = ""
 		else:
 			state_age += delta
+	_advance_card_animation(delta)
 	_advance_kill_feedback(delta)
 	_advance_vital_feedback(delta)
 	_advance_tooltips(delta)
@@ -1228,91 +1242,290 @@ func _compact_artifact_label(artifact_id: String) -> String:
 		_:
 			return "法宝"
 
+func _card_order_signature() -> String:
+	var ids := PackedStringArray()
+	for card in main_ref.level_cards:
+		ids.append(str(card.get("id",""))+"|"+str(card.get("name","")))
+	return ";".join(ids)
+
+
+func _sync_card_animation() -> void:
+	if main_ref == null or main_ref.state != "level_up":
+		card_signature=""
+		card_action=""
+		card_pending_index=-1
+		card_age=0.0
+		card_hover.assign([0.0,0.0,0.0])
+		return
+	var signature := _card_order_signature()
+	if signature != card_signature:
+		card_signature=signature
+		card_age=0.0
+		card_action=""
+		card_pending_index=-1
+		card_hover.assign([0.0,0.0,0.0])
+
+
+func request_card_selection(index: int) -> bool:
+	_sync_card_animation()
+	if main_ref == null or card_action != "" or not main_ref._can_select_upgrade(index) or _card_opacity(index)<0.2:
+		return false
+	card_action="select"
+	card_action_age=0.0
+	card_pending_index=index
+	card_pending_signature=card_signature
+	return true
+
+
+func request_card_refresh() -> bool:
+	_sync_card_animation()
+	if main_ref == null or card_action != "" or card_age<CARD_ENTER_TIME+2.0*CARD_STAGGER or not main_ref.can_reroll_level_cards():
+		return false
+	card_action="refresh"
+	card_action_age=0.0
+	card_pending_index=-1
+	card_pending_signature=card_signature
+	return true
+
+
+func _advance_card_animation(delta: float, pointer: Vector2 = Vector2.INF) -> void:
+	_sync_card_animation()
+	if main_ref == null or main_ref.state != "level_up":
+		return
+	card_age+=delta
+	var layout := _level_up_layout(get_viewport_rect().size)
+	var rects: Array=layout["cards"]
+	var at := get_viewport().get_mouse_position() if not pointer.is_finite() else pointer
+	for i in range(3):
+		var eligible: bool = i<main_ref.level_cards.size() and main_ref._can_select_upgrade(i)
+		var base: Rect2=rects[i]
+		var hover_bounds := base.merge(_animated_card_rect(base,i,float(layout["scale"])))
+		var target := 1.0 if eligible and card_action=="" and hover_bounds.has_point(at) else 0.0
+		card_hover[i]=move_toward(card_hover[i],target,delta*10.0)
+	if card_action=="":
+		return
+	card_action_age+=delta
+	var duration := CARD_SELECT_TIME if card_action=="select" else CARD_REFRESH_TIME
+	if card_action_age<duration:
+		return
+	var action := card_action
+	var index := card_pending_index
+	var still_valid := _card_order_signature()==card_pending_signature
+	card_action=""
+	card_pending_index=-1
+	if still_valid:
+		if action=="select":
+			main_ref._select_upgrade(index)
+		else:
+			main_ref._reroll_level_cards()
+	# Identical IDs can occur on consecutive levels or a failed refresh.
+	card_signature=""
+	_sync_card_animation()
+
+
+func _card_enter_fraction(index: int) -> float:
+	var t := clampf((card_age-float(index)*CARD_STAGGER)/CARD_ENTER_TIME,0.0,1.0)
+	return 1.0-pow(1.0-t,3.0)
+
+
+func _animated_card_rect(base: Rect2, index: int, u: float) -> Rect2:
+	var shift := 12.0*(1.0-_card_enter_fraction(index))-5.0*card_hover[index]
+	if card_action=="select" and index==card_pending_index:
+		shift-=3.0*sin(clampf(card_action_age/CARD_SELECT_TIME,0.0,1.0)*PI)
+	return Rect2(base.position+Vector2(0,shift*u),base.size)
+
+
+func _card_opacity(index: int) -> float:
+	var alpha := _card_enter_fraction(index)
+	if card_action=="refresh":
+		alpha*=1.0-smoothstep(0.0,CARD_REFRESH_TIME,card_action_age)
+	elif card_action=="select":
+		if index==card_pending_index:
+			alpha*=1.0-smoothstep(0.10,CARD_SELECT_TIME,card_action_age)
+		else:
+			alpha*=1.0-smoothstep(0.0,0.18,card_action_age)
+	return alpha
+
+
+func _card_outline(rect: Rect2, cut: float) -> PackedVector2Array:
+	var x:=rect.position.x
+	var y:=rect.position.y
+	var r:=rect.end.x
+	var b:=rect.end.y
+	cut=minf(cut,minf(rect.size.x,rect.size.y)*0.25)
+	return PackedVector2Array([Vector2(x+cut,y),Vector2(r-cut,y),Vector2(r,y+cut),Vector2(r,b-cut),Vector2(r-cut,b),Vector2(x+cut,b),Vector2(x,b-cut),Vector2(x,y+cut)])
+
+
+func _card_plate(rect: Rect2, cut: float, base: Color, edge: Color, u: float) -> void:
+	var poly:=_card_outline(rect,cut)
+	draw_colored_polygon(poly,base)
+	poly.append(poly[0])
+	draw_polyline(poly,edge,maxf(0.65,0.9*u),true)
+
+
+func _card_gradient(rect: Rect2, top: Color, bottom: Color) -> void:
+	draw_polygon(PackedVector2Array([rect.position,Vector2(rect.end.x,rect.position.y),rect.end,Vector2(rect.position.x,rect.end.y)]),PackedColorArray([top,top,bottom,bottom]))
+
+
+func _card_perimeter_sweep(poly: PackedVector2Array, phase: float, color: Color, u: float) -> void:
+	var lengths:=PackedFloat32Array()
+	var total:=0.0
+	for i in range(poly.size()):
+		var length:=poly[i].distance_to(poly[(i+1)%poly.size()])
+		lengths.append(length)
+		total+=length
+	if total<=0.0:
+		return
+	var start:=fposmod(phase,1.0)*total
+	var span:=total*0.16
+	var distance:=0.0
+	for i in range(poly.size()):
+		var length:=lengths[i]
+		for offset in [0.0,total]:
+			var a:=maxf(distance,start-offset)
+			var b:=minf(distance+length,start+span-offset)
+			if b>a and length>0:
+				var p:=poly[i].lerp(poly[(i+1)%poly.size()],(a-distance)/length)
+				var q:=poly[i].lerp(poly[(i+1)%poly.size()],(b-distance)/length)
+				draw_line(p,q,color,maxf(0.6,1.6*u),true)
+		distance+=length
+
+
+func _card_tag(card: Dictionary) -> String:
+	match str(card.get("kind","")):
+		"skill_acquire": return "新术法"
+		"skill_level": return "立道突破" if str(card.get("name","")).begins_with("立道突破") else "术法精进"
+		"skill_evolution": return "终极进化"
+		"skill_branch": return "关键分支"
+		"branch_required_info": return "分支提示"
+		"element_cultivation": return "元素修炼"
+		"artifact_acquire", "artifact_level": return "被动法器"
+		"general_upgrade": return "通用强化"
+		"active_skill_upgrade": return "主动道术"
+		_: return "修为精进"
+
+
+func _card_description_lines(value: String, width: float, size: int) -> Array[String]:
+	var lines: Array[String]=[]
+	var line:=""
+	for character in value:
+		if not line.is_empty() and INK_FONT.get_string_size(line+character,HORIZONTAL_ALIGNMENT_LEFT,-1.0,size).x>width:
+			lines.append(line)
+			line=character
+		else:
+			line+=character
+	if not line.is_empty():
+		lines.append(line)
+	return lines
+
+
+func _draw_card_description(rect: Rect2, value: String, u: float, alpha: float) -> void:
+	var size:=maxi(6,roundi(12*u))
+	var lines:=_card_description_lines(value,rect.size.x,size)
+	var step:=float(size)+2.0*u
+	while lines.size()*step>rect.size.y and size>5:
+		size-=1
+		lines=_card_description_lines(value,rect.size.x,size)
+		step=float(size)+2.0*u
+	var baseline:=rect.position.y+maxf(0.0,(rect.size.y-lines.size()*step)*0.5)
+	for i in range(lines.size()):
+		_center_text(Rect2(rect.position.x,baseline+i*step,rect.size.x,step),lines[i],size,Color("#d9cfba",alpha))
+
+
+func _selection_art_rect(rect: Rect2,u: float) -> Rect2:
+	return Rect2(rect.position+Vector2(5,7)*u,Vector2(rect.size.x-10*u,136*u))
+
+
+func _draw_lingfu_card(rect: Rect2,card: Dictionary,index: int,u: float,alpha: float) -> void:
+	if alpha<=0.001:
+		return
+	var card_id:=str(card.get("id",""))
+	var kind:=str(card.get("kind",""))
+	var icon_id:=str(card.get("icon",card_id))
+	var locked:=kind=="branch_required_info"
+	var evolved:=kind=="skill_evolution"
+	var accent:=Color("#756d5e") if locked else _skill_selection_accent(icon_id,card_id)
+	var glow:=card_hover[index]
+	if card_action=="select" and index==card_pending_index:
+		glow=maxf(glow,sin(clampf(card_action_age/CARD_SELECT_TIME,0,1)*PI))
+	var bronze:=Color("#aa9368").lerp(accent,0.32)
+	if evolved:
+		bronze=Color("#d0a65b")
+	var poly:=_card_outline(rect,10*u)
+	var closed:=poly.duplicate()
+	closed.append(poly[0])
+	# Real external silhouette, one fine perimeter; no nested illustration frame.
+	draw_colored_polygon(_card_outline(Rect2(rect.position+Vector2(0,5)*u,rect.size),10*u),Color("#050807",alpha*0.65))
+	if glow>0.01:
+		for width in [7.0,4.0]:
+			draw_polyline(closed,Color(accent,alpha*glow*0.10),maxf(0.8,width*u),true)
+	draw_colored_polygon(poly,Color("#101e1a",alpha*0.98))
+	# Soft surface gradient and unobtrusive texture, kept inside the clipped corners.
+	var body:=Rect2(rect.position+Vector2(3,11)*u,rect.size-Vector2(6,22)*u)
+	draw_texture_rect(INK_GRAIN,body,false,Color(0.66,0.78,0.70,0.38*alpha))
+	var art:=_selection_art_rect(rect,u)
+	_draw_skill_card_illustration(art,icon_id,accent,alpha*(0.55 if locked else 1.0))
+	_card_gradient(Rect2(Vector2(art.position.x,art.end.y-28*u),Vector2(art.size.x,28*u)),Color("#101e1a",0.0),Color("#101e1a",alpha))
+	var tag_text:=_card_tag(card)
+	var tag_size:=maxi(7,roundi(11*u))
+	var tag_width:=maxf(74*u,INK_FONT.get_string_size(tag_text,HORIZONTAL_ALIGNMENT_LEFT,-1.0,tag_size).x+16*u)
+	var tag:=Rect2(rect.get_center().x-tag_width*0.5,rect.position.y+5*u,tag_width,21*u)
+	_card_plate(tag,6*u,Color("#172923",alpha*0.96),Color(bronze,alpha*0.75),u)
+	_center_text(tag,tag_text,tag_size,Color("#e8d6b2",alpha))
+	var title:=str(card.get("name","未知术法"))
+	var title_rect:=Rect2(rect.position+Vector2(8,145)*u,Vector2(rect.size.x-16*u,26*u))
+	_center_text(title_rect,title,_fit_font_size(title,title_rect.size.x,maxi(9,roundi(18*u)),6),Color("#f0dfbc",alpha))
+	# A small taper, rather than a full-width horizontal divider.
+	var center:=Vector2(rect.get_center().x,rect.position.y+173*u)
+	draw_polygon(PackedVector2Array([center+Vector2(-28,0)*u,center+Vector2(0,-1)*u,center+Vector2(28,0)*u,center+Vector2(0,1)*u]),PackedColorArray([Color(INK_RED,0),Color(INK_RED,alpha*0.68),Color(INK_RED,0),Color(INK_RED,alpha*0.68)]))
+	_draw_card_description(Rect2(rect.position+Vector2(12,179)*u,Vector2(rect.size.x-24*u,52*u)),str(card.get("desc","")),u,alpha)
+	var footer:=Rect2(rect.get_center().x-13*u,rect.end.y-28*u,26*u,22*u)
+	if locked:
+		footer=Rect2(rect.get_center().x-51*u,rect.end.y-28*u,102*u,22*u)
+	_card_plate(footer,4*u,Color("#14251f",alpha),Color(bronze,alpha*0.68),u)
+	_center_text(footer,"先选前两项" if locked else str(index+1),maxi(7,roundi(13*u)),Color("#e5d5b6",alpha))
+	# Quiet etched corner cloud-motifs, away from the description and keycap.
+	for side in [-1.0,1.0]:
+		var origin:=Vector2(rect.get_center().x+side*(rect.size.x*0.5-19*u),rect.end.y-15*u)
+		for j in range(2):
+			var points:=PackedVector2Array()
+			for k in range(15):
+				var t:=float(k)/14.0
+				points.append(origin+Vector2(-side*t*(32+6*j),-sin(t*PI)*(7+3*j)-t*5*j)*u)
+			draw_polyline(points,Color("#678b71",alpha*(0.20-0.05*j)),maxf(0.6,0.8*u),true)
+	# Discrete gold corner fittings, fine element tint rather than thick neon borders.
+	draw_polyline(closed,Color(bronze.lerp(accent,glow*0.75),alpha*(0.65+0.35*glow)),maxf(0.7,1.0*u),true)
+	for point in [0,1,4,5]:
+		var prev: Vector2=poly[(point+poly.size()-1)%poly.size()]
+		var next: Vector2=poly[(point+1)%poly.size()]
+		var p: Vector2=poly[point]
+		draw_polyline(PackedVector2Array([p.move_toward(prev,7*u),p,p.move_toward(next,7*u)]),Color("#c3a36b",alpha*0.85),maxf(0.75,1.5*u),true)
+	if evolved or glow>0.05:
+		var trace_color:=Color("#f6d487") if evolved else accent.lightened(0.22)
+		_card_perimeter_sweep(poly,ui_clock*(0.52 if evolved else 0.85)+float(index)*0.17,Color(trace_color,alpha*(0.48 if evolved else glow*0.88)),u)
+	if card_action=="select" and index==card_pending_index:
+		var pulse:=sin(clampf(card_action_age/CARD_SELECT_TIME,0,1)*PI)
+		draw_polyline(closed,Color(accent.lightened(0.4),alpha*pulse),maxf(0.9,2.4*u),true)
+
+
 func _draw_level_up(view: Vector2) -> void:
-	var layout := _level_up_layout(view)
-	var panel_rect: Rect2 = layout["panel"]
-	var card_rects: Array = layout["cards"]
-	var scale: float = layout["scale"]
-	var header_title_size := maxi(13, roundi(24.0 * scale))
-	var subtitle_size := maxi(8, roundi(12.0 * scale))
+	var layout:=_level_up_layout(view)
+	var panel: Rect2=layout["panel"]
+	var u: float=layout["scale"]
+	var alpha:=clampf(card_age*7.0,0.0,1.0)
+	var title_rect:=Rect2(panel.position+Vector2(0,0)*u,Vector2(panel.size.x,33*u))
+	_center_text_outline(title_rect,"修为精进",maxi(14,roundi(27*u)),Color("#edd5a3",alpha),1)
+	_center_text(Rect2(panel.position+Vector2(0,35)*u,Vector2(panel.size.x,22*u)),"择一道法 · 战斗暂停",maxi(8,roundi(12*u)),Color("#c1ad86",alpha))
+	var reroll: Rect2=layout["reroll"]
+	var available: bool=main_ref.can_reroll_level_cards() and card_action=="" and card_age>=CARD_ENTER_TIME+2.0*CARD_STAGGER
+	var hover:=available and reroll.has_point(get_viewport().get_mouse_position())
+	_card_plate(reroll,6*u,Color("#192b23",0.95),Color("#c6a26c" if hover else ("#8e7955" if available else "#59645b"),0.9),u)
+	var text_value: String="刷新  %d/%d · F"%[main_ref.rerolls_remaining,main_ref.REROLLS_PER_STAGE] if available else ("刷新中…" if card_action=="refresh" else "刷新不可用 · 剩余%d"%main_ref.rerolls_remaining)
+	_center_text(reroll,text_value,maxi(7,roundi(12*u)),Color("#ddc59d" if available else "#89958b"))
+	var cards: Array=layout["cards"]
+	for i in range(mini(3,main_ref.level_cards.size())):
+		_draw_lingfu_card(_animated_card_rect(cards[i],i,u),main_ref.level_cards[i],i,u,_card_opacity(i))
 
-	_center_text(Rect2(panel_rect.position.x + 24.0 * scale, panel_rect.position.y + 6.0 * scale, panel_rect.size.x - 48.0 * scale, 36.0 * scale), "修为精进 · 选择一项", header_title_size, Color(INK_BONE,clampf(state_age*6,0.35,1.0)))
-	_center_text(Rect2(panel_rect.position.x + 20.0 * scale, panel_rect.position.y + 43.0 * scale, panel_rect.size.x - 40.0 * scale, 24.0 * scale), "择一道法，改变本局构筑方向  ·  选择期间战斗与计时暂停", subtitle_size, Color("#a5b8b0"))
-	# Keep the refresh button below the existing panel, outside the card artwork.
-	var reroll_rect: Rect2 = layout["reroll"]
-	var can_reroll: bool = main_ref.can_reroll_level_cards()
-	var reroll_hovered := can_reroll and reroll_rect.has_point(get_viewport().get_mouse_position())
-	var reroll_tint := Color("#82a99b") if can_reroll else Color("#6e7774")
-	draw_rect(reroll_rect, Color("#20332e", 0.98) if can_reroll else Color("#16201e", 0.94))
-	draw_rect(reroll_rect, reroll_tint, false, 1.7 * scale if reroll_hovered else 1.05 * scale)
-	var reroll_label := "刷新选项  %d/%d  ·  F" % [main_ref.rerolls_remaining, main_ref.REROLLS_PER_STAGE] if can_reroll else "刷新不可用  ·  剩余 %d" % main_ref.rerolls_remaining
-	_center_text(reroll_rect, reroll_label, maxi(9, roundi(13.0 * scale)), reroll_tint)
-
-	for i in range(mini(3, main_ref.level_cards.size())):
-		var card: Dictionary = main_ref.level_cards[i]
-		var rect: Rect2 = card_rects[i]
-		var card_id := str(card.get("id", ""))
-		var card_kind := str(card.get("kind", ""))
-		var icon_id := str(card.get("icon", card_id))
-		var locked_info := card_kind == "branch_required_info"
-		var accent := Color("#756d5e") if locked_info else _skill_selection_accent(icon_id, card_id)
-		var hovered := not locked_info and rect.has_point(get_viewport().get_mouse_position())
-		var border_alpha := 1.0 if hovered else 0.78
-		_ink_panel(rect, Color(accent, border_alpha), scale)
-		if hovered:
-			draw_rect(rect.grow(2*scale), Color(accent,0.54), false,2*scale)
-
-		var art_height := minf(206.0 * scale, rect.size.y * 0.52)
-		var art_rect := Rect2(rect.position + Vector2(8.0, 8.0) * scale, Vector2(rect.size.x - 16.0 * scale, art_height))
-		_draw_skill_card_illustration(art_rect, icon_id, accent)
-		if locked_info:
-			draw_rect(art_rect, Color("#070809", 0.38))
-
-		var tag := "攻击"
-		if card_kind == "branch_required_info":
-			tag = "提示"
-		elif card_kind == "skill_evolution":
-			tag = "进化"
-		elif card_kind == "skill_branch":
-			tag = "分支"
-		elif card_kind == "element_cultivation":
-			tag = "修炼"
-		elif card_kind in ["artifact_acquire", "artifact_level"]:
-			tag = "法宝"
-		elif card_kind in ["general_upgrade", "active_skill_upgrade"]:
-			tag = "强化"
-		var tag_rect := Rect2(art_rect.end.x - 23.0 * scale, art_rect.position.y + 12.0 * scale, 17.0 * scale, 62.0 * scale)
-		draw_rect(tag_rect, Color("#172521", 0.86))
-		draw_rect(tag_rect, Color(accent.r, accent.g, accent.b, 0.92), false, 1.0 * scale)
-		for char_index in range(tag.length()):
-			_center_text(Rect2(tag_rect.position.x, tag_rect.position.y + (5.0 + char_index * 14.0) * scale, tag_rect.size.x, 13.0 * scale), tag.substr(char_index, 1), maxi(8, roundi(10.0 * scale)), accent)
-
-		var title_text := str(card.get("name", "未知术法"))
-		var title_size := maxi(11, roundi(18.0 * scale))
-		while title_size > 10 and INK_FONT.get_string_size(title_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, title_size).x > rect.size.x - 26.0 * scale:
-			title_size -= 1
-		var title_y := art_rect.end.y + 6.0 * scale
-		_center_text(Rect2(rect.position.x + 12.0 * scale, title_y, rect.size.x - 24.0 * scale, 23.0 * scale), title_text, title_size, Color("#b8ad99") if locked_info else Color("#e6e2d5"))
-		_center_text(Rect2(rect.position.x + 12.0 * scale, title_y + 22.0 * scale, rect.size.x - 24.0 * scale, 17.0 * scale), str(card.get("category", _upgrade_category(card_id))), maxi(8, roundi(11.0 * scale)), accent)
-
-		var footer_y := rect.end.y - 14.0 * scale
-		var divider_y_card := rect.end.y - 47.0 * scale
-		var desc_y := title_y + 39.0 * scale
-		var desc_height := maxf(20.0 * scale, divider_y_card - desc_y - 8.0 * scale)
-		_draw_wrapped_text(Rect2(rect.position.x + 15.0 * scale, desc_y, rect.size.x - 30.0 * scale, desc_height), str(card.get("desc", "")), maxi(8, roundi(12.0 * scale)), MUTED_COLOR if locked_info else TEXT_COLOR, 3)
-		draw_line(Vector2(rect.position.x + 14.0 * scale, divider_y_card), Vector2(rect.end.x - 14.0 * scale, divider_y_card), Color("#53776a", 0.75), 1.0 * scale)
-		draw_colored_polygon(PackedVector2Array([
-			Vector2(rect.position.x + 18.0 * scale, divider_y_card + 17.0 * scale),
-			Vector2(rect.position.x + 23.0 * scale, divider_y_card + 12.0 * scale),
-			Vector2(rect.position.x + 28.0 * scale, divider_y_card + 17.0 * scale),
-			Vector2(rect.position.x + 23.0 * scale, divider_y_card + 22.0 * scale)
-		]), Color("#b85c4b"))
-		var effect := _card_effect_line(card)
-		_text(Vector2(rect.position.x + 34.0 * scale, divider_y_card + 21.0 * scale), effect, _fit_font_size(effect,rect.size.x-42*scale,maxi(8,roundi(11*scale)),6), Color("#a5b8b0"))
-		var footer_text := "先选择前两项" if locked_info else "按 %d 选择  ·  点击卡片" % (i + 1)
-		_center_text(Rect2(rect.position.x + 8.0 * scale, footer_y - 2.0 * scale, rect.size.x - 16.0 * scale, 13.0 * scale), footer_text, maxi(8, roundi(10.5 * scale)), Color("#e6e2d5") if hovered else MUTED_COLOR)
-		if hovered:
-			draw_rect(rect.grow(2.0 * scale), Color(accent.r, accent.g, accent.b, 0.45), false, 2.0 * scale)
 
 func _draw_objective_panel(view: Vector2) -> void:
 	var objective := objective_data()
@@ -1456,29 +1669,21 @@ func _hud_layout(view: Vector2) -> Dictionary:
 	return {"scale": scale, "compact": false, "status": status_rect, "objective": objective_rect, "time": time_rect, "skill": skill_rect, "build": build_rect, "controls": controls_rect, "boss": boss_rect}
 
 func _level_up_layout(view: Vector2) -> Dictionary:
-	var hud_scale := minf(view.x / 1280.0, view.y / 720.0)
-	# 1280x720: 840x406 panel with 256x311 cards. Leave the bottom HUD and
-	# action controls clear, including the refresh button and its hit region.
-	var hud := _reference_hud_layout(view)
-	var top: float = hud["boss_health"].end.y + 18.0 * hud_scale
-	var bottom: float = hud["skill_row"].position.y - 22.0 * hud_scale
-	var scale := minf(hud_scale, minf((bottom-top)/442.0, view.x*0.70/840.0))
-	var panel_width := 840.0 * scale
-	var panel_height := 406.0 * scale
-	var total_height := 442.0 * scale
-	var panel_rect := Rect2((view.x-panel_width)*0.5, top+maxf(0.0,(bottom-top-total_height)*0.5), panel_width, panel_height)
-	var header_height := 86.0 * scale
-	var inner_margin := 20.0 * scale
-	var gap := 16.0 * scale
-	var card_width := (panel_width-inner_margin*2.0-gap*2.0)/3.0
-	var card_y := panel_rect.position.y+header_height
-	var card_height := panel_rect.end.y-card_y-9.0*scale
-	var cards: Array = []
+	var hud_scale:=minf(view.x/1280.0,view.y/720.0)
+	var hud:=_reference_hud_layout(view)
+	var top: float=hud["boss_health"].end.y+20.0*hud_scale
+	var bottom: float=hud["skill_row"].position.y-24.0*hud_scale
+	var u:=minf(hud_scale,minf((bottom-top)/375.0,view.x*0.56/690.0))
+	var panel_width:=690.0*u
+	var panel_height:=340.0*u
+	var panel:=Rect2((view.x-panel_width)*0.5,top+maxf(0.0,(bottom-top-375*u)*0.5),panel_width,panel_height)
+	var header:=70.0*u
+	var cards: Array=[]
 	for i in range(3):
-		cards.append(Rect2(panel_rect.position.x+inner_margin+float(i)*(card_width+gap),card_y,card_width,card_height))
-	var reroll_size := Vector2(188.0,28.0)*scale
-	var reroll_rect := Rect2(Vector2(panel_rect.get_center().x-reroll_size.x*0.5,panel_rect.end.y+8.0*scale),reroll_size)
-	return {"panel":panel_rect,"cards":cards,"reroll":reroll_rect,"header_height":header_height,"scale":scale}
+		cards.append(Rect2(panel.position+Vector2(12+i*228,70)*u,Vector2(210,265)*u))
+	var reroll_size:=Vector2(176,28)*u
+	var reroll:=Rect2(Vector2(panel.get_center().x-reroll_size.x*0.5,panel.end.y+7*u),reroll_size)
+	return {"panel":panel,"cards":cards,"reroll":reroll,"header_height":header,"scale":u}
 
 
 func _draw_cloud_motif(origin: Vector2, scale: float, color: Color) -> void:
@@ -1604,42 +1809,29 @@ func _skill_selection_accent(icon_id: String, card_id: String) -> Color:
 	return _upgrade_color(card_id)
 
 
-func _draw_skill_card_illustration(art_rect: Rect2, icon_id: String, accent: Color) -> void:
-	var unit := clampf(minf(art_rect.size.x / 320.0, art_rect.size.y / 208.0), 0.42, 1.0)
-	draw_rect(art_rect, Color("#080d12"))
-	var inset := 4.0 * unit
-	var image_rect := Rect2(art_rect.position + Vector2(inset, inset), art_rect.size - Vector2(inset * 2.0, inset * 2.0))
-	var painted_region := _skill_selection_art_region(icon_id)
-	var wood_icon := _wood_icon_for(icon_id)
+func _draw_skill_card_illustration(art_rect: Rect2, icon_id: String, accent: Color, alpha: float = 1.0) -> void:
+	var image_rect:=art_rect.grow(-1.0)
+	var painted_region:=_skill_selection_art_region(icon_id)
+	var wood_icon:=_wood_icon_for(icon_id)
+	var modulate_art:=Color(1,1,1,alpha)
 	if _ink_icon_region(icon_id).has_area():
-		var side := minf(image_rect.size.x,image_rect.size.y)
-		draw_texture_rect_region(INK_ICONS,Rect2(image_rect.get_center()-Vector2.ONE*side*0.5,Vector2.ONE*side),_ink_icon_region(icon_id))
+		var side:=minf(image_rect.size.x,image_rect.size.y)
+		draw_texture_rect_region(INK_ICONS,Rect2(image_rect.get_center()-Vector2.ONE*side*0.5,Vector2.ONE*side),_ink_icon_region(icon_id),modulate_art)
 	elif painted_region.has_area():
-		draw_texture_rect_region(SKILL_SELECTION_PAINTED_ATLAS, _skill_selection_fit_rect(image_rect), painted_region, Color.WHITE, false, true)
-	elif wood_icon != null:
-		var ratio: float = minf(image_rect.size.x / wood_icon.get_width(), image_rect.size.y / wood_icon.get_height())
-		var size := wood_icon.get_size() * ratio * 0.94
-		draw_rect(image_rect, Color(0.12, 0.19, 0.10, 0.48))
-		draw_texture_rect(wood_icon, Rect2(image_rect.get_center() - size * 0.5, size), false)
+		draw_texture_rect_region(SKILL_SELECTION_PAINTED_ATLAS,_skill_selection_fit_rect(image_rect),painted_region,modulate_art,false,true)
+	elif wood_icon!=null:
+		var ratio:=minf(image_rect.size.x/wood_icon.get_width(),image_rect.size.y/wood_icon.get_height())
+		var size:=wood_icon.get_size()*ratio
+		draw_texture_rect(wood_icon,Rect2(image_rect.get_center()-size*0.5,size),false,modulate_art)
 	elif _uses_water_formation_card_art(icon_id):
-		# The water skill uses a dedicated high-detail vortex illustration; the card frame stays live UI.
-		draw_texture_rect(WATER_COLD_TIDE_CARD_TEXTURE, image_rect, false)
-		draw_rect(image_rect, Color(0.015, 0.02, 0.025, 0.025))
+		draw_texture_rect(WATER_COLD_TIDE_CARD_TEXTURE,image_rect,false,modulate_art)
 	else:
-		var art_region := _skill_card_art_region(icon_id)
-		if art_region.size.x > 0.0:
-			draw_texture_rect_region(SKILL_CARD_ART_ATLAS, image_rect, art_region, Color.WHITE, false)
-			draw_rect(image_rect, Color(0.015, 0.02, 0.025, 0.08))
+		var region:=_skill_card_art_region(icon_id)
+		if region.has_area():
+			draw_texture_rect_region(SKILL_CARD_ART_ATLAS,image_rect,region,modulate_art)
 		else:
-			draw_rect(art_rect, Color(accent.r, accent.g, accent.b, 0.12))
-			draw_circle(art_rect.get_center(), minf(art_rect.size.y * 0.38, art_rect.size.x * 0.22), Color(accent.r, accent.g, accent.b, 0.12))
-			_draw_card_art(art_rect.get_center(), icon_id, accent, minf(54.0 * unit, art_rect.size.y * 0.3))
-			draw_rect(art_rect.grow(-4.0 * unit), Color(accent.r, accent.g, accent.b, 0.1), false, 1.0 * unit)
-	draw_rect(art_rect, Color(accent.r, accent.g, accent.b, 0.52), false, 1.0 * unit)
-	draw_line(art_rect.position + Vector2(7.0 * unit, 7.0 * unit), art_rect.position + Vector2(27.0 * unit, 7.0 * unit), Color("#82a99b", 0.72), 1.2 * unit)
-	draw_line(art_rect.position + Vector2(7.0 * unit, 7.0 * unit), art_rect.position + Vector2(7.0 * unit, 27.0 * unit), Color("#82a99b", 0.72), 1.2 * unit)
-	draw_line(Vector2(art_rect.end.x - 7.0 * unit, art_rect.end.y - 7.0 * unit), Vector2(art_rect.end.x - 27.0 * unit, art_rect.end.y - 7.0 * unit), Color("#82a99b", 0.72), 1.2 * unit)
-	draw_line(Vector2(art_rect.end.x - 7.0 * unit, art_rect.end.y - 7.0 * unit), Vector2(art_rect.end.x - 7.0 * unit, art_rect.end.y - 27.0 * unit), Color("#82a99b", 0.72), 1.2 * unit)
+			draw_circle(art_rect.get_center(),minf(art_rect.size.y*0.30,art_rect.size.x*0.20),Color(accent,0.22*alpha))
+			_center_text(art_rect,"道",maxi(8,roundi(art_rect.size.y*0.35)),Color(accent,alpha))
 
 
 func _uses_water_formation_card_art(icon_id: String) -> bool:
@@ -1948,11 +2140,15 @@ func reroll_button_at(screen_position: Vector2) -> bool:
 
 
 func card_index_at(screen_position: Vector2) -> int:
+	_sync_card_animation()
+	if main_ref == null or main_ref.state!="level_up":
+		return -1
 	var view := get_viewport_rect().size
 	var layout := _level_up_layout(view)
 	var card_rects: Array = layout["cards"]
 	for i in range(mini(3, main_ref.level_cards.size())):
-		if card_rects[i].has_point(screen_position):
+		var rect: Rect2=_animated_card_rect(card_rects[i],i,float(layout["scale"]))
+		if card_action=="" and _card_opacity(i)>0.1 and rect.has_point(screen_position):
 			return i
 	return -1
 

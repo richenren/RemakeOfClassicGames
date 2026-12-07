@@ -332,11 +332,11 @@ func _input(event: InputEvent) -> void:
 			get_tree().reload_current_scene()
 			return
 		if state == "level_up" and event.keycode == KEY_F:
-			_reroll_level_cards()
+			hud.request_card_refresh()
 			get_viewport().set_input_as_handled()
 			return
 		if state == "level_up" and event.keycode >= KEY_1 and event.keycode <= KEY_3:
-			_select_upgrade(int(event.keycode - KEY_1))
+			hud.request_card_selection(int(event.keycode - KEY_1))
 			return
 
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
@@ -344,9 +344,9 @@ func _input(event: InputEvent) -> void:
 			return
 		if state == "level_up":
 			if hud.reroll_button_at(event.position):
-				_reroll_level_cards()
+				hud.request_card_refresh()
 			else:
-				_select_upgrade(hud.card_index_at(event.position))
+				hud.request_card_selection(hud.card_index_at(event.position))
 		elif state == "playing":
 			match hud.reference_action_at(event.position):
 				"cast":
@@ -383,9 +383,9 @@ func _handle_screen_touch(event: InputEventScreenTouch) -> void:
 	if event.pressed:
 		if state == "level_up":
 			if hud.reroll_button_at(event.position):
-				_reroll_level_cards()
+				hud.request_card_refresh()
 			else:
-				_select_upgrade(hud.card_index_at(event.position))
+				hud.request_card_selection(hud.card_index_at(event.position))
 			return
 		if state == "paused":
 			if hud.overlay_button_at(event.position):
@@ -1271,19 +1271,25 @@ func _has_general_card() -> bool:
 	return false
 
 
-func _select_upgrade(index: int) -> void:
+func _can_select_upgrade(index: int) -> bool:
 	if state != "level_up" or index < 0 or index >= level_cards.size():
-		return
+		return false
 	var upgrade: Dictionary = level_cards[index]
 	var kind := str(upgrade.get("kind", ""))
 	var artifact_id := str(upgrade.get("artifact_id", ""))
 	if kind == "branch_required_info":
-		return
+		return false
 	if kind == "artifact_acquire" and not _can_acquire_artifact(artifact_id):
-		return
+		return false
 	if kind == "artifact_level" and not _can_level_artifact(artifact_id):
+		return false
+	return true
+
+
+func _select_upgrade(index: int) -> void:
+	if not _can_select_upgrade(index):
 		return
-	_apply_upgrade(upgrade)
+	_apply_upgrade(level_cards[index])
 	state = "playing"
 	_maybe_level_up()
 
