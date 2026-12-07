@@ -6,6 +6,14 @@ const RECHARGE := 60.0
 const KILL_ENERGY := 0.4
 const BOSS_DAMAGE_CAP := 0.10
 const MAX_TARGETS := 16
+# Preserve old forward-most reach (75 + 260), but no rearward footprint.
+# One shared authoritative front drives both contacts and the shader.
+const WATER_REACH := 335.0
+const WATER_HALF_ANGLE := deg_to_rad(46.0)
+const WATER_GATHER_END := 0.18
+const WATER_FULL_TIME := 1.2
+const WATER_CONTACT_END := 1.25
+const WATER_SHATTER_LIMIT := 32
 const DEFINITIONS := {
 	"metal":{"name":"万剑归宗","detail":"万剑聚合，沿前方贯穿斩击。","duration":2.1,"radius":300.0,"events":[0.72,1.05,1.42],"color":Color("#e4bf70")},
 	"wood":{"name":"万木镇邪","detail":"古木破土，根系囚禁邪祟。","duration":3.6,"radius":245.0,"events":[0.65,1.65,2.65],"color":Color("#8fb77a")},
@@ -27,6 +35,7 @@ var anchors: Array[Dictionary] = []
 var strikes: Array[Dictionary] = []
 var damage_paid: Dictionary = {}
 var affected: Dictionary = {}
+var water_shatters: Array[Vector2] = []
 var vfx: Node2D
 
 func _ready() -> void:
@@ -77,6 +86,7 @@ func cast() -> bool:
 	strikes.clear()
 	damage_paid.clear()
 	affected.clear()
+	water_shatters.clear()
 	origin=main_ref.player.position
 	var target=main_ref._find_combat_target(origin,definition()["radius"])
 	direction=main_ref.player.facing.normalized()
@@ -85,7 +95,7 @@ func cast() -> bool:
 	if direction.length_squared()<0.01:
 		direction=Vector2.RIGHT
 	center=origin
-	if element in ["water","fire","thunder"]:
+	if element in ["fire","thunder"]:
 		center=main_ref.manor.clip_segment(origin,(origin+direction*75).clamp(main_ref.manor.MIN_POS,main_ref.manor.MAX_POS),0.0)
 	if element=="wood":
 		var victims:=_candidates(origin,float(definition()["radius"]))
@@ -130,6 +140,10 @@ func tick(delta: float) -> void:
 		energy=minf(RECHARGE,energy+maxf(0,delta))
 		return
 	age=minf(float(definition()["duration"]),age+maxf(0,delta))
+	# Water reaches targets continuously, once, as the fixed-origin front expands.
+	# Large frame deltas still process the full contact phase before shattering.
+	if element=="water" and event_index<2:
+		_water_contact(minf(age,WATER_CONTACT_END))
 	var events: Array=definition()["events"]
 	while event_index<events.size() and age>=float(events[event_index]):
 		_hit_event(event_index)
@@ -147,6 +161,7 @@ func cancel() -> void:
 	strikes.clear()
 	damage_paid.clear()
 	affected.clear()
+	water_shatters.clear()
 	if is_instance_valid(vfx):
 		vfx.sync()
 
@@ -171,6 +186,33 @@ func _hurt(enemy, amount: float) -> void:
 	enemy.take_damage(actual)
 	damage_paid[id]=prior+maxf(0.0,before-enemy.hp)
 
+static func water_front_reach(t: float) -> float:
+	return WATER_REACH*clampf((t-WATER_GATHER_END)/(WATER_FULL_TIME-WATER_GATHER_END),0.0,1.0)
+
+func water_contains(at: Vector2, reach: float) -> bool:
+	if reach<=0.0:
+		return false
+	var relative:=at-origin
+	var d2:=relative.length_squared()
+	var along:=relative.dot(direction)
+	# A finite 92-degree sector, not a translated disc or infinite cone.
+	return along>0.0 and d2<=reach*reach and along*along>=d2*pow(cos(WATER_HALF_ANGLE),2.0)
+
+func _water_contact(t: float) -> void:
+	var reach:=water_front_reach(t)
+	if reach<=0.0:
+		return
+	# No sort, allocation, or per-target scene nodes; enemies are already bounded.
+	for enemy in main_ref.enemies:
+		if not is_instance_valid(enemy) or enemy.hp<=0.0 or affected.has(enemy.get_instance_id()):
+			continue
+		if not water_contains(enemy.position,reach):
+			continue
+		affected[enemy.get_instance_id()]=true
+		enemy.apply_wet(2.6)
+		enemy.apply_freeze(1.8)
+		_hurt(enemy,55.0)
+
 func _hit_event(index: int) -> void:
 	match element:
 		"metal":
@@ -188,18 +230,14 @@ func _hit_event(index: int) -> void:
 				enemy.apply_wood_bind(2.1 if index==0 else 0.75)
 				_hurt(enemy,[24.0,35.0,82.0][index])
 		"water":
-			for enemy in _candidates(center,260.0):
-				var relative: Vector2=enemy.position-center
-				var id: int=enemy.get_instance_id()
-				if index<2:
-					var reach:=85.0+float(index)*275.0
-					if relative.dot(direction)>reach-100.0 or affected.has(id):
+			if index==2:
+				for enemy in main_ref.enemies:
+					if not is_instance_valid(enemy) or enemy.hp<=0.0 or not affected.has(enemy.get_instance_id()):
 						continue
-					affected[id]=true
-					enemy.apply_wet(2.6)
-					enemy.apply_freeze(1.8)
-					_hurt(enemy,55.0)
-				elif affected.has(id):
+					if not water_contains(enemy.position,WATER_REACH):
+						continue
+					if water_shatters.size()<WATER_SHATTER_LIMIT:
+						water_shatters.append(enemy.position)
 					_hurt(enemy,105.0)
 					enemy.apply_slow(1.0,0.65)
 		"fire":

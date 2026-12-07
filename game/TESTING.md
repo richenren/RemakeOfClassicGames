@@ -494,3 +494,7 @@ GitHub Actions 工作流：`.github/workflows/godot-prototype-tests.yml`
 - 本地Godot 4.7.2：2174项通过、0失败；新增50项法坛开放式布局断言。升级卡、战斗、奥义、输入与净化机制不变。
 - CI `clock-hud/` 从3张增加到4张，新增与反馈对应的00:16开局升级卡实际视口；原三张保留。见[47号文档复修记录](../docs/47-古铜刻漏战斗HUD与奥义布局.md)。
 - Godot 4.5.1 [CI 47800263261](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47800263261) 全部通过；已人工复核[开局升级](../docs/previews/scheme-c-early-choice-render.jpg)、[净化中](../docs/previews/scheme-c-altar-active-render.jpg)、[离坛衰减](../docs/previews/scheme-c-altar-decay-render.jpg)实际视口。
+
+### 沧海冰封递进式寒潮
+- 本地Godot 4.7.2：2190项通过、0失败；新增16项专项覆盖前缘/命中同步、固定施法原点、进度增长、侧后和超距排除、晶簇排序及共享建筑遮罩、暂停、碎冰与清理。保留2174项原有效回归。
+- CI增加 `ice-ultimate/` 33张实际时序帧与5张阶段图，原20张奥义及其余所有截图保留；[48号设计与实施](../docs/48-沧海冰封递进式寒潮.md)。

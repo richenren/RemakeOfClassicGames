@@ -3,6 +3,17 @@ extends Node2D
 ## root/rock sprites use their own appropriate layers. No gameplay in draw.
 const ART_PATH := "res://assets/sprites/ultimate/ultimate_vfx.webp"
 const CELL := 256
+const WATER_FROST: Texture2D = preload("res://assets/sprites/ultimate/water_forward_frost.webp")
+const WATER_SHADER = preload("res://shaders/ultimate_forward_frost.gdshader")
+const WATER_FIELD_SIZE := Vector2(350,500)
+const WATER_ANCHOR_UV := Vector2(0.017,0.522)
+# Fixed polar roots: differing radii, angles and heights, never a moving wave.
+const FROST_CRYSTALS := [
+	Vector3(58,-11,23),Vector3(93,23,27),Vector3(119,-34,32),
+	Vector3(141,8,25),Vector3(173,35,34),Vector3(186,-17,31),
+	Vector3(222,-37,42),Vector3(235,14,35),Vector3(258,32,42),
+	Vector3(285,-6,35),Vector3(310,-28,40),Vector3(316,21,44)
+]
 const IDS := ["metal","wood","water","fire","earth","thunder"]
 # Eight lesser suns surround one high central sun, with intentionally uneven
 # footprints. Visual only: the controller owns the circular damage region.
@@ -14,6 +25,8 @@ var ground: Node2D
 var aerial: Node2D
 var props: Array[Sprite2D]=[]
 var atlas: Texture2D
+var frost: Sprite2D
+var frost_material: ShaderMaterial
 
 func _ready() -> void:
 	atlas=load(ART_PATH) as Texture2D
@@ -23,6 +36,25 @@ func _ready() -> void:
 	ground.material=controller.main_ref.manor.ground_mask_material
 	add_child(ground)
 	ground.draw.connect(_draw_ground)
+	# A single reusable quad, with a shader-owned radial reveal. The ice texture
+	# never translates or scales during the cast.
+	frost=Sprite2D.new()
+	frost.texture=WATER_FROST
+	frost.centered=false
+	frost.offset=-WATER_FROST.get_size()*WATER_ANCHOR_UV
+	frost.scale=WATER_FIELD_SIZE/WATER_FROST.get_size()
+	frost.z_as_relative=false
+	frost.z_index=14
+	frost_material=ShaderMaterial.new()
+	frost_material.shader=WATER_SHADER
+	frost_material.set_shader_parameter("walkable_mask",controller.main_ref.manor.walkable_mask)
+	frost_material.set_shader_parameter("field_size",WATER_FIELD_SIZE)
+	frost_material.set_shader_parameter("anchor_uv",WATER_ANCHOR_UV)
+	frost_material.set_shader_parameter("sector_cos",cos(controller.WATER_HALF_ANGLE))
+	frost_material.set_shader_parameter("max_reach",controller.WATER_REACH)
+	frost.material=frost_material
+	frost.hide()
+	add_child(frost)
 	aerial=Node2D.new()
 	aerial.z_as_relative=false
 	aerial.z_index=507
@@ -49,11 +81,11 @@ func _art(c: CanvasItem, id: String, at: Vector2, size: Vector2, alpha: float, a
 	c.draw_texture_rect_region(atlas,Rect2(-size*0.5,size),region(id,secondary),Color(1,1,1,clampf(alpha,0,1)),false,true)
 	c.draw_set_transform(Vector2.ZERO)
 
-func _prop(i: int, id: String, at: Vector2, size: float, alpha: float) -> void:
+func _prop(i: int, id: String, at: Vector2, size: float, alpha: float, secondary: bool=false) -> void:
 	if i>=props.size() or alpha<=0.001 or not controller.main_ref.manor.is_free(at,0):
 		return
 	var s:=props[i]
-	s.region_rect=region(id)
+	s.region_rect=region(id,secondary)
 	s.position=at-Vector2(0,size*0.40)
 	s.scale=Vector2.ONE*size/CELL
 	s.z_index=controller.main_ref.manor.depth(at.y)
@@ -63,9 +95,25 @@ func _prop(i: int, id: String, at: Vector2, size: float, alpha: float) -> void:
 func sync() -> void:
 	for prop in props:
 		prop.hide()
+	frost.hide()
 	if controller.active:
 		var t: float=controller.age
 		match controller.element:
+			"water":
+				var reach: float=controller.water_front_reach(t)
+				if reach>0.0:
+					frost.position=controller.origin
+					frost.rotation=controller.direction.angle()
+					frost_material.set_shader_parameter("front",reach)
+					frost_material.set_shader_parameter("age",t)
+					frost.show()
+				for i in range(FROST_CRYSTALS.size()):
+					var seed: Vector3=FROST_CRYSTALS[i]
+					var at: Vector2=controller.origin+controller.direction.rotated(deg_to_rad(seed.y))*seed.x
+					var onset: float=controller.WATER_GATHER_END+(controller.WATER_FULL_TIME-controller.WATER_GATHER_END)*seed.x/controller.WATER_REACH
+					var grow:=smoothstep(onset,onset+0.20,t)
+					var fade:=1-smoothstep(2.12,3.10,t)
+					_prop(i,"water",at,seed.z*maxf(0.1,grow),grow*fade*0.88,true)
 			"wood":
 				for i in range(controller.anchors.size()):
 					var item: Dictionary=controller.anchors[i]
@@ -104,16 +152,14 @@ func _draw_ground() -> void:
 				var at: Vector2=item["position"]
 				_art(ground,"wood",at,Vector2.ONE*94,smoothstep(0.2,0.8,t)*(1-smoothstep(2.7,3.6,t))*0.65,0,true)
 		"water":
-			# A moving front, not a static disc: three wide overlapping foam crests.
-			var p:=clampf((t-0.25)/1.5,0,1)
-			var fade:=smoothstep(0.15,0.42,t)*(1-smoothstep(1.65,2.1,t))
-			for i in range(3):
-				var at:=center+dir*(-170+340*p)+dir.orthogonal()*float(i-1)*110
-				_art(ground,"water",at,Vector2(205,225),fade,dir.angle())
-			if t>=1.9:
-				for enemy in controller.main_ref.enemies:
-					if is_instance_valid(enemy) and controller.affected.has(enemy.get_instance_id()):
-						_art(ground,"water",enemy.position,Vector2.ONE*(80+60*smoothstep(1.9,2.5,t)),1-smoothstep(2.15,3.1,t),0,true)
+			# Source condensation only, followed by the fixed-origin shader reveal.
+			var gather:=sin(clampf(t/0.32,0.0,1.0)*PI)
+			if gather>0.0:
+				_art(ground,"water",origin+Vector2(0,12)+dir*8,Vector2(43,36),gather*0.65,dir.angle(),true)
+			if t>=2.1:
+				var shatter:=smoothstep(2.1,2.65,t)
+				for at in controller.water_shatters:
+					_art(ground,"water",at,Vector2.ONE*(64+55*shatter),(1-smoothstep(2.12,3.04,t))*0.8,0,true)
 		"fire":
 			# Radiant light and tiny transient flares only. No persistent ground fire.
 			for i in range(9):
@@ -163,11 +209,12 @@ func _draw_aerial() -> void:
 				var p:=smoothstep(1.42,1.95,t)
 				_art(aerial,"metal",origin+dir*(105+190*p)-Vector2(0,16),Vector2(225,180),1-p,dir.angle(),true)
 		"water":
-			if t>=0.72 and t<2.65:
-				for enemy in controller.main_ref.enemies:
-					if is_instance_valid(enemy) and enemy.hp>0 and controller.affected.has(enemy.get_instance_id()):
-						var p:=smoothstep(0.72,1.25,t)
-						_art(aerial,"water",enemy.position-Vector2(0,12),Vector2.ONE*(76+25*p),p*(1-smoothstep(1.95,2.65,t))*0.63,0,true)
+			# Enemy's existing freeze status art supplies body-bound frost;
+			# no wide opaque ice sheet on the aerial layer.
+			if t>=2.1 and t<2.52:
+				var p:=clampf((t-2.1)/0.42,0,1)
+				for at in controller.water_shatters:
+					_art(aerial,"water",at-Vector2(0,10+20*p),Vector2.ONE*(46+28*p),sin(p*PI)*0.38,0,true)
 		"fire":
 			var rise:=smoothstep(0.05,0.75,t)
 			var fade:=1-smoothstep(3.12,3.8,t)

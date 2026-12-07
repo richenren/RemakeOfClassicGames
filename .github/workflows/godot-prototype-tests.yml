@@ -79,6 +79,8 @@ jobs:
           test "$(find "$RUNNER_TEMP/ink-ui/supplement-depth" -name '*.png' | wc -l)" -eq 9
           test "$(find "$RUNNER_TEMP/ink-ui/fire-actors" -name '*.png' | wc -l)" -eq 3
           test "$(find "$RUNNER_TEMP/ink-ui/ultimates" -name '*.png' | wc -l)" -eq 20
+          test "$(find "$RUNNER_TEMP/ink-ui/ice-ultimate" -name '*.jpg' | wc -l)" -eq 33
+          test "$(find "$RUNNER_TEMP/ink-ui/ice-ultimate" -name '*.png' | wc -l)" -eq 5
           test "$(find "$RUNNER_TEMP/ink-ui/altar-elites" -name '*.png' | wc -l)" -eq 6
           test "$(find "$RUNNER_TEMP/ink-ui/feedback-refine" -name '*.png' | wc -l)" -eq 4
           test "$(find "$RUNNER_TEMP/ink-ui/artifact-eligibility" -name '*.png' | wc -l)" -eq 1

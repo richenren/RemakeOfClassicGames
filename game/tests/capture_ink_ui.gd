@@ -86,6 +86,7 @@ func _capture() -> void:
 	main.queue_free()
 	await process_frame
 	await _capture_ultimates()
+	await _capture_forward_frost()
 	await _capture_altar_and_elites()
 	await _capture_clock_hud()
 	quit(0)
@@ -301,6 +302,72 @@ func _capture_ultimates() -> void:
 	main.queue_free()
 	await process_frame
 	print("Saved 20 actual single-element ultimate viewport captures")
+
+func _capture_forward_frost() -> void:
+	var folder:=out_dir.path_join("ice-ultimate")
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder))!=OK:
+		quit(1)
+		return
+	main=SCENE.instantiate()
+	root.add_child(main)
+	main.set_process(false)
+	main.merit_save_path=""
+	for enemy in main.enemies:
+		enemy.queue_free()
+	main.enemies.clear()
+	var at:=Vector2(1050,840)
+	main.player.position=at
+	main.player.z_index=main.manor.depth(at.y+30.0)
+	main.player.facing=Vector2(1,-0.3).normalized()
+	main.gameplay_camera.position=at+Vector2(135,-20)
+	main.gameplay_camera.force_update_scroll()
+	main.elapsed_seconds=405
+	main.player.level=14
+	main.primary_element="water"
+	main.skills={"water_array":{"level":5,"branch":"cold","evolved":"ice_array"}}
+	main.artifacts={"cold_relic":{"level":1}}
+	main.ultimate.sync_unlock()
+	main.ultimate.cast()
+	var dir: Vector2=main.ultimate.direction
+	for i in range(9):
+		var enemy: Node2D=ENEMY.new()
+		enemy.setup(["walker","armored","jumper"][i%3])
+		enemy.manor=main.manor
+		var offsets: Array[Vector2]=[Vector2(66,12),Vector2(123,-53),Vector2(143,42),Vector2(203,-66),Vector2(209,88),Vector2(274,16),Vector2(295,-97),Vector2(-80,-15),Vector2(140,180)]
+		enemy.position=at+offsets[i].rotated(dir.angle())
+		enemy.z_as_relative=false
+		enemy.z_index=main.manor.depth(enemy.position.y+30)
+		enemy.max_hp=600
+		enemy.hp=600
+		main.add_child(enemy)
+		main.enemies.append(enemy)
+	# Capture actual viewport frames at fixed simulation timestamps, not resized art.
+	# Hold actors at fixed positions to make the cast origin and front easy to compare.
+	for i in range(33):
+		var t:=float(i)*0.10
+		var delta:=maxf(0.0,t-main.ultimate.age) if main.ultimate.active else 0.0
+		for enemy in main.enemies:
+			enemy.freeze_timer=maxf(0.0,enemy.freeze_timer-delta)
+			enemy.wet_timer=maxf(0.0,enemy.wet_timer-delta)
+			enemy.hit_flash=maxf(0.0,enemy.hit_flash-delta)
+			enemy.queue_redraw()
+		main.ultimate.tick(delta)
+		main.damage_numbers.tick(delta)
+		await process_frame
+		await RenderingServer.frame_post_draw
+		var frame:=root.get_texture().get_image()
+		if frame==null or frame.is_empty() or frame.save_jpg(folder.path_join("frame-%02d.jpg"%i),0.92)!=OK:
+			push_error("Failed to capture forward frost frame %d"%i)
+			quit(1)
+			return
+		if i in [1,4,8,12,23]:
+			if frame.save_png(folder.path_join("phase-%02d.png"%i))!=OK:
+				quit(1)
+				return
+	main.queue_free()
+	await process_frame
+	print("Saved 33 actual forward frost viewport frames and 5 phase captures")
+
 
 func _shot(name: String) -> void:
 	# Let the HUD state entrance finish, then capture the actual viewport.
