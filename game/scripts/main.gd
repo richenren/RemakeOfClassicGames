@@ -304,6 +304,8 @@ func _input(event: InputEvent) -> void:
 		if event.keycode == KEY_ESCAPE:
 			if state == "playing":
 				state = "paused"
+				joystick_touch_id = -1
+				player.mobile_move = Vector2.ZERO
 			elif state == "paused":
 				state = "playing"
 			get_viewport().set_input_as_handled()
@@ -326,6 +328,8 @@ func _input(event: InputEvent) -> void:
 			return
 
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.device == InputEvent.DEVICE_ID_EMULATION:
+			return
 		if state == "level_up":
 			if hud.reroll_button_at(event.position):
 				_reroll_level_cards()
@@ -339,10 +343,18 @@ func _input(event: InputEvent) -> void:
 					use_heal()
 				"pause":
 					state = "paused"
+					joystick_touch_id = -1
+					player.mobile_move = Vector2.ZERO
 		elif state == "paused":
-			state = "playing"
+			if hud.overlay_button_at(event.position):
+				state = "playing"
+			else:
+				hud.overlay_inspect(event.position)
 		elif state == "game_over" or state == "victory":
-			get_tree().reload_current_scene()
+			if hud.overlay_button_at(event.position):
+				get_tree().reload_current_scene()
+			else:
+				hud.overlay_inspect(event.position)
 
 	if event is InputEventScreenTouch:
 		_handle_screen_touch(event)
@@ -352,6 +364,8 @@ func _input(event: InputEvent) -> void:
 
 
 func _handle_screen_touch(event: InputEventScreenTouch) -> void:
+	hud.touch_mode = true
+	get_viewport().set_input_as_handled()
 	if event.pressed:
 		if state == "level_up":
 			if hud.reroll_button_at(event.position):
@@ -360,22 +374,30 @@ func _handle_screen_touch(event: InputEventScreenTouch) -> void:
 				_select_upgrade(hud.card_index_at(event.position))
 			return
 		if state == "paused":
-			state = "playing"
+			if hud.overlay_button_at(event.position):
+				state = "playing"
+			else:
+				hud.overlay_inspect(event.position)
 			return
 		if state == "game_over" or state == "victory":
-			get_tree().reload_current_scene()
+			if hud.overlay_button_at(event.position):
+				get_tree().reload_current_scene()
+			else:
+				hud.overlay_inspect(event.position)
 			return
 		if state != "playing":
 			return
 		var view := get_viewport_rect().size
 		if hud.reference_action_at(event.position) == "pause":
 			state = "paused"
+			joystick_touch_id = -1
+			player.mobile_move = Vector2.ZERO
 			return
 		# Delay a touch action until release so holding shows details without casting
 		# or consuming the healing potion.
 		if hud.begin_touch_inspect(event.index, event.position):
 			return
-		if event.position.x < view.x * 0.42 and event.position.y > view.y * 0.52 and joystick_touch_id == -1:
+		if hud._touch_layout(view)["joystick_rect"].has_point(event.position) and joystick_touch_id == -1:
 			joystick_touch_id = event.index
 			_update_mobile_move(event.position)
 	else:

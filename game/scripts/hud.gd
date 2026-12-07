@@ -31,6 +31,17 @@ const HUD_SKILL_CLUSTER_FRAME: Texture2D = preload("res://assets/sprites/hud_ref
 const HUD_XP_FOOTER_FRAME: Texture2D = preload("res://assets/sprites/hud_reference/xp_footer.svg")
 const HUD_PAUSE_FRAME: Texture2D = preload("res://assets/sprites/hud_reference/pause_button.svg")
 
+const INK_ICONS: Texture2D = preload("res://assets/sprites/ui_ink/general_icons.webp")
+const INK_GRAIN: Texture2D = preload("res://assets/sprites/ui_ink/ink_grain.webp")
+const INK_JADE := Color("#82a99b")
+const INK_RED := Color("#c35d4f")
+const INK_BONE := Color("#e6e2d5")
+const INK_ICON_IDS := ["swift_step", "spirit_gain", "spirit_sense", "vitality", "control_art", "heal"]
+var touch_mode := false
+var ui_clock := 0.0
+var state_age := 0.0
+var previous_state := ""
+var summary_selected := ""
 var main_ref
 const MOUSE_TOOLTIP_DELAY := 0.40
 const TOUCH_TOOLTIP_DELAY := 0.52
@@ -49,6 +60,14 @@ const PANEL_EDGE := Color("#8b7758")
 
 
 func _process(delta: float) -> void:
+	ui_clock += delta
+	if main_ref != null:
+		if previous_state != main_ref.state:
+			previous_state = main_ref.state
+			state_age = 0.0
+			summary_selected = ""
+		else:
+			state_age += delta
 	_advance_tooltips(delta)
 	queue_redraw()
 
@@ -73,21 +92,24 @@ func _draw() -> void:
 # Only layout and presentation change: all combat, upgrade and fire effects remain intact.
 
 func _reference_hud_layout(view: Vector2) -> Dictionary:
-	var unit := clampf(minf(view.x / 1672.0, view.y / 941.0), 0.36, 1.5)
-	var canvas_size := Vector2(1672.0, 941.0) * unit
-	var offset := (view - canvas_size) * 0.5
-	var status_rect := Rect2(offset + Vector2(0.0, 0.0) * unit, Vector2(490.0, 235.0) * unit)
-	var kills_rect := Rect2(offset + Vector2(160.0, 218.0) * unit, Vector2(270.0, 72.0) * unit)
-	var objective_rect := Rect2(offset + Vector2(1110.0, 0.0) * unit, Vector2(510.0, 211.0) * unit)
-	var slots_rect := Rect2(offset + Vector2(1508.0, 210.0) * unit, Vector2(112.0, 410.0) * unit)
-	var xp_rect := Rect2(offset + Vector2(456.0, 820.0) * unit, Vector2(720.0, 108.0) * unit)
-	var boss_rect := Rect2(offset + Vector2(642.0, 14.0) * unit, Vector2(388.0, 46.0) * unit)
-	var pause_center := Vector2(view.x - 28.0 * unit, offset.y + 32.0 * unit)
+	var u := minf(view.x / 1280.0, view.y / 720.0)
+	var edge := 18.0 * u
+	var slots := Rect2(view.x * 0.5 - 163 * u, view.y - 120 * u, 326 * u, 80 * u)
+	var cells: Array[Rect2] = []
+	for i in range(4):
+		cells.append(Rect2(slots.position + Vector2(i * 83, 0) * u, Vector2(77, 80) * u))
 	return {
-		"scale": unit, "offset": offset, "status": status_rect, "kills": kills_rect,
-		"objective": objective_rect, "time": Rect2(), "slots": slots_rect,
-		"xp": xp_rect, "objective_marker": Rect2(), "pause_center": pause_center, "boss": boss_rect
+		"scale":u, "offset":Vector2.ZERO,
+		"status":Rect2(edge, edge, 252*u, 78*u),
+		"kills":Rect2(edge+78*u, edge+53*u, 174*u, 25*u),
+		"time":Rect2(view.x*0.5-70*u, edge, 140*u, 36*u),
+		"boss":Rect2(view.x*0.5-245*u, edge+44*u, 490*u, 44*u),
+		"objective":Rect2(view.x-edge-244*u, edge, 194*u, 62*u),
+		"pause_center":Vector2(view.x-edge-20*u, edge+20*u),
+		"slots":slots, "slot_cells":cells,
+		"xp":Rect2(view.x*0.5-172*u, view.y-34*u, 344*u, 24*u)
 	}
+
 
 func reference_action_at(screen_position: Vector2) -> String:
 	var view := get_viewport_rect().size
@@ -351,59 +373,70 @@ func _draw_reference_hud(view: Vector2) -> void:
 	var player = main_ref.player
 	if player == null:
 		return
-	var layout := _reference_hud_layout(view)
-	var unit: float = layout["scale"]
-	_draw_reference_frame(view, layout)
-	_draw_player_card(player, layout["status"], unit)
-	_draw_kill_card(layout["kills"], unit)
-	if main_ref.state != "victory" and main_ref.state != "game_over":
-		_draw_boss_card(layout["objective"], unit)
-	_draw_boss_health_lane(layout["boss"], unit)
-	_draw_xp_footer(layout["xp"], player, unit)
-
-	var pause: Vector2 = layout["pause_center"]
-	var pause_rect := Rect2(pause - Vector2(20.0, 20.0) * unit, Vector2(40.0, 40.0) * unit)
-	draw_texture_rect(HUD_PAUSE_FRAME, pause_rect, false)
-
-	_draw_auto_skill_rail(layout["slots"], unit)
-	_draw_reference_controls(view, unit)
-
-
+	var l := _reference_hud_layout(view)
+	var u: float = l["scale"]
+	var r: Rect2 = l["status"]
+	var portrait := Rect2(r.position+Vector2(4,5)*u,Vector2(65,65)*u)
+	draw_texture_rect(PLAYER_PORTRAIT_TEXTURE,portrait,false)
+	draw_rect(portrait,INK_JADE,false,maxf(1,u))
+	_center_text(Rect2(r.position+Vector2(77,3)*u, Vector2(170,23)*u), str(player.character_display_name), maxi(9,roundi(17*u)), INK_BONE)
+	var health := Rect2(r.position+Vector2(78,29)*u, Vector2(166,18)*u)
+	_ink_bar(health,player.hp/maxf(1,player.max_hp),INK_RED,u)
+	_center_text_outline(health,"%d / %d" % [ceili(player.hp),ceili(player.max_hp)],maxi(9,roundi(12*u)),INK_BONE,1)
+	_center_text(l["kills"], "斩邪  "+_format_kill_count(main_ref.kills), maxi(9,roundi(13*u)), INK_BONE)
+	var time_rect: Rect2 = l["time"]
+	for x in [time_rect.position.x,time_rect.end.x]:
+		draw_line(Vector2(x, time_rect.position.y+8*u),Vector2(x,time_rect.end.y-8*u),INK_RED,2*u,true)
+	_center_text(l["time"], _format_time(main_ref.elapsed_seconds), maxi(12,roundi(25*u)), INK_BONE)
+	var goal: Dictionary = objective_data()
+	var objective: Rect2 = l["objective"]
+	draw_rect(Rect2(objective.position+Vector2(0,7)*u,Vector2(3,43)*u),INK_RED)
+	_center_text(Rect2(objective.position,Vector2(objective.size.x,28*u)),str(goal["title"]).replace("当前目标 · ",""),maxi(9,roundi(16*u)),INK_BONE)
+	_center_text(Rect2(objective.position+Vector2(0,29*u),Vector2(objective.size.x,25*u)),str(goal["detail"]).replace("尸王现身倒计时","尸王现身"),maxi(8,roundi(12*u)),INK_JADE)
+	var boss = main_ref.get_boss()
+	if boss != null:
+		var b: Rect2 = l["boss"]
+		draw_rect(Rect2(b.position+Vector2(0,20)*u,Vector2(b.size.x,24*u)),Color("#080e0d",0.66))
+		_center_text(Rect2(b.position,Vector2(b.size.x,22*u)), "%s · %s阶段  %d%%" % [goal["boss_name"],"二" if boss.boss_phase==2 else "一",ceili(100*boss.hp/maxf(1,boss.max_hp))],maxi(9,roundi(14*u)),INK_BONE)
+		_ink_bar(Rect2(b.position+Vector2(10,26)*u,Vector2(b.size.x-20*u,10*u)),boss.hp/maxf(1,boss.max_hp),INK_RED,u)
+		var midpoint := b.position+Vector2(b.size.x*0.5,25*u)
+		draw_line(midpoint,midpoint+Vector2(0,12*u),INK_BONE,maxf(1,u))
+	var pause: Vector2 = l["pause_center"]
+	draw_line(pause+Vector2(-18,-12)*u,pause+Vector2(-18,12)*u,INK_JADE,u,true)
+	for x in [-5,5]:
+		draw_rect(Rect2(pause+Vector2(x-2,-9)*u,Vector2(4,18)*u),INK_BONE)
+	var ids := _equipped_skill_ids()
+	var slots: Rect2 = l["slots"]
+	_center_text_outline(Rect2(slots.position+Vector2(0,-25)*u,Vector2(slots.size.x,21*u)),"自 动 术 法",maxi(9,roundi(15*u)),INK_BONE,1)
+	for i in range(4):
+		var cell: Rect2 = l["slot_cells"][i]
+		if i < ids.size():
+			var sid: String = ids[i]
+			var data: Dictionary = main_ref.skills[sid]
+			_ink_slot(cell,_shown_skill(sid,data),"Lv%d"%data.get("level",1),not str(data.get("evolved","")).is_empty(),u)
+		else:
+			_ink_slot(cell,"","未习",false,u)
+	var xp: Rect2 = l["xp"]
+	draw_rect(xp,Color("#091210",0.72))
+	_center_text(Rect2(xp.position,Vector2(61,24)*u),"Lv%d"%player.level,maxi(9,roundi(15*u)),INK_BONE)
+	_ink_bar(Rect2(xp.position+Vector2(64,6)*u,Vector2(210,12)*u),float(player.xp)/maxf(1,player.xp_to_next),INK_JADE,u)
+	_center_text(Rect2(xp.position+Vector2(275,0)*u,Vector2(69,24)*u),"%d/%d"%[player.xp,player.xp_to_next],maxi(8,roundi(11*u)),INK_BONE)
+	_draw_reference_controls(view,u)
 
 
 func _draw_reference_controls(view: Vector2, unit: float) -> void:
-	var touch := _touch_layout(view)
-	var joy: Vector2 = touch["joystick_center"]
-	var joy_r: float = touch["joystick_radius"]
-	var joystick_rect: Rect2 = touch["joystick_rect"]
-	draw_texture_rect(HUD_JOYSTICK_FRAME, joystick_rect, false)
-	var key_font := maxi(15, roundi(43.0 * unit))
-	_center_text_outline(Rect2(joystick_rect.position + Vector2(125.0, 32.0) * unit, Vector2(50.0, 44.0) * unit), "W", key_font, Color("#ffe3a0"), 1)
-	_center_text_outline(Rect2(joystick_rect.position + Vector2(42.0, 122.0) * unit, Vector2(50.0, 44.0) * unit), "A", key_font, Color("#ffe3a0"), 1)
-	_center_text_outline(Rect2(joystick_rect.position + Vector2(208.0, 122.0) * unit, Vector2(50.0, 44.0) * unit), "D", key_font, Color("#ffe3a0"), 1)
-	_center_text_outline(Rect2(joystick_rect.position + Vector2(125.0, 210.0) * unit, Vector2(50.0, 44.0) * unit), "S", key_font, Color("#ffe3a0"), 1)
-	if _is_mobile():
-		var move_offset: Vector2 = main_ref.player.mobile_move * joy_r * 0.36
-		draw_circle(joy + move_offset, 15.0 * unit, Color("#c6a464", 0.55))
-		draw_arc(joy + move_offset, 15.0 * unit, 0.0, TAU, 40, Color("#f0d49a"), 1.4 * unit, true)
-	var cluster_rect: Rect2 = touch["cluster_rect"]
-	draw_texture_rect(HUD_SKILL_CLUSTER_FRAME, cluster_rect, false)
-	var heal: Vector2 = touch["heal_center"]
-	var skill: Vector2 = touch["skill_center"]
-	var heal_r: float = touch["heal_radius"]
-	var skill_r: float = touch["skill_radius"]
-	var skill_ready: bool = main_ref.active_skill_cooldown <= 0.0
-	if main_ref.heal_charges <= 0:
-		draw_circle(heal, heal_r * 0.60, Color("#05090a", 0.48))
-		_center_text_outline(Rect2(heal - Vector2(15.0, 12.0) * unit, Vector2(30.0, 24.0) * unit), "0", maxi(10, roundi(16.0 * unit)), Color("#e7d4a8"), 1)
-	else:
-		_center_text_outline(Rect2(heal + Vector2(24.0, 25.0) * unit, Vector2(24.0, 18.0) * unit), str(main_ref.heal_charges), maxi(8, roundi(11.0 * unit)), Color("#f4d99f"), 1)
-	if not skill_ready:
-		var ratio := clampf(main_ref.active_skill_cooldown / maxf(0.1, main_ref.active_skill_base_cooldown), 0.0, 1.0)
-		draw_circle(skill, skill_r * 0.60, Color("#07090b", 0.72))
-		draw_arc(skill, skill_r * 0.96, -PI * 0.5, -PI * 0.5 + TAU * (1.0 - ratio), 48, Color("#f0c36a", 0.96), 3.0 * unit, true)
-		draw_arc(skill, skill_r * 0.86, -PI * 0.5, -PI * 0.5 + TAU * (1.0 - ratio), 48, Color("#fff0bb", 0.48), 1.0 * unit, true)
-		_center_text_outline(Rect2(skill - Vector2(24.0, 12.0) * unit, Vector2(48.0, 24.0) * unit), str(ceili(main_ref.active_skill_cooldown)), maxi(10, roundi(17.0 * unit)), Color("#ffffff"), 1)
+	var l := _touch_layout(view)
+	if _is_mobile() or touch_mode:
+		var joy: Vector2 = l["joystick_center"]
+		var radius: float = l["joystick_radius"]
+		draw_circle(joy,radius,Color("#152320",0.72))
+		draw_arc(joy,radius,0,TAU,64,INK_JADE,1.5*unit,true)
+		draw_circle(joy+main_ref.player.mobile_move*radius*0.6,20*unit,Color("#82a99b",0.65))
+	var heal_available: bool = main_ref.heal_charges > 0 and main_ref.player.hp < main_ref.player.max_hp
+	_ink_action(l["heal_center"],l["heal_radius"],"heal","%d/2"%main_ref.heal_charges,"E",heal_available,0.0,unit)
+	var cd: float = main_ref.active_skill_cooldown
+	_ink_action(l["skill_center"],l["skill_radius"],"control_art","%.1f秒"%cd if cd>0 else "就绪","Q / 空格",cd<=0,cd/maxf(0.1,main_ref.active_skill_base_cooldown),unit)
+
 
 func _draw_action_keycap(center: Vector2, radius: float, key: String, unit: float) -> void:
 	var rect := Rect2(Vector2(center.x - 23.0 * unit, center.y + radius * 0.66), Vector2(46.0, 26.0) * unit)
@@ -445,27 +478,18 @@ func _equipped_skill_ids() -> Array[String]:
 func reference_tooltip_at(position: Vector2) -> String:
 	if main_ref == null or main_ref.state != "playing":
 		return ""
-	var view := get_viewport_rect().size
-	var touch := _touch_layout(view)
-	if position.distance_to(touch["heal_center"]) <= float(touch["heal_hit_radius"]):
+	var action := reference_action_at(position)
+	if action == "heal":
 		return "heal"
-	if position.distance_to(touch["skill_center"]) <= float(touch["skill_hit_radius"]):
+	if action == "cast":
 		return "active"
-	if position.distance_to(touch["secondary_center"]) <= float(touch["secondary_hit_radius"]):
-		return "reserved_active"
-	var layout := _reference_hud_layout(view)
-	var slots: Rect2 = layout["slots"]
-	var unit: float = layout["scale"]
-	var owned := _equipped_skill_ids()
-	var offsets := [50.0, 130.0, 208.0, 286.0]
-	var basic_center := slots.position + Vector2(slots.size.x * 0.5, offsets[0] * unit)
-	if position.distance_to(basic_center) <= 32.0 * unit:
-		return "basic"
-	for i in range(mini(3, owned.size())):
-		var center := slots.position + Vector2(slots.size.x * 0.5, offsets[i + 1] * unit)
-		if position.distance_to(center) <= 32.0 * unit:
-			return "skill:" + owned[i]
+	var cells: Array = _reference_hud_layout(get_viewport_rect().size)["slot_cells"]
+	var ids := _equipped_skill_ids()
+	for i in range(mini(4,ids.size())):
+		if cells[i].has_point(position):
+			return "skill:"+ids[i]
 	return ""
+
 
 func begin_touch_inspect(index: int, position: Vector2) -> bool:
 	var key := reference_tooltip_at(position)
@@ -491,7 +515,7 @@ func end_touch_inspect(index: int, position: Vector2) -> String:
 	pressed_touch_action = ""
 	touch_tooltip_elapsed = 0.0
 	touch_tooltip_long = false
-	if was_long or travelled > 30.0 * _reference_hud_layout(get_viewport_rect().size)["scale"]:
+	if main_ref.state != "playing" or reference_action_at(position) != action or was_long or travelled > 30.0 * _reference_hud_layout(get_viewport_rect().size)["scale"]:
 		return ""
 	return action
 
@@ -519,8 +543,6 @@ func _advance_tooltips(delta: float) -> void:
 
 
 func tooltip_details(key: String) -> Dictionary:
-	if key == "reserved_active":
-		return {"name":"第二主动道术", "level":"R · 预留技能槽", "detail":"为第二个主动技能保留的位置，当前版本尚未开放，不会触发技能。", "stat":"后续章节开发时接入"}
 	if key == "heal":
 		return {"name":"回春丹", "level":"治疗道具", "detail":"恢复最大生命值的 30%，满血时无法使用。", "stat":"剩余 %d 次 · E 使用" % main_ref.heal_charges}
 	if key == "active":
@@ -536,9 +558,13 @@ func tooltip_details(key: String) -> Dictionary:
 		var data: Dictionary = main_ref.skills[skill_id]
 		var def: Dictionary = main_ref.AUTO_SKILL_DEFS[skill_id]
 		var name := str(def.get("name", skill_id))
+		var description := str(def.get("desc",""))
 		var evolved := str(data.get("evolved", ""))
 		if not evolved.is_empty():
-			name += " · 已进化"
+			for element in main_ref.ELEMENT_DEFS.values():
+				if element.get("evolution_id","")==evolved:
+					name = str(element["evolution_name"])
+					description = str(element["evolution_desc"])
 		var branch := str(data.get("branch", ""))
 		var branch_name := ""
 		for item in main_ref.SKILL_BRANCHES.get(skill_id, []):
@@ -547,7 +573,7 @@ func tooltip_details(key: String) -> Dictionary:
 		var stat := "基础冷却 %.2f 秒" % float(def.get("cooldown", 0.0))
 		if not branch_name.is_empty():
 			stat += " · " + branch_name
-		return {"name":name, "level":"Lv%d · 自动技能" % int(data.get("level", 1)), "detail":str(def.get("desc", "")), "stat":stat}
+		return {"name":name, "level":"Lv%d · 自动技能" % int(data.get("level", 1)), "detail":description, "stat":stat}
 	return {}
 
 
@@ -569,15 +595,15 @@ func _draw_reference_tooltip(view: Vector2) -> void:
 	if key.begins_with("skill:") or key == "basic":
 		var layout := _reference_hud_layout(view)
 		var slots: Rect2 = layout["slots"]
-		anchor = Vector2(slots.position.x - size.x - 10.0 * unit, slots.position.y + 22.0 * unit)
+		anchor = Vector2(slots.get_center().x - size.x * 0.5, slots.position.y - size.y - 8.0 * unit)
 	else:
 		var touch := _touch_layout(view)
-		var center: Vector2 = touch["skill_center"] if key == "active" else (touch["secondary_center"] if key == "reserved_active" else touch["heal_center"])
+		var center: Vector2 = touch["skill_center"] if key == "active" else touch["heal_center"]
 		anchor = Vector2(center.x - size.x * 0.5, center.y - size.y - 57.0 * unit)
 	anchor.x = clampf(anchor.x, 5.0 * unit, maxf(5.0 * unit, view.x - size.x - 5.0 * unit))
 	anchor.y = clampf(anchor.y, 5.0 * unit, maxf(5.0 * unit, view.y - size.y - 5.0 * unit))
 	var panel := Rect2(anchor, size)
-	_reference_panel(panel, Color("#d3ab65"), unit)
+	_ink_panel(panel, INK_JADE, unit)
 	_text(panel.position + Vector2(13.0, 26.0) * unit, str(detail["name"]), maxi(9, roundi(17.0 * unit)), Color("#f6d99e"))
 	_text(panel.position + Vector2(13.0, 47.0) * unit, str(detail["level"]), maxi(8, roundi(12.0 * unit)), Color("#b9e1cf"))
 	_draw_wrapped_text(Rect2(panel.position + Vector2(13.0, 53.0) * unit, Vector2(size.x - 26.0 * unit, 52.0 * unit)), str(detail["detail"]), maxi(8, roundi(11.0 * unit)), TEXT_COLOR, 2)
@@ -785,35 +811,18 @@ func _draw_level_up(view: Vector2) -> void:
 
 	# Dim the live battle without hiding the cemetery scene and player silhouette.
 	draw_rect(Rect2(Vector2.ZERO, view), Color(0.006, 0.009, 0.014, 0.48))
-	draw_rect(panel_rect, Color("#0b0a09", 0.96))
-	draw_rect(panel_rect, Color("#c6a15b", 0.92), false, 1.6 * scale)
-	draw_rect(panel_rect.grow(-7.0 * scale), Color("#8d7145", 0.24), false, 1.0 * scale)
-	draw_rect(Rect2(panel_rect.position + Vector2(12.0 * scale, 12.0 * scale), panel_rect.size - Vector2(24.0 * scale, 24.0 * scale)), Color("#2a2015", 0.18), false, 1.0 * scale)
-
-	# Ornate corner brackets and cloud curls reproduce the approved Chinese-fantasy frame.
-	for corner in [panel_rect.position, Vector2(panel_rect.end.x, panel_rect.position.y), Vector2(panel_rect.position.x, panel_rect.end.y), panel_rect.end]:
-		var sx := 1.0 if corner.x < view.x * 0.5 else -1.0
-		var sy := 1.0 if corner.y < view.y * 0.5 else -1.0
-		draw_line(corner + Vector2(sx * 8.0 * scale, 0.0), corner + Vector2(sx * 29.0 * scale, 0.0), Color("#e4bd70"), 1.4 * scale)
-		draw_line(corner + Vector2(0.0, sy * 8.0 * scale), corner + Vector2(0.0, sy * 27.0 * scale), Color("#e4bd70"), 1.4 * scale)
-		draw_arc(corner + Vector2(sx * 13.0 * scale, sy * 13.0 * scale), 7.0 * scale, 0.0, TAU, 20, Color("#a9834c", 0.8), 1.0 * scale)
-
-	_draw_cloud_motif(panel_rect.position + Vector2(74.0 * scale, 49.0 * scale), scale, Color("#b39a6b", 0.45))
-	_draw_cloud_motif(Vector2(panel_rect.end.x - 74.0 * scale, panel_rect.position.y + 49.0 * scale), scale, Color("#b39a6b", 0.45))
-	_center_text(Rect2(panel_rect.position.x + 24.0 * scale, panel_rect.position.y + 17.0 * scale, panel_rect.size.x - 48.0 * scale, 42.0 * scale), "修为精进 · 选择一项", header_title_size, Color("#f3d99a"))
-	_center_text(Rect2(panel_rect.position.x + 20.0 * scale, panel_rect.position.y + 59.0 * scale, panel_rect.size.x - 40.0 * scale, 25.0 * scale), "择一道法，改变本局构筑方向  ·  选择期间战斗与计时暂停", subtitle_size, Color("#cbbd9e"))
+	_center_text(Rect2(panel_rect.position.x + 24.0 * scale, panel_rect.position.y + 17.0 * scale, panel_rect.size.x - 48.0 * scale, 42.0 * scale), "修为精进 · 选择一项", header_title_size, Color(INK_BONE,clampf(state_age*6,0.35,1.0)))
+	_center_text(Rect2(panel_rect.position.x + 20.0 * scale, panel_rect.position.y + 59.0 * scale, panel_rect.size.x - 40.0 * scale, 25.0 * scale), "择一道法，改变本局构筑方向  ·  选择期间战斗与计时暂停", subtitle_size, Color("#a5b8b0"))
 	# Keep the refresh button below the existing panel, outside the card artwork.
 	var reroll_rect: Rect2 = layout["reroll"]
 	var can_reroll: bool = main_ref.can_reroll_level_cards()
 	var reroll_hovered := can_reroll and reroll_rect.has_point(get_viewport().get_mouse_position())
-	var reroll_tint := Color("#f2d18e") if can_reroll else Color("#817564")
-	draw_rect(reroll_rect, Color("#23190e", 0.98) if can_reroll else Color("#181715", 0.94))
+	var reroll_tint := Color("#82a99b") if can_reroll else Color("#6e7774")
+	draw_rect(reroll_rect, Color("#20332e", 0.98) if can_reroll else Color("#16201e", 0.94))
 	draw_rect(reroll_rect, reroll_tint, false, 1.7 * scale if reroll_hovered else 1.05 * scale)
 	var reroll_label := "刷新选项  %d/%d  ·  F" % [main_ref.rerolls_remaining, main_ref.REROLLS_PER_STAGE] if can_reroll else "刷新不可用  ·  剩余 %d" % main_ref.rerolls_remaining
 	_center_text(reroll_rect, reroll_label, maxi(9, roundi(13.0 * scale)), reroll_tint)
 	var divider_y := panel_rect.position.y + float(layout["header_height"]) - 8.0 * scale
-	draw_line(Vector2(panel_rect.position.x + 28.0 * scale, divider_y), Vector2(panel_rect.end.x - 28.0 * scale, divider_y), Color("#b08d50", 0.78), 1.1 * scale)
-	draw_circle(Vector2(panel_rect.get_center().x, divider_y), 3.0 * scale, Color("#e6c779"))
 
 	for i in range(mini(3, main_ref.level_cards.size())):
 		var card: Dictionary = main_ref.level_cards[i]
@@ -825,15 +834,9 @@ func _draw_level_up(view: Vector2) -> void:
 		var accent := Color("#756d5e") if locked_info else _skill_selection_accent(icon_id, card_id)
 		var hovered := not locked_info and rect.has_point(get_viewport().get_mouse_position())
 		var border_alpha := 1.0 if hovered else 0.78
-		draw_rect(rect, Color("#100d0b", 0.99))
-		draw_rect(rect, Color(accent.r, accent.g, accent.b, border_alpha), false, 1.6 * scale if hovered else 1.1 * scale)
-		draw_rect(Rect2(rect.position, Vector2(rect.size.x, 5.0 * scale)), accent)
-		draw_rect(rect.grow(-6.0 * scale), Color(accent.r, accent.g, accent.b, 0.07), false, 1.0 * scale)
-		for corner in [rect.position + Vector2(8.0, 10.0) * scale, Vector2(rect.end.x - 8.0 * scale, rect.position.y + 10.0 * scale), Vector2(rect.position.x + 8.0 * scale, rect.end.y - 10.0 * scale), rect.end - Vector2(8.0, 10.0) * scale]:
-			var sx := 1.0 if corner.x < rect.get_center().x else -1.0
-			var sy := 1.0 if corner.y < rect.get_center().y else -1.0
-			draw_line(corner, corner + Vector2(sx * 10.0 * scale, 0.0), Color(accent.r, accent.g, accent.b, 0.85), 1.1 * scale)
-			draw_line(corner, corner + Vector2(0.0, sy * 10.0 * scale), Color(accent.r, accent.g, accent.b, 0.85), 1.1 * scale)
+		_ink_panel(rect, Color(accent, border_alpha), scale)
+		if hovered:
+			draw_rect(rect.grow(2*scale), Color(accent,0.54), false,2*scale)
 
 		var art_height := minf(206.0 * scale, rect.size.y * 0.52)
 		var art_rect := Rect2(rect.position + Vector2(8.0, 8.0) * scale, Vector2(rect.size.x - 16.0 * scale, art_height))
@@ -855,7 +858,7 @@ func _draw_level_up(view: Vector2) -> void:
 		elif card_kind in ["general_upgrade", "active_skill_upgrade"]:
 			tag = "强化"
 		var tag_rect := Rect2(art_rect.end.x - 23.0 * scale, art_rect.position.y + 12.0 * scale, 17.0 * scale, 62.0 * scale)
-		draw_rect(tag_rect, Color("#1b120c", 0.86))
+		draw_rect(tag_rect, Color("#172521", 0.86))
 		draw_rect(tag_rect, Color(accent.r, accent.g, accent.b, 0.92), false, 1.0 * scale)
 		for char_index in range(tag.length()):
 			_center_text(Rect2(tag_rect.position.x, tag_rect.position.y + (5.0 + char_index * 14.0) * scale, tag_rect.size.x, 13.0 * scale), tag.substr(char_index, 1), maxi(8, roundi(10.0 * scale)), accent)
@@ -865,7 +868,7 @@ func _draw_level_up(view: Vector2) -> void:
 		while title_size > 10 and ThemeDB.fallback_font.get_string_size(title_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, title_size).x > rect.size.x - 26.0 * scale:
 			title_size -= 1
 		var title_y := art_rect.end.y + 6.0 * scale
-		_center_text(Rect2(rect.position.x + 12.0 * scale, title_y, rect.size.x - 24.0 * scale, 23.0 * scale), title_text, title_size, Color("#b8ad99") if locked_info else Color("#f0d79b"))
+		_center_text(Rect2(rect.position.x + 12.0 * scale, title_y, rect.size.x - 24.0 * scale, 23.0 * scale), title_text, title_size, Color("#b8ad99") if locked_info else Color("#e6e2d5"))
 		_center_text(Rect2(rect.position.x + 12.0 * scale, title_y + 22.0 * scale, rect.size.x - 24.0 * scale, 17.0 * scale), str(card.get("category", _upgrade_category(card_id))), maxi(8, roundi(11.0 * scale)), accent)
 
 		var footer_y := rect.end.y - 14.0 * scale
@@ -873,16 +876,17 @@ func _draw_level_up(view: Vector2) -> void:
 		var desc_y := title_y + 42.0 * scale
 		var desc_height := maxf(20.0 * scale, divider_y_card - desc_y - 8.0 * scale)
 		_draw_wrapped_text(Rect2(rect.position.x + 15.0 * scale, desc_y, rect.size.x - 30.0 * scale, desc_height), str(card.get("desc", "")), maxi(9, roundi(12.0 * scale)), MUTED_COLOR if locked_info else TEXT_COLOR, 2)
-		draw_line(Vector2(rect.position.x + 14.0 * scale, divider_y_card), Vector2(rect.end.x - 14.0 * scale, divider_y_card), Color("#8e7449", 0.75), 1.0 * scale)
+		draw_line(Vector2(rect.position.x + 14.0 * scale, divider_y_card), Vector2(rect.end.x - 14.0 * scale, divider_y_card), Color("#53776a", 0.75), 1.0 * scale)
 		draw_colored_polygon(PackedVector2Array([
 			Vector2(rect.position.x + 18.0 * scale, divider_y_card + 17.0 * scale),
 			Vector2(rect.position.x + 23.0 * scale, divider_y_card + 12.0 * scale),
 			Vector2(rect.position.x + 28.0 * scale, divider_y_card + 17.0 * scale),
 			Vector2(rect.position.x + 23.0 * scale, divider_y_card + 22.0 * scale)
-		]), Color("#e5bd70"))
-		_text(Vector2(rect.position.x + 34.0 * scale, divider_y_card + 21.0 * scale), _card_effect_line(card), maxi(8, roundi(11.0 * scale)), Color("#d9c59d"))
+		]), Color("#b85c4b"))
+		var effect := _card_effect_line(card)
+		_text(Vector2(rect.position.x + 34.0 * scale, divider_y_card + 21.0 * scale), effect, _fit_font_size(effect,rect.size.x-42*scale,maxi(8,roundi(11*scale)),6), Color("#a5b8b0"))
 		var footer_text := "先选择前两项" if locked_info else "按 %d 选择  ·  点击卡片" % (i + 1)
-		_center_text(Rect2(rect.position.x + 8.0 * scale, footer_y - 2.0 * scale, rect.size.x - 16.0 * scale, 13.0 * scale), footer_text, maxi(8, roundi(10.5 * scale)), Color("#c8b99a") if hovered else MUTED_COLOR)
+		_center_text(Rect2(rect.position.x + 8.0 * scale, footer_y - 2.0 * scale, rect.size.x - 16.0 * scale, 13.0 * scale), footer_text, maxi(8, roundi(10.5 * scale)), Color("#e6e2d5") if hovered else MUTED_COLOR)
 		if hovered:
 			draw_rect(rect.grow(2.0 * scale), Color(accent.r, accent.g, accent.b, 0.45), false, 2.0 * scale)
 
@@ -1031,7 +1035,7 @@ func _level_up_layout(view: Vector2) -> Dictionary:
 	var margin := maxf(8.0, minf(18.0, view.x * 0.018))
 	var panel_width := maxf(120.0, minf(1080.0, minf(view.x * 0.82, view.x - margin * 2.0)))
 	var panel_height := maxf(160.0, minf(520.0, minf(view.y * 0.78, view.y - margin * 2.0)))
-	var scale := clampf(minf(view.x / 1280.0, view.y / 720.0), 0.62, 1.0)
+	var scale := minf(view.x / 1280.0, view.y / 720.0)
 	var panel_rect := Rect2((view.x - panel_width) * 0.5, (view.y - panel_height) * 0.5, panel_width, panel_height)
 	var header_height := minf(122.0 * scale, panel_height * 0.24)
 	var inner_margin := clampf(panel_width * 0.032, 12.0, 30.0)
@@ -1177,7 +1181,10 @@ func _draw_skill_card_illustration(art_rect: Rect2, icon_id: String, accent: Col
 	var image_rect := Rect2(art_rect.position + Vector2(inset, inset), art_rect.size - Vector2(inset * 2.0, inset * 2.0))
 	var painted_region := _skill_selection_art_region(icon_id)
 	var wood_icon := _wood_icon_for(icon_id)
-	if painted_region.has_area():
+	if _ink_icon_region(icon_id).has_area():
+		var side := minf(image_rect.size.x,image_rect.size.y)
+		draw_texture_rect_region(INK_ICONS,Rect2(image_rect.get_center()-Vector2.ONE*side*0.5,Vector2.ONE*side),_ink_icon_region(icon_id))
+	elif painted_region.has_area():
 		draw_texture_rect_region(SKILL_SELECTION_PAINTED_ATLAS, _skill_selection_fit_rect(image_rect), painted_region, Color.WHITE, false, true)
 	elif wood_icon != null:
 		var ratio: float = minf(image_rect.size.x / wood_icon.get_width(), image_rect.size.y / wood_icon.get_height())
@@ -1199,10 +1206,10 @@ func _draw_skill_card_illustration(art_rect: Rect2, icon_id: String, accent: Col
 			_draw_card_art(art_rect.get_center(), icon_id, accent, minf(54.0 * unit, art_rect.size.y * 0.3))
 			draw_rect(art_rect.grow(-4.0 * unit), Color(accent.r, accent.g, accent.b, 0.1), false, 1.0 * unit)
 	draw_rect(art_rect, Color(accent.r, accent.g, accent.b, 0.52), false, 1.0 * unit)
-	draw_line(art_rect.position + Vector2(7.0 * unit, 7.0 * unit), art_rect.position + Vector2(27.0 * unit, 7.0 * unit), Color("#e5c579", 0.92), 1.2 * unit)
-	draw_line(art_rect.position + Vector2(7.0 * unit, 7.0 * unit), art_rect.position + Vector2(7.0 * unit, 27.0 * unit), Color("#e5c579", 0.92), 1.2 * unit)
-	draw_line(Vector2(art_rect.end.x - 7.0 * unit, art_rect.end.y - 7.0 * unit), Vector2(art_rect.end.x - 27.0 * unit, art_rect.end.y - 7.0 * unit), Color("#e5c579", 0.92), 1.2 * unit)
-	draw_line(Vector2(art_rect.end.x - 7.0 * unit, art_rect.end.y - 7.0 * unit), Vector2(art_rect.end.x - 7.0 * unit, art_rect.end.y - 27.0 * unit), Color("#e5c579", 0.92), 1.2 * unit)
+	draw_line(art_rect.position + Vector2(7.0 * unit, 7.0 * unit), art_rect.position + Vector2(27.0 * unit, 7.0 * unit), Color("#82a99b", 0.72), 1.2 * unit)
+	draw_line(art_rect.position + Vector2(7.0 * unit, 7.0 * unit), art_rect.position + Vector2(7.0 * unit, 27.0 * unit), Color("#82a99b", 0.72), 1.2 * unit)
+	draw_line(Vector2(art_rect.end.x - 7.0 * unit, art_rect.end.y - 7.0 * unit), Vector2(art_rect.end.x - 27.0 * unit, art_rect.end.y - 7.0 * unit), Color("#82a99b", 0.72), 1.2 * unit)
+	draw_line(Vector2(art_rect.end.x - 7.0 * unit, art_rect.end.y - 7.0 * unit), Vector2(art_rect.end.x - 7.0 * unit, art_rect.end.y - 27.0 * unit), Color("#82a99b", 0.72), 1.2 * unit)
 
 
 func _uses_water_formation_card_art(icon_id: String) -> bool:
@@ -1455,56 +1462,28 @@ func _upgrade_category(upgrade_id: String) -> String:
 
 
 func _draw_pause(view: Vector2) -> void:
-	draw_rect(Rect2(Vector2.ZERO, view), Color(0.01, 0.01, 0.01, 0.72))
-	_text(Vector2(view.x * 0.5 - 60.0, view.y * 0.5 - 45.0), "游戏暂停", 30, Color("#f0d79b"))
-	_text(Vector2(view.x * 0.5 - 125.0, view.y * 0.5), "按 ESC 继续；点击屏幕中央也可继续", 15, TEXT_COLOR)
+	_draw_ledger(view,false)
 
 
 func _draw_end_screen(view: Vector2) -> void:
-	draw_rect(Rect2(Vector2.ZERO, view), Color(0.01, 0.01, 0.01, 0.78))
-
-	# Keep the result text readable even when the player or enemies remain behind the HUD.
-	var panel_rect := end_panel_rect(view)
-	draw_rect(panel_rect, Color(0.055, 0.05, 0.04, 0.99))
-	draw_rect(panel_rect, PANEL_EDGE, false, 2.0)
-
-	var title := "尸王伏诛 · 胜利" if main_ref.state == "victory" else "阳寿已尽 · 本局结束"
-	_text(Vector2(view.x * 0.5 - 150.0, view.y * 0.5 - 65.0), title, 30, Color("#f0d79b"))
-	_text(Vector2(view.x * 0.5 - 145.0, view.y * 0.5 - 20.0), "生存 %s    击杀 %d    等级 %d" % [_format_time(main_ref.elapsed_seconds), main_ref.kills, main_ref.player.level], 16, TEXT_COLOR)
-	_text(Vector2(view.x * 0.5 - 120.0, view.y * 0.5 + 28.0), "按 R 重新开始", 18, MUTED_COLOR)
+	_draw_ledger(view,true)
 
 
 func end_panel_rect(view: Vector2) -> Rect2:
-	var panel_width := minf(560.0, view.x - 32.0)
-	var panel_height := 250.0
-	return Rect2(
-		Vector2((view.x - panel_width) * 0.5, (view.y - panel_height) * 0.5),
-		Vector2(panel_width, panel_height)
-	)
-
-
+	var u := minf(view.x/1280.0,view.y/720.0)
+	var size := Vector2(1000,560)*u
+	return Rect2((view-size)*0.5,size)
 
 
 func _touch_layout(view: Vector2) -> Dictionary:
-	var scale := clampf(minf(view.x / 1672.0, view.y / 941.0), 0.36, 1.5)
-	var offset := (view - Vector2(1672.0, 941.0) * scale) * 0.5
-	var joystick_rect := Rect2(offset + Vector2(62.0, 606.0) * scale, Vector2(300.0, 285.0) * scale)
-	var joystick_center := offset + Vector2(212.0, 748.0) * scale
-	var joystick_radius := 108.0 * scale
-	# Visual clusters are reduced to protect the central combat viewport; hit targets remain generous.
-	var cluster_rect := Rect2(offset + Vector2(1285.0, 620.0) * scale, Vector2(330.0, 273.0) * scale)
-	var heal_center := cluster_rect.position + Vector2(110.0 / 435.0 * cluster_rect.size.x, 238.0 / 360.0 * cluster_rect.size.y)
-	var skill_center := cluster_rect.position + Vector2(325.0 / 435.0 * cluster_rect.size.x, 238.0 / 360.0 * cluster_rect.size.y)
-	var secondary_center := cluster_rect.position + Vector2(217.5 / 435.0 * cluster_rect.size.x, 104.0 / 360.0 * cluster_rect.size.y)
-	var button_radius := 60.0 * scale
-	return {
-		"scale": scale, "offset": offset,
-		"joystick_center": joystick_center, "joystick_radius": joystick_radius, "joystick_rect": joystick_rect,
-		"joystick_move_radius": 49.0 * scale, "cluster_rect": cluster_rect,
-		"skill_center": skill_center, "skill_radius": button_radius, "skill_hit_radius": 64.0 * scale,
-		"heal_center": heal_center, "heal_radius": button_radius, "heal_hit_radius": 64.0 * scale,
-		"secondary_center": secondary_center, "secondary_radius": button_radius, "secondary_hit_radius": 64.0 * scale
-	}
+	var u: float = _reference_hud_layout(view)["scale"]
+	var joy := Vector2(88*u, view.y-88*u)
+	var heal := Vector2(view.x-164*u, view.y-76*u)
+	var skill := Vector2(view.x-61*u, view.y-76*u)
+	return {"scale":u, "offset":Vector2.ZERO, "joystick_center":joy, "joystick_radius":60*u,
+		"joystick_rect":Rect2(joy-Vector2.ONE*64*u, Vector2.ONE*128*u),
+		"joystick_move_radius":49*u, "heal_center":heal, "heal_radius":42*u, "heal_hit_radius":45*u,
+		"skill_center":skill, "skill_radius":45*u, "skill_hit_radius":48*u}
 
 
 func _draw_touch_controls(view: Vector2) -> void:
@@ -1593,3 +1572,213 @@ func _format_time(seconds: float) -> String:
 
 func _is_mobile() -> bool:
 	return OS.has_feature("mobile") or OS.has_feature("android") or DisplayServer.get_name() == "Android"
+
+func _ink_panel(rect: Rect2, accent: Color, u: float) -> void:
+	draw_rect(rect.grow(2*u),Color("#050a09",0.68))
+	draw_texture_rect(INK_GRAIN,rect,false,Color(1,1,1,0.98))
+	draw_rect(rect,Color(accent,0.58),false,maxf(0.6,u))
+	for p in [rect.position,Vector2(rect.end.x,rect.position.y),Vector2(rect.position.x,rect.end.y),rect.end]:
+		var sx := 1.0 if p.x < rect.get_center().x else -1.0
+		var sy := 1.0 if p.y < rect.get_center().y else -1.0
+		draw_line(p,p+Vector2(sx*10*u,0),accent,maxf(0.8,1.6*u),true)
+		draw_line(p,p+Vector2(0,sy*10*u),accent,maxf(0.8,1.6*u),true)
+
+
+func _ink_bar(rect: Rect2, ratio: float, accent: Color, u: float) -> void:
+	draw_rect(rect,Color("#080e0d"))
+	var fill := Rect2(rect.position,Vector2(rect.size.x*clampf(ratio,0,1),rect.size.y))
+	if fill.has_area():
+		draw_rect(fill,accent.darkened(0.22))
+		draw_rect(Rect2(fill.position,Vector2(fill.size.x,fill.size.y*0.28)),accent)
+	draw_rect(rect,Color("#729084",0.6),false,maxf(0.6,u))
+
+
+func _ink_icon_region(id: String) -> Rect2:
+	var i := INK_ICON_IDS.find(id)
+	if i < 0:
+		return Rect2()
+	return Rect2(Vector2(i%3,i/3)*192,Vector2.ONE*192)
+
+
+func _shown_skill(id: String, data: Dictionary) -> String:
+	var evolved := str(data.get("evolved",""))
+	var branch := str(data.get("branch",""))
+	return evolved if not evolved.is_empty() else (id+"_"+branch if not branch.is_empty() else id)
+
+
+func _ink_slot(rect: Rect2, id: String, label: String, evolved: bool, u: float) -> void:
+	_ink_panel(rect,INK_RED if evolved else INK_JADE,u)
+	var side := minf(rect.size.x-6*u,rect.size.y-19*u)
+	var art := Rect2(Vector2(rect.get_center().x-side/2,rect.position.y+3*u),Vector2.ONE*side)
+	var region := _skill_selection_art_region(id)
+	if region.has_area():
+		region = Rect2(region.get_center()-Vector2.ONE*104,Vector2.ONE*208)
+		draw_texture_rect_region(SKILL_SELECTION_PAINTED_ATLAS,art,region,Color.WHITE,false,true)
+	elif _ink_icon_region(id).has_area():
+		draw_texture_rect_region(INK_ICONS,art,_ink_icon_region(id))
+	elif not id.is_empty():
+		_draw_card_art(art.get_center(),id,INK_JADE,side*0.40)
+	else:
+		_center_text(art,"·",maxi(12,roundi(22*u)),INK_JADE)
+	_center_text(Rect2(rect.position.x,rect.end.y-16*u,rect.size.x,16*u),label,maxi(8,roundi(11*u)),INK_BONE)
+	if evolved:
+		var seal := Rect2(rect.end.x-17*u,rect.position.y-2*u,18*u,18*u)
+		draw_rect(seal,INK_RED)
+		_center_text(seal,"化",maxi(8,roundi(12*u)),INK_BONE)
+
+
+func _ink_action(center: Vector2, radius: float, id: String, status: String, key: String, enabled: bool, cooldown: float, u: float) -> void:
+	draw_circle(center,radius,Color("#101a18"))
+	_draw_circular_texture(INK_ICONS,center,radius-4*u,_ink_icon_region(id))
+	if not enabled:
+		draw_circle(center,radius-3*u,Color("#07100f",0.60))
+	var tint := INK_JADE if enabled else Color("#62746e")
+	draw_arc(center,radius,0,TAU,64,tint,2*u,true)
+	if cooldown>0:
+		draw_arc(center,radius,-PI/2,-PI/2+TAU*clampf(cooldown,0,1),64,INK_RED,3*u,true)
+	elif enabled:
+		draw_arc(center,radius+3*u,0,TAU,64,Color(INK_JADE,0.24+0.14*sin(ui_clock*3)),1.5*u,true)
+	var status_rect := Rect2(center+Vector2(-radius,radius-26*u),Vector2(radius*2,23*u))
+	draw_rect(status_rect,Color("#091210",0.60))
+	_center_text_outline(status_rect,status,maxi(9,roundi(14*u)),INK_BONE,2)
+	_center_text(Rect2(center.x-radius,center.y+radius+3*u,radius*2,18*u),key,maxi(8,roundi(11*u)),INK_BONE)
+
+
+func _ledger_layout(view: Vector2) -> Dictionary:
+	var u := minf(view.x/1280,view.y/720)
+	var panel := end_panel_rect(view)
+	return {"scale":u,"panel":panel,"button":Rect2(panel.get_center().x-110*u,panel.end.y-54*u,220*u,38*u)}
+
+
+func overlay_button_at(pos: Vector2) -> bool:
+	return _ledger_layout(get_viewport_rect().size)["button"].has_point(pos)
+
+
+func _ledger_entries(view: Vector2) -> Array[Dictionary]:
+	var l := _ledger_layout(view)
+	var u: float = l["scale"]
+	var p: Rect2 = l["panel"]
+	var entries: Array[Dictionary] = []
+	var ids := _equipped_skill_ids()
+	var result: bool = main_ref.state in ["victory","game_over"]
+	# Same live values on both pages; different layouts for browsing vs. recap.
+	for i in range(4):
+		var data: Dictionary = main_ref.skills.get(ids[i],{}) if i<ids.size() else {}
+		var sid: String = ids[i] if i<ids.size() else ""
+		var key := "skill:"+sid if not sid.is_empty() else ""
+		var pos := Vector2(36+i*162,186) if result else Vector2(176+i*124,112)
+		var size := Vector2(148,108) if result else Vector2(106,82)
+		entries.append({"rect":Rect2(p.position+pos*u,size*u),"icon":_shown_skill(sid,data),"label":"Lv%d"%data.get("level",0) if not sid.is_empty() else "未习","key":key,"evolved":not str(data.get("evolved","")).is_empty()})
+	var g := 0
+	for id in main_ref.GENERAL_UPGRADE_DEFS:
+		var pos := Vector2(36+g*84,338) if result else Vector2(176+g*124,282)
+		entries.append({"rect":Rect2(p.position+pos*u,Vector2(76,64)*u),"icon":id,"label":"Lv%d"%main_ref.general_upgrade_levels.get(id,0),"key":"general:"+id})
+		g+=1
+	var artifacts: Array = main_ref.artifacts.keys()
+	for i in range(3):
+		var id: String = str(artifacts[i]) if i<artifacts.size() else ""
+		var pos := Vector2(394+i*86,338) if result else Vector2(176+i*124,366)
+		entries.append({"rect":Rect2(p.position+pos*u,Vector2(76,64)*u),"icon":id,"label":"Lv%d"%main_ref.artifacts[id].get("level",1) if not id.is_empty() else "空位","key":"artifact:"+id if not id.is_empty() else ""})
+	if not result:
+		entries.append({"rect":Rect2(p.position+Vector2(176,200)*u,Vector2(76,64)*u),"icon":"control_art","label":"Lv%d"%main_ref.active_skill_level,"key":"active"})
+		entries.append({"rect":Rect2(p.position+Vector2(300,200)*u,Vector2(76,64)*u),"icon":"heal","label":"%d/2"%main_ref.heal_charges,"key":"heal"})
+		entries.append({"rect":Rect2(p.position+Vector2(424,200)*u,Vector2(76,64)*u),"icon":"","label":"符箓","key":"basic"})
+	var i := 0
+	for id in main_ref.ELEMENT_DEFS:
+		var level: int = main_ref.element_cultivation_levels.get(id,0)
+		if level>0 or id==main_ref.primary_element:
+			var pos := Vector2(36+i*76,434) if result else Vector2(176+i*76,444)
+			entries.append({"rect":Rect2(p.position+pos*u,Vector2(68,44)*u),"icon":"cultivation_"+id,"label":"%s Lv%d"%[main_ref.ELEMENT_DEFS[id]["name"],level],"key":"element:"+id})
+			i+=1
+	return entries
+
+
+func overlay_inspect(pos: Vector2) -> void:
+	for entry in _ledger_entries(get_viewport_rect().size):
+		if entry["rect"].has_point(pos):
+			summary_selected = entry["key"]
+			return
+	summary_selected = ""
+
+
+func _ledger_detail(key: String) -> Dictionary:
+	var id := key.get_slice(":",1)
+	if key.begins_with("general:"):
+		var item: Dictionary = main_ref.GENERAL_UPGRADE_DEFS[id]
+		return {"name":item["name"],"level":"Lv%d"%main_ref.general_upgrade_levels.get(id,0),"detail":item["desc"],"stat":""}
+	if key.begins_with("artifact:"):
+		var item: Dictionary = main_ref.ARTIFACT_DEFS[id]
+		return {"name":item["name"],"level":"Lv%d"%main_ref.artifacts[id].get("level",1),"detail":item["desc"],"stat":""}
+	if key.begins_with("element:"):
+		var item: Dictionary = main_ref.ELEMENT_DEFS[id]
+		return {"name":item["cultivation_name"],"level":"Lv%d"%main_ref.element_cultivation_levels[id],"detail":item["cultivation_desc"],"stat":"主修" if main_ref.primary_element==id else ""}
+	return tooltip_details(key)
+
+
+func _ledger_label(rect: Rect2, value: String, u: float) -> void:
+	# Hand-cut plaque with irregular edges, not a full ornamental box.
+	var points := PackedVector2Array([rect.position+Vector2(6,0)*u,Vector2(rect.end.x-7*u,rect.position.y),Vector2(rect.end.x,rect.position.y+6*u),rect.end-Vector2(5,2)*u,Vector2(rect.position.x+2*u,rect.end.y),rect.position+Vector2(0,8)*u])
+	draw_colored_polygon(points,Color("#b4ad94"))
+	_center_text(rect,value,maxi(9,roundi(15*u)),Color("#14201d"))
+
+
+func _draw_ledger(view: Vector2, result: bool) -> void:
+	var l := _ledger_layout(view)
+	var u: float = l["scale"]
+	var p: Rect2 = l["panel"]
+	var won: bool = main_ref.state=="victory"
+	var accent := INK_RED if result and not won else INK_JADE
+	draw_rect(Rect2(Vector2.ZERO,view),Color("#050908",0.78))
+	_ink_panel(p,accent,u)
+	var title := "本局构筑" if not result else ("尸王伏诛" if won else "阳寿已尽")
+	var title_color := Color("#f0e9d7") if won else INK_BONE
+	if result:
+		var seal_center := p.position+Vector2(500,42)*u
+		draw_arc(seal_center,37*u,0,TAU,64,Color(INK_RED,0.35*clampf(state_age*5,0,1)),4*u,true)
+		_center_text_outline(Rect2(p.position+Vector2(0,5)*u,Vector2(p.size.x,60*u)),title,maxi(22,roundi(42*u)),title_color,2)
+		_center_text(Rect2(p.position+Vector2(0,65)*u,Vector2(p.size.x,24*u)),"本 局 胜 利" if won else "本 局 失 败",maxi(12,roundi(19*u)),accent)
+		var values := [_format_time(main_ref.elapsed_seconds),_format_kill_count(main_ref.kills),"Lv%d"%main_ref.player.level]
+		var labels := ["生存时间","击杀","最终等级"]
+		for i in range(3):
+			var r := Rect2(p.position+Vector2(34+i*222,94)*u,Vector2(210,58)*u)
+			_center_text(Rect2(r.position,Vector2(r.size.x,20*u)),labels[i],maxi(9,roundi(14*u)),accent)
+			_center_text(Rect2(r.position+Vector2(0,18)*u,Vector2(r.size.x,40*u)),values[i],maxi(15,roundi(30*u)),INK_BONE)
+		for item in [["本局构筑",36,160],["通用强化",36,310],["法宝",394,310],["元素修炼",36,410]]:
+			_text(p.position+Vector2(item[1],item[2]+16)*u,item[0],maxi(9,roundi(15*u)),accent)
+	else:
+		_text(p.position+Vector2(36,56)*u,title,maxi(18,roundi(36*u)),INK_BONE)
+		var seal := Rect2(p.position+Vector2(222,20)*u,Vector2(30,46)*u)
+		draw_rect(seal,INK_RED)
+		_center_text(seal,"镇魔",maxi(8,roundi(12*u)),INK_BONE)
+		_center_text(Rect2(p.position+Vector2(620,22)*u,Vector2(340,45)*u),"游戏暂停  ·  "+_format_time(main_ref.elapsed_seconds),maxi(11,roundi(19*u)),INK_BONE)
+		for item in [["自动术法",130],["主动道术",214],["通用强化",296],["法宝",380],["元素修炼",445]]:
+			_ledger_label(Rect2(p.position+Vector2(30,item[1])*u,Vector2(120,26)*u),item[0],u)
+		for y in [90,196,276,360,438,490]:
+			draw_line(p.position+Vector2(30,y)*u,p.position+Vector2(670,y)*u,Color(accent,0.4),maxf(0.6,u))
+	for entry in _ledger_entries(view):
+		var rect: Rect2 = entry["rect"]
+		var key: String = entry["key"]
+		_ink_slot(rect,entry["icon"],entry["label"],entry.get("evolved",false),u)
+		if rect.has_point(get_viewport().get_mouse_position()) and not touch_mode:
+			summary_selected=key
+		if not key.is_empty() and summary_selected==key:
+			draw_rect(rect.grow(2*u),accent,false,2*u)
+		if not key.is_empty() and not key.begins_with("element:") and not key.begins_with("skill:"):
+			var name := str(_ledger_detail(key).get("name",""))
+			# Names under the icon, leaving enough space before the next row.
+			_center_text(Rect2(rect.position.x,rect.end.y,rect.size.x,12*u),name,_fit_font_size(name,rect.size.x,maxi(8,roundi(10*u)),6),INK_BONE)
+		elif key.begins_with("skill:"):
+			var name := str(_ledger_detail(key).get("name",""))
+			_center_text(Rect2(rect.position.x,rect.end.y,rect.size.x,12*u),name,_fit_font_size(name,rect.size.x,maxi(8,roundi(11*u)),6),INK_BONE)
+	var drect := Rect2(p.position+Vector2(704,154)*u,Vector2(264,308)*u)
+	_ink_panel(drect,accent,u)
+	var detail := _ledger_detail(summary_selected) if not summary_selected.is_empty() else {}
+	var dname := str(detail.get("name","查阅本局构筑"))
+	_center_text(Rect2(drect.position+Vector2(6,10)*u,Vector2(252,32)*u),dname,_fit_font_size(dname,252*u,maxi(10,roundi(20*u)),8),INK_BONE)
+	_center_text(Rect2(drect.position+Vector2(6,48)*u,Vector2(252,25)*u),str(detail.get("level","选择图标查看详情")),maxi(8,roundi(13*u)),accent)
+	_draw_wrapped_text(Rect2(drect.position+Vector2(15,90)*u,Vector2(234,134)*u),str(detail.get("detail","此处展示已掌握的术法及强化。")),maxi(9,roundi(15*u)),INK_BONE,6)
+	_draw_wrapped_text(Rect2(drect.position+Vector2(15,232)*u,Vector2(234,62)*u),str(detail.get("stat","")),maxi(8,roundi(12*u)),accent,3)
+	var button: Rect2 = l["button"]
+	_ink_panel(button,accent,u)
+	draw_rect(button,Color(accent,0.18 if button.has_point(get_viewport().get_mouse_position()) else 0.08))
+	_center_text(button,"再入战场 · R" if result else "继续镇魔 · ESC",maxi(10,roundi(18*u)),INK_BONE)

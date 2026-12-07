@@ -394,3 +394,9 @@ GitHub Actions 工作流：`.github/workflows/godot-prototype-tests.yml`
 - 24 张独立插画覆盖六系的基础、双分支、终极进化；实际候选卡 icon 映射、已分支精进、系别配色、独立像素区域、旧资源回退及四种屏幕尺寸的等比画幅均有断言。
 - 六系分支/进化卡绘制回调经过多帧执行；[完整插画](../docs/previews/skill-selection-painted.jpg)、[基础卡预览](../docs/previews/skill-selection-basic-ui.jpg)、[分支卡预览](../docs/previews/skill-selection-branch-ui.jpg) 为静态合成预览，非实机截图。
 - [设计与接入记录](../docs/32-技能选择卡六系手绘插画.md)。Windows 实际窗口视觉验收待玩家反馈。
+
+## 2026-12-07：B+ 墨玉·朱砂全 UI 重构
+- Godot 4.7.2 本地 headless 导入与 smoke：1160 项通过、0 项失败；旧 HUD 方案 C 的坐标断言替换为新四技能槽/双操作区/账册布局断言。
+- 验证多分辨率、真实技能和进化图标 ID、暂停点击详情不继续、结果点击详情不重开、触屏短按与长按。六系 24 张原插画及战斗逻辑不变。
+- 图形截图 fixture：`res://tests/capture_ink_ui.gd`，在具备显示服务的环境中捕获实际 viewport；本地无显示服务，Godot 4.5.1 CI 与图形捕获须以实际结果为准。
+- 详细记录：[墨玉朱砂 B+ 界面重构](../docs/31-墨玉朱砂Bplus界面重构.md)。

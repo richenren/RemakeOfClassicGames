@@ -52,6 +52,7 @@ func _run_tests() -> void:
 	await process_frame
 	# Isolate the multi-frame UI fixture from the combat fixture and its timers.
 	await _test_painted_selection_cards()
+	await _test_ink_ui_runtime()
 	print("=== 测试汇总：%d 通过，%d 失败 ===" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -396,8 +397,8 @@ func _test_hud_tooltips_and_boss_profile(main: Variant) -> void:
 	var cast_pos: Vector2 = touch["skill_center"]
 	var heal_pos: Vector2 = touch["heal_center"]
 	_check(hud.reference_tooltip_at(cast_pos) == "active" and hud.reference_tooltip_at(heal_pos) == "heal", "主动道术与青瓷丹瓶均支持技能说明热区")
-	_check(hud.reference_tooltip_at(touch["secondary_center"]) == "reserved_active", "R第二主动技能预留槽支持独立说明热区")
-	_check(hud.reference_action_at(heal_pos) == "heal" and hud.reference_action_at(cast_pos) == "cast" and hud.reference_action_at(touch["secondary_center"]).is_empty(), "E/Q可正常操作，R预留槽不会误触发")
+	_check(not touch.has("secondary_center"), "移除未实现第三主动技能与幽灵热区")
+	_check(hud.reference_action_at(heal_pos) == "heal" and hud.reference_action_at(cast_pos) == "cast", "E/Q可正常操作，R预留槽不会误触发")
 	_check(str(hud.tooltip_details("active").get("name", "")) == "镇尸诀" and str(hud.tooltip_details("heal").get("name", "")) == "回春丹", "技能说明与实际技能、治疗名称一致")
 	_check(hud.begin_touch_inspect(31, heal_pos), "触屏按下治疗图标进入长按判断而非立即使用")
 	hud._advance_tooltips(0.53)
@@ -410,7 +411,7 @@ func _test_hud_tooltips_and_boss_profile(main: Variant) -> void:
 	var rect: Rect2 = hud._reference_hud_layout(view)["slots"]
 	var unit: float = hud._reference_hud_layout(view)["scale"]
 	main.skills["copper_coin_sword"] = {"level":3, "branch":"pierce", "evolved":""}
-	var icon_center := rect.position + Vector2(rect.size.x * 0.5, 130.0 * unit)
+	var icon_center: Vector2 = hud._reference_hud_layout(view)["slot_cells"][hud._equipped_skill_ids().find("copper_coin_sword")].get_center()
 	_check(hud.reference_tooltip_at(icon_center) == "skill:copper_coin_sword", "右侧窄技能栏图标支持鼠标悬停与触屏长按识别")
 	var details: Dictionary = hud.tooltip_details("skill:copper_coin_sword")
 	_check(str(details.get("name", "")) == "铜钱剑" and str(details.get("stat", "")).contains("贯穿"), "技能说明读取当前实际等级、分支与冷却，而不是固定占位数据")
@@ -934,70 +935,30 @@ func _test_reference_hud_layout() -> void:
 	_check(hud._format_kill_count(0) == "0" and hud._format_kill_count(9999) == "9999", "击杀统计在一万以内显示完整整数")
 	_check(hud._format_kill_count(12000) == "1.2万" and hud._format_kill_count(100000) == "10万", "击杀统计高数值自动缩写，避免挤压卡片")
 	_check(hud._format_kill_count(10000000) == "1000万" and hud._format_kill_count(100000000) == "1.0亿", "超大击杀数仍保持紧凑可读")
-	for view in [Vector2(1672.0, 941.0), Vector2(1303.0, 609.0), Vector2(1076.0, 606.0), Vector2(1067.0, 600.0), Vector2(1280.0, 720.0), Vector2(800.0, 600.0), Vector2(640.0, 360.0)]:
-		_check(hud._reference_frame_rect(view) == Rect2(Vector2.ZERO, view), "游戏金红装饰边框从视口(0,0)延伸至完整屏幕边缘")
+	for view in [Vector2(1672,941),Vector2(1303,609),Vector2(1280,720),Vector2(800,600),Vector2(640,360),Vector2(720,1280)]:
 		var layout: Dictionary = hud._reference_hud_layout(view)
-		var status: Rect2 = layout["status"]
-		var kills: Rect2 = layout["kills"]
-		var objective: Rect2 = layout["objective"]
-		var slots: Rect2 = layout["slots"]
-		var xp: Rect2 = layout["xp"]
-		var pause_center: Vector2 = layout["pause_center"]
-		var offset: Vector2 = layout["offset"]
-		var design_scale: float = layout["scale"]
-		_check(kills.position.is_equal_approx(offset + Vector2(160.0, 218.0) * design_scale) and kills.size.is_equal_approx(Vector2(270.0, 72.0) * design_scale), "击杀牌按原型图位置和290×82尺寸还原")
-		_check(objective.position.is_equal_approx(offset + Vector2(1110.0, 0.0) * design_scale) and objective.size.is_equal_approx(Vector2(510.0, 211.0) * design_scale), "尸王卡按原型图加高并保持右上定位")
-		_check(slots.position.is_equal_approx(offset + Vector2(1508.0, 210.0) * design_scale) and slots.size.is_equal_approx(Vector2(112.0, 410.0) * design_scale), "自动技能栏按原型图加宽并延长垂穗")
-		_check(xp.position.is_equal_approx(offset + Vector2(456.0, 820.0) * design_scale), "经验底栏回到原型图底部居中位置")
-		for key in ["status", "objective", "time", "slots", "xp", "boss", "kills"]:
-			var rect: Rect2 = layout[key]
-			_check(rect.position.x >= -0.1 and rect.position.y >= -0.1 and rect.end.x <= view.x + 0.1 and rect.end.y <= view.y + 0.1, "定稿HUD的%s适配%d×%d" % [key, roundi(view.x), roundi(view.y)])
-		_check(status.end.x < objective.position.x and status.end.x < layout["boss"].position.x, "方案C玩家卡与右上尸王卡、顶部Boss血条分区")
-		_check(layout["boss"].end.x <= objective.position.x - 9.9 * design_scale, "顶部Boss血条与右上尸王卡保留至少10设计单位间距")
-		_check(absf(layout["boss"].get_center().x - (offset.x + 836.0 * design_scale)) <= 0.1, "顶部Boss血条缩窄后仍保持画板水平居中")
-		_check(kills.position.y >= status.end.y - 20.0 * design_scale and kills.end.y < xp.position.y, "击杀统计按原型图与人物卡下沿轻微交叠，并与经验栏分离")
-		_check(absf(kills.get_center().x - (status.get_center().x + 50.0 * design_scale)) <= 0.1, "击杀牌按原型图偏右50设计单位")
-		_check(is_equal_approx(status.size.x, 490.0 * float(layout["scale"])) and is_equal_approx(objective.size.x, 510.0 * float(layout["scale"])) and is_equal_approx(status.size.y, 235.0 * float(layout["scale"])) and is_equal_approx(objective.size.y, 211.0 * float(layout["scale"])), "人物卡与尸王卡使用原型图的加高比例")
-		_check(objective.end.x <= pause_center.x - 18.0 * float(layout["scale"]), "尸王卡与右上暂停徽章保留安全距离")
-		_check(pause_center.x + 20.0 * float(layout["scale"]) <= view.x - 6.0 * float(layout["scale"]) and pause_center.y - 20.0 * float(layout["scale"]) >= offset.y + 8.0 * float(layout["scale"]), "暂停徽章与屏幕上、右边缘保留安全距离")
-		_check(slots.size.x <= 116.0 * float(layout["scale"]) and slots.size.y < view.y * 0.52, "右侧自动技能栏保持窄幅竖排")
-		_check(slots.size.is_equal_approx(Vector2(112.0, 410.0) * design_scale), "自动技能栏加大技能徽章尺寸与Lv等级显示空间")
+		var bounds := Rect2(Vector2.ZERO,view)
+		for key in ["status","objective","time","slots","xp","boss","kills"]:
+			_check(bounds.encloses(layout[key]),"墨玉HUD %s 在 %s 内"%[key,view])
+		_check(layout["status"].end.x < layout["boss"].position.x and layout["boss"].end.x < layout["objective"].position.x,"顶部信息区不交叠")
+		_check(layout["time"].get_center().x == view.x*0.5,"生存时间常驻居中")
+		_check(layout["slots"].end.y < layout["xp"].position.y,"技能区与经验栏分离")
+		var cells: Array = layout["slot_cells"]
+		_check(cells.size()==4,"四个自动技能槽完整")
+		for i in range(4):
+			_check(layout["slots"].grow(0.1).encloses(cells[i]),"自动技能槽在底部栏内")
+			if i>0:
+				_check(not cells[i].intersects(cells[i-1]),"技能槽无热区重叠")
 		var touch: Dictionary = hud._touch_layout(view)
-		_check(touch["cluster_rect"].size.is_equal_approx(Vector2(330.0, 273.0) * float(touch["scale"])), "E/Q/R技能组按原型图420×360比例还原")
-		_check(touch["joystick_rect"].size.is_equal_approx(Vector2(300.0, 285.0) * float(touch["scale"])) and touch["joystick_center"].is_equal_approx(offset + Vector2(212.0, 748.0) * design_scale), "左下摇杆按原型图放大并移动到正确位置")
-		_check(is_equal_approx(float(touch["joystick_radius"]), 108.0 * design_scale) and is_equal_approx(float(touch["joystick_move_radius"]), 49.0 * design_scale), "摇杆视觉缩放不改变原有触控移动范围")
-		_check(is_equal_approx(float(touch["skill_radius"]), 60.0 * design_scale) and is_equal_approx(float(touch["heal_radius"]), 60.0 * design_scale) and is_equal_approx(float(touch["skill_hit_radius"]), 64.0 * design_scale) and is_equal_approx(float(touch["heal_hit_radius"]), 64.0 * design_scale), "E/Q视觉半径与原型一致且实际触控热区保持64设计单位")
-		var skill_center: Vector2 = touch["skill_center"]
-		var heal_center: Vector2 = touch["heal_center"]
-		var secondary_center: Vector2 = touch["secondary_center"]
-		var cluster_rect: Rect2 = touch["cluster_rect"]
-		_check(absf(heal_center.x - (cluster_rect.position.x + 110.0 / 435.0 * cluster_rect.size.x)) <= 0.2 and absf(heal_center.y - (cluster_rect.position.y + 238.0 / 360.0 * cluster_rect.size.y)) <= 0.2, "E治疗按钮中心与原型技能组素材锚点一致")
-		_check(absf(skill_center.x - (cluster_rect.position.x + 325.0 / 435.0 * cluster_rect.size.x)) <= 0.2 and absf(secondary_center.y - (cluster_rect.position.y + 104.0 / 360.0 * cluster_rect.size.y)) <= 0.2, "Q/R主动技能按钮中心与原型技能组素材锚点一致")
-		var joystick_center: Vector2 = touch["joystick_center"]
-		_check(objective.end.y <= slots.position.y + 22.0 * design_scale and slots.end.y < heal_center.y - float(touch["heal_radius"]), "尸王卡、自动技能栏与底部操作区按原型图分层")
-		_check(heal_center.x < secondary_center.x and secondary_center.x < skill_center.x and secondary_center.y < heal_center.y, "E/Q/R按参考图三角形排列：E左下、R上方、Q右下")
-		_check(absf(heal_center.y - skill_center.y) <= 0.1 and secondary_center.y < heal_center.y, "E/Q底部对齐，R主动技能位于上方")
-		_check(heal_center.distance_to(secondary_center) > float(touch["heal_radius"]) + float(touch["secondary_radius"]), "E与R按钮视觉区域不重叠")
-		_check(skill_center.distance_to(secondary_center) > float(touch["skill_radius"]) + float(touch["secondary_radius"]), "Q与R按钮视觉区域不重叠")
-		_check(xp.position.x > joystick_center.x + float(touch["joystick_radius"]) and xp.end.x < heal_center.x - float(touch["heal_hit_radius"]), "底部经验条避开虚拟摇杆及右下E/Q/R技能区")
-		_check(xp.size.y <= 125.0 * float(layout["scale"]) and xp.position.y > offset.y + 780.0 * float(layout["scale"]) and view.y - xp.end.y >= 0.0, "底部经验条贴近原型图底边但不越界")
-		_check(pause_center.x > slots.position.x and pause_center.y + 19.0 * float(layout["scale"]) < slots.position.y, "右上暂停与自动技能栏分离")
-		_check(heal_center.y > offset.y + 700.0 * float(layout["scale"]) and heal_center.y < offset.y + 900.0 * float(layout["scale"]), "E/Q/R操作区锚定底部且保留安全边距")
-	_check(load("res://assets/sprites/hud_portrait_player.webp").get_size() == Vector2(192.0, 192.0), "角色卡使用192px写实青年道士肖像素材")
-	_check(load("res://assets/sprites/hud_portrait_boss.webp").get_size() == Vector2(128.0, 128.0), "尸王卡使用独立写实Boss肖像素材")
-	_check(load("res://assets/sprites/hud_skill_buttons.webp").get_size() == Vector2(384.0, 128.0), "E/Q/R使用独立技能按钮插画图集")
-	_check(load("res://assets/sprites/hud_reference/screen_frame.svg").get_size() == Vector2(1672.0, 941.0), "全屏金红装饰边框使用独立透明SVG素材")
-	_check(load("res://assets/sprites/hud_reference/pause_button.svg").get_size() == Vector2(64.0, 64.0), "暂停按钮使用独立鎏金圆形徽章素材")
-	_check(load("res://assets/sprites/hud_reference/player_card_ornate.svg").get_size() == Vector2(520.0, 250.0) and load("res://assets/sprites/hud_reference/boss_card_ornate.svg").get_size() == Vector2(580.0, 240.0) and load("res://assets/sprites/hud_reference/kill_card.svg").get_size() == Vector2(330.0, 100.0), "人物、尸王头像框与击杀牌使用原型比例的独立高细节素材")
-	_check(load("res://assets/sprites/hud_reference/joystick.svg").get_size() == Vector2(360.0, 340.0) and load("res://assets/sprites/hud_reference/skill_cluster.svg").get_size() == Vector2(435.0, 360.0) and load("res://assets/sprites/hud_reference/auto_rail.svg").get_size() == Vector2(92.0, 365.0) and load("res://assets/sprites/hud_reference/xp_footer.svg").get_size() == Vector2(720.0, 122.0), "摇杆、技能组、自动技能栏与经验底栏使用原型图比例")
-	var player_card_svg := FileAccess.get_file_as_string("res://assets/sprites/hud_reference/player_card_ornate.svg")
-	var boss_card_svg := FileAccess.get_file_as_string("res://assets/sprites/hud_reference/boss_card_ornate.svg")
-	_check(player_card_svg.contains("url(#gem)") and player_card_svg.contains("viewBox=\"0 0 520 250\"") and player_card_svg.contains("r=\"95\""), "玩家头像框保留红宝石、火焰丝带和加大鎏金浮雕")
-	_check(boss_card_svg.contains("url(#gem)") and boss_card_svg.contains("viewBox=\"0 0 580 240\"") and boss_card_svg.contains("r=\"96\""), "尸王头像框保留王冠、龙纹、赤焰和加大浮雕")
-	var cluster_svg := FileAccess.get_file_as_string("res://assets/sprites/hud_reference/skill_cluster.svg")
-	_check(cluster_svg.contains("M217 61") and cluster_svg.contains("viewBox=\"0 0 435 360\"") and not cluster_svg.contains(">X<"), "R主动技能槽使用中式符箓笔画，不再显示X占位符")
-	var screen_frame_svg := FileAccess.get_file_as_string("res://assets/sprites/hud_reference/screen_frame.svg")
-	_check(screen_frame_svg.contains("top-center-taiji") and screen_frame_svg.contains("bottom-center-flourish"), "全屏边框包含原型图顶部阴阳徽记与底部鎏金纹饰")
+		_check(not touch.has("secondary_center"),"无预留按钮")
+		_check(touch["skill_center"].distance_to(touch["heal_center"]) > touch["skill_hit_radius"]+touch["heal_hit_radius"],"主动与治疗按钮热区不交叠")
+		_check(layout["xp"].end.x < touch["heal_center"].x-touch["heal_hit_radius"],"经验栏避开操作区")
+		_check(bounds.encloses(touch["joystick_rect"]),"移动摇杆不越界")
+		_check(bounds.encloses(hud._ledger_layout(view)["panel"]) and hud._ledger_layout(view)["panel"].encloses(hud._ledger_layout(view)["button"]),"暂停及结算账册与操作按钮适配")
+	_check(load("res://assets/sprites/ui_ink/general_icons.webp").get_size()==Vector2(576,384),"六张通用及主动道具手绘图标图集正确")
+	for id in hud.INK_ICON_IDS:
+		_check(hud._ink_icon_region(id).size==Vector2(192,192),"通用图标独立源区域："+id)
+
 	hud.queue_free()
 
 
@@ -1019,7 +980,7 @@ func _test_compact_hud_layout() -> void:
 		_check(status_rect.end.x < objective_rect.position.x and objective_rect.end.x < skill_rect.position.x, "小视口目标栏避开左右状态面板")
 		var reference_layout: Dictionary = hud._reference_hud_layout(view)
 		_check(reference_layout["objective"].position.y < reference_layout["slots"].position.y, "小视口右上Boss追踪栏与右侧技能栏垂直分离")
-		_check(reference_layout["time"] == Rect2(), "方案C不再常驻显示生存时间")
+		_check(reference_layout["time"].has_area(), "墨玉方案常驻显示生存时间")
 		_check(controls_rect.end.y < build_rect.position.y, "小视口操作提示与构筑栏不重叠")
 		_check(layout["build"].size.y >= 32.0, "紧凑构筑栏为单行图标保留足够高度")
 		if view == Vector2(1067.0, 600.0):
@@ -1029,15 +990,11 @@ func _test_compact_hud_layout() -> void:
 		var touch: Dictionary = hud._touch_layout(view)
 		var skill_center: Vector2 = touch["skill_center"]
 		var heal_center: Vector2 = touch["heal_center"]
-		var reserved_center: Vector2 = touch["secondary_center"]
-		_check(skill_center.x >= float(touch["skill_radius"]) and skill_center.x + float(touch["skill_radius"]) <= view.x, "小视口道术按钮完整显示")
-		_check(reserved_center.x + float(touch["secondary_radius"]) <= view.x, "小视口R预留技能按钮完整显示")
+		_check(skill_center.x + float(touch["skill_radius"]) <= view.x, "小视口道术按钮完整显示")
 		_check(heal_center.y + float(touch["heal_radius"]) <= view.y, "小视口治疗按钮完整显示")
-		_check(heal_center.x < reserved_center.x and reserved_center.x < skill_center.x and reserved_center.y < heal_center.y and absf(heal_center.y - skill_center.y) <= 0.1, "小视口E/Q/R保持原型三角形布局")
-		_check(skill_center.distance_to(heal_center) > float(touch["skill_radius"]) + float(touch["heal_radius"]), "小视口Q主动技能与E治疗道具视觉上不重叠")
-		_check(skill_center.distance_to(heal_center) > float(touch["skill_hit_radius"]) + float(touch["heal_hit_radius"]), "小视口Q主动技能与E治疗触控热区不重叠")
-		_check(skill_center.distance_to(reserved_center) > float(touch["skill_hit_radius"]) + float(touch["secondary_hit_radius"]), "小视口Q主动技能与R预留技能触控热区不重叠")
-		_check(heal_center.y > float(reference_layout["offset"].y) + 700.0 * float(touch["scale"]), "E/Q/R操作区保持贴近底部")
+		_check(heal_center.x < skill_center.x and absf(heal_center.y-skill_center.y)<=0.1,"双按钮左右排列")
+		_check(skill_center.distance_to(heal_center)>float(touch["skill_hit_radius"])+float(touch["heal_hit_radius"]),"双按钮热区不交叠")
+
 	hud.queue_free()
 
 func _test_skill_art_assets() -> void:
@@ -2109,3 +2066,76 @@ func _check(condition: bool, description: String) -> void:
 	else:
 		failed += 1
 		push_error("FAIL: " + description)
+
+func _test_ink_ui_runtime() -> void:
+	var main: Variant = MAIN_SCENE.instantiate()
+	root.add_child(main)
+	main.set_process(false)
+	main.skills = {
+		"fire_talisman":{"level":2,"branch":"","evolved":""},
+		"thunder_talisman":{"level":3,"branch":"chain","evolved":""},
+		"copper_coin_sword":{"level":3,"branch":"pierce","evolved":""},
+		"water_array":{"level":5,"branch":"cold","evolved":"ice_array"}
+	}
+	main.primary_element = "water"
+	main.element_cultivation_levels["water"] = 3
+	main.element_cultivation_levels["metal"] = 1
+	main.artifacts = {"cold_relic":{"level":2},"body_jade":{"level":1},"sword_manual":{"level":1}}
+	main.general_upgrade_levels["vitality"] = 2
+	main.active_skill_cooldown = 3.2
+	main.player.hp = 82.0
+	main.elapsed_seconds = 443.0
+	main.kills = 126
+	var hud: Variant = main.hud
+	var view: Vector2 = main.get_viewport_rect().size
+	await process_frame
+	var ids: Array = hud._equipped_skill_ids()
+	for i in range(4):
+		var cell: Rect2 = hud._reference_hud_layout(view)["slot_cells"][i]
+		_check(hud.reference_tooltip_at(cell.get_center())=="skill:"+ids[i],"实际第%d槽数值与说明热区一致"%(i+1))
+	_check(hud._shown_skill("copper_coin_sword",main.skills["copper_coin_sword"])=="copper_coin_sword_pierce","底栏分支图使用真实ID")
+	_check(hud._shown_skill("water_array",main.skills["water_array"])=="ice_array","底栏终极进化图使用真实ID")
+	_check(hud.tooltip_details("skill:water_array")["name"]=="冰魄阵","进化说明显示实际进化名称")
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	click.position = hud._reference_hud_layout(view)["pause_center"]
+	main._input(click)
+	_check(main.state=="paused","点击暂停按钮进入暂停账册")
+	await process_frame
+	var keys: Array = []
+	for entry in hud._ledger_entries(view):
+		keys.append(entry["key"])
+		_check(hud.end_panel_rect(view).encloses(entry["rect"]),"账册每个实际槽位完整可见")
+	_check(keys.has("skill:water_array") and keys.has("element:metal") and keys.has("element:water") and keys.has("general:vitality") and keys.has("artifact:cold_relic"),"暂停账册展示四技能、兼修主修、通用及法宝的真实数据")
+	_check(hud._ledger_detail("artifact:cold_relic")["level"]=="Lv2","法宝级别来自实值而非占位")
+	_check(hud._ledger_detail("general:vitality")["level"]=="Lv2","通用强化级别来自实值")
+	click.position = hud._ledger_entries(view)[0]["rect"].get_center()
+	main._input(click)
+	_check(main.state=="paused" and hud.summary_selected=="skill:"+ids[0],"点击暂停技能只查看详情不恢复战斗")
+	click.position = Vector2(3,3)
+	main._input(click)
+	_check(main.state=="paused","点击账册之外不误恢复")
+	click.position = hud._ledger_layout(view)["button"].get_center()
+	main._input(click)
+	_check(main.state=="playing","点击继续按钮正确恢复")
+	var touch := InputEventScreenTouch.new()
+	touch.index=99
+	touch.pressed=true
+	touch.position=hud._touch_layout(view)["heal_center"]
+	var charges: int = main.heal_charges
+	main._handle_screen_touch(touch)
+	_check(main.heal_charges==charges and hud.touch_mode,"触屏按下不立刻扣药并显示摇杆")
+	touch.pressed=false
+	main._handle_screen_touch(touch)
+	_check(main.heal_charges==charges-1,"触屏松手只扣一次治疗")
+	for state in ["victory","game_over"]:
+		main.state=state
+		await process_frame
+		click.position=hud._ledger_entries(view)[0]["rect"].get_center()
+		main._input(click)
+		_check(main.state==state,"结算点击图标不会重开："+state)
+		_check(hud.overlay_button_at(hud._ledger_layout(view)["button"].get_center()),"结算重开按钮热区正确："+state)
+		await process_frame
+	main.queue_free()
+	await process_frame

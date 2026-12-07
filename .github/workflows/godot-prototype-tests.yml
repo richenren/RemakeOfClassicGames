@@ -55,3 +55,21 @@ jobs:
             echo "Main scene startup reported an error."
             exit 1
           fi
+
+      - name: Capture five UI states under Mesa (real viewport)
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/ink-ui"
+          xvfb-run -a -s "-screen 0 1280x720x24" godot --path game --rendering-method gl_compatibility --audio-driver Dummy --resolution 1280x720 --script res://tests/capture_ink_ui.gd -- "$RUNNER_TEMP/ink-ui" 2>&1 | tee /tmp/godot-ink-render.log
+          if grep -E "SCRIPT ERROR|Parse Error|ERROR:|Failed loading resource" /tmp/godot-ink-render.log; then
+            exit 1
+          fi
+          test "$(find "$RUNNER_TEMP/ink-ui" -name '*.png' | wc -l)" -eq 5
+
+      - name: Upload actual UI viewport captures
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ink-ui-viewport
+          path: ${{ runner.temp }}/ink-ui/*.png
