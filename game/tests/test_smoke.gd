@@ -40,7 +40,6 @@ func _run_tests() -> void:
 	_test_sprite_assets(main)
 	_test_upgrade_rerolls(main)
 	_test_skill_build_system(main)
-	await _test_painted_selection_cards()
 
 	if main.player != null and not main.enemies.is_empty():
 		_test_combat_and_progression(main)
@@ -51,6 +50,8 @@ func _run_tests() -> void:
 
 	main.queue_free()
 	await process_frame
+	# Isolate the multi-frame UI fixture from the combat fixture and its timers.
+	await _test_painted_selection_cards()
 	print("=== 测试汇总：%d 通过，%d 失败 ===" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
