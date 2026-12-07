@@ -170,8 +170,17 @@ func _test_area_depth_runtime() -> void:
 	main._spawn_fire_zone(open,5,true)
 	layers.sync()
 	_check(layers.used==16 and layers.slots[0].material==map.elevated_mask_material,"进阶火海原画及金色火浪各8条深度切片")
-	_check(layers.slots[0].z_index<layers.slots[7].z_index,"火焰切片按地面深度从后至前排序")
-	_check(layers.slots[0].region_rect.size.y==32 and layers.slots[0].region_rect.end.y==layers.slots[1].region_rect.position.y,"火焰切片源区域连续不缺失")
+	_check(layers.slots[0].z_index<layers.slots[14].z_index,"火焰切片按地面深度从后至前排序")
+	_check(layers.slots[0].region_rect.size.y==32 and layers.slots[0].region_rect.end.y==layers.slots[2].region_rect.position.y,"火焰切片源区域连续不缺失")
+	var fire_aligned := true
+	for i in range(8):
+		var base: Sprite2D=layers.slots[i*2]
+		var flow: Sprite2D=layers.slots[i*2+1]
+		fire_aligned=fire_aligned and base.z_index==flow.z_index and flow.position.y>=base.position.y-0.02 and flow.position.y+flow.region_rect.size.y*flow.scale.y<=base.position.y+base.region_rect.size.y*base.scale.y+0.02
+		if i>0:
+			var previous: Sprite2D=layers.slots[i*2-1]
+			fire_aligned=fire_aligned and absf(previous.position.y+previous.region_rect.size.y*previous.scale.y-flow.position.y)<0.02
+	_check(fire_aligned,"进阶火浪与基底共用世界深度条带，无错位覆盖和缝隙")
 	_check(int(map.prop_material.get_shader_parameter("field_count"))>=1,"屋檐局部淡化仅跟随有效技能区域")
 	var slots_count: int=layers.slots.size()
 	layers.sync()

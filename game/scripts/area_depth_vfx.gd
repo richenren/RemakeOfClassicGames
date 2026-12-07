@@ -27,6 +27,8 @@ func _piece(texture: Texture2D, source: Rect2, dest: Rect2, depth: int, tint: Co
 		slots.append(sprite)
 	used+=1
 	sprite.texture=texture
+	# Fire atlas frames have transparent padding; sample neighboring rows across internal slices.
+	sprite.region_filter_clip_enabled=texture!=FIRE.FLAMES and texture!=FIRE.FLOW
 	sprite.region_rect=source
 	sprite.position=dest.position
 	sprite.scale=dest.size/source.size
@@ -37,17 +39,25 @@ func _piece(texture: Texture2D, source: Rect2, dest: Rect2, depth: int, tint: Co
 	sprite.show()
 
 
-func _fire_slices(texture: Texture2D, source: Rect2, dest: Rect2, alpha: float, mirror: bool, elevated: bool) -> void:
-	# Render contiguous horizontal portions of the actual atlas, no duplication.
-	# For height sorting each strip has a ground-contact row just below it.
+func _fire_slices(source: Rect2, dest: Rect2, flow_source: Rect2, flow_dest: Rect2, alpha: float, mirror: bool, evolved: bool) -> void:
+	# Both pictures share the same world-space depth bands. The inner wave
+	# must never be sorted behind a neighboring band of its own flame base.
 	var manor = main_ref.manor
 	for i in range(FIRE_SLICES):
 		var fraction := float(i)/FIRE_SLICES
 		var source_slice := Rect2(source.position+Vector2(0,source.size.y*fraction),Vector2(source.size.x,source.size.y/FIRE_SLICES))
 		var rect := Rect2(dest.position+Vector2(0,dest.size.y*fraction),Vector2(dest.size.x,dest.size.y/FIRE_SLICES))
-		var foot_y := rect.end.y+12.0
-		var z: int = manor.depth(foot_y)
-		_piece(texture,source_slice,rect,z+(1 if elevated else 0),Color(1,1,1,alpha),manor.elevated_mask_material,mirror)
+		var z: int = manor.depth(rect.end.y+12.0)
+		_piece(FIRE.FLAMES,source_slice,rect,z,Color(1,1,1,alpha),manor.elevated_mask_material,mirror)
+		if not evolved:
+			continue
+		var inner := flow_dest.intersection(Rect2(Vector2(flow_dest.position.x,rect.position.y),Vector2(flow_dest.size.x,rect.size.y)))
+		if not inner.has_area():
+			continue
+		var y_scale := flow_source.size.y/flow_dest.size.y
+		var inner_source := Rect2(flow_source.position+Vector2(0,(inner.position.y-flow_dest.position.y)*y_scale),Vector2(flow_source.size.x,inner.size.y*y_scale))
+		# The pool is visited in creation order; at equal z the wave follows its base.
+		_piece(FIRE.FLOW,inner_source,inner,z,Color(1,1,1,alpha*0.94),manor.elevated_mask_material,mirror)
 
 
 func sync() -> void:
@@ -67,9 +77,7 @@ func sync() -> void:
 		var mirror:=posmod(int(zone["visual_seed"]),2)==0
 		var alpha:=clampf(remaining/0.15,0.0,1.0)
 		fields.append(Vector3(center.x,center.y,radius))
-		_fire_slices(FIRE.FLAMES,FIRE.frame_region(FIRE.frame_index(age,phase)),FIRE.field_rect(center,radius),alpha,mirror,false)
-		if bool(zone["evolved_visual"]):
-			_fire_slices(FIRE.FLOW,FIRE.frame_region(FIRE.frame_index(age,phase+3,1.15)),FIRE.field_rect(center,radius,true),alpha*0.94,mirror,true)
+		_fire_slices(FIRE.frame_region(FIRE.frame_index(age,phase)),FIRE.field_rect(center,radius),FIRE.frame_region(FIRE.frame_index(age,phase+3,1.15)),FIRE.field_rect(center,radius,true),alpha,mirror,bool(zone["evolved_visual"]))
 	for effect in main_ref.skill_effects:
 		var kind:=str(effect.get("kind",""))
 		if kind not in ["water_field","ice_field","earth_telegraph","earth_spike","earth_seal"]:
