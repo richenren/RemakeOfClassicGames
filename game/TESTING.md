@@ -452,3 +452,4 @@ GitHub Actions 工作流：`.github/workflows/godot-prototype-tests.yml`
 - 本地 Godot 4.7.2：1844 项通过、0 失败；保留地表实体遮罩、池化、木枝前后景与岩刺深度验证。
 - 针对普通/进阶/重叠火海验证完整原画、统一 Z=14 地表层、演员和实体建筑深度均在其上。
 - CI 新增 `fire-actors/` 三张对照实际 viewport 截图。见 [实施与回滚基线](../docs/42-火海地表层与演员可见性修复.md)。
+- Godot 4.5.1 [CI 47776212676](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47776212676) 全部通过；逐图检查普通火海、进阶重叠火海及祭坛边缘渲染。见 [真实视口裁切对照](../docs/previews/fire-actor-visibility-render.jpg)。
