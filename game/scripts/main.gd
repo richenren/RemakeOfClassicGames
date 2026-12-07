@@ -17,6 +17,7 @@ const BOSS_VFX_SCRIPT = preload("res://scripts/boss_vfx.gd")
 const WOOD_VFX_SCRIPT = preload("res://scripts/wood_vfx.gd")
 const FIRE_FIELD_VFX_SCRIPT = preload("res://scripts/fire_field_vfx.gd")
 const AREA_DEPTH_VFX_SCRIPT = preload("res://scripts/area_depth_vfx.gd")
+const ULTIMATE_SCRIPT = preload("res://scripts/ultimate_system.gd")
 
 const WORLD_SIZE := Vector2(2400.0, 1600.0)
 const MAX_ENEMIES := 100
@@ -35,6 +36,7 @@ var earth_thunder_hit_vfx_layer: Node2D
 var fire_water_ground_vfx_layer: Node2D
 var fire_water_hit_vfx_layer: Node2D
 var area_depth_vfx_layer: Node2D
+var ultimate: Node2D
 var wood_ground_vfx_layer: Node2D
 var wood_bind_vfx_layer: Node2D
 var wood_vines: Array[Dictionary] = []
@@ -218,6 +220,9 @@ func _ready() -> void:
 	area_depth_vfx_layer.main_ref = self
 	area_depth_vfx_layer.name = "AreaDepthVFX"
 	add_child(area_depth_vfx_layer)
+	ultimate=ULTIMATE_SCRIPT.new()
+	ultimate.main_ref=self
+	add_child(ultimate)
 	boss_hit_vfx_layer = BOSS_VFX_SCRIPT.new()
 	boss_hit_vfx_layer.name = "BossHitVFX"
 	boss_hit_vfx_layer.main_ref = self
@@ -304,6 +309,7 @@ func _process(delta: float) -> void:
 		_tick_enemies(delta)
 		_tick_boss_hazards(delta)
 		_tick_projectiles(delta)
+		ultimate.tick(delta)
 		_remove_dead_enemies()
 		_tick_xp_orbs(delta)
 		_tick_skill_effects(delta)
@@ -313,6 +319,7 @@ func _process(delta: float) -> void:
 			state = "game_over"
 		if state in ["victory", "game_over"]:
 			_clear_boss_hazards()
+			ultimate.cancel()
 
 	if hud != null:
 		hud.queue_redraw()
@@ -338,6 +345,10 @@ func _input(event: InputEvent) -> void:
 			return
 		if event.keycode == KEY_E and state == "playing":
 			use_heal()
+			return
+		if event.keycode == KEY_R and state == "playing":
+			ultimate.cast()
+			get_viewport().set_input_as_handled()
 			return
 		if event.keycode == KEY_R and (state == "game_over" or state == "victory"):
 			get_tree().reload_current_scene()
@@ -366,6 +377,8 @@ func _input(event: InputEvent) -> void:
 					use_heal()
 				"blink":
 					cast_blink()
+				"ultimate":
+					ultimate.cast()
 				"pause":
 					state = "paused"
 					joystick_touch_id = -1
@@ -433,6 +446,8 @@ func _handle_screen_touch(event: InputEventScreenTouch) -> void:
 			use_heal()
 		elif released_action == "blink":
 			cast_blink()
+		elif released_action == "ultimate":
+			ultimate.cast()
 		if event.index == joystick_touch_id:
 			joystick_touch_id = -1
 			player.mobile_move = Vector2.ZERO
@@ -739,6 +754,7 @@ func _remove_dead_enemies() -> void:
 			state = "victory"
 		else:
 			kills += 1
+			ultimate.on_kill()
 			var wood_cultivation := _cultivation_level("wood")
 			if wood_cultivation > 0:
 				var hp_before: float = player.hp
@@ -1370,6 +1386,7 @@ func _apply_upgrade(upgrade: Dictionary) -> void:
 				return
 			evolution_skill["evolved"] = evolution_id
 			skills[skill_id] = evolution_skill
+			ultimate.sync_unlock()
 			var effect_kind := str(element_definition.get("effect", "lightning"))
 			_spawn_skill_effect(effect_kind, player.position, 115.0, 0.55)
 		"artifact_acquire":

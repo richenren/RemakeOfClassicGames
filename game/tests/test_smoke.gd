@@ -52,6 +52,7 @@ func _run_tests() -> void:
 	await _test_blink_runtime()
 	await _test_manor_runtime()
 	await _test_area_depth_runtime()
+	await _test_ultimate_runtime()
 
 	main.queue_free()
 	await process_frame
@@ -204,6 +205,102 @@ func _test_area_depth_runtime() -> void:
 	main.wood_vines.clear()
 	layers.sync()
 	_check(layers.used==0 and not layers.slots[0].visible and int(map.prop_material.get_shader_parameter("field_count"))==0,"技能结束后隐藏池化切片并恢复建筑不透明")
+	main.queue_free()
+	await process_frame
+
+
+func _test_ultimate_runtime() -> void:
+	var main: Variant=MAIN_SCENE.instantiate()
+	root.add_child(main)
+	main.set_process(false)
+	var u: Variant=main.ultimate
+	var p: Variant=main.player
+	var at:=Vector2(1200,800)
+	p.position=at
+	p.facing=Vector2.RIGHT
+	for enemy in main.enemies:
+		enemy.queue_free()
+	main.enemies.clear()
+	_check(u.element.is_empty() and not u.cast(),"无进化时奥义隐藏且不可释放")
+	var hud_pos: Vector2=main.hud._touch_layout(root.get_visible_rect().size)["ultimate_center"]
+	_check(main.hud.reference_action_at(hud_pos)!="ultimate","未解锁奥义没有可点击的热区")
+	for view in [Vector2(640,360),Vector2(1280,720),Vector2(1920,1080),Vector2(960,720),Vector2(2340,1080),Vector2(720,1280)]:
+		var layout: Dictionary=main.hud._touch_layout(view)
+		var center: Vector2=layout["ultimate_center"]
+		var radius: float=layout["ultimate_hit_radius"]
+		var skill_row: Rect2=main.hud._reference_hud_layout(view,4,4)["skill_row"]
+		_check(center.distance_to(layout["heal_center"])>radius+layout["heal_hit_radius"] and center.distance_to(layout["blink_center"])>radius+layout["blink_hit_radius"] and not Rect2(center-Vector2.ONE*radius,Vector2.ONE*2*radius).intersects(skill_row),"奥义热区避让其他操作及术法栏 "+str(view))
+	var atlas: Image=u.vfx.atlas.get_image()
+	_check(atlas.get_size()==Vector2i(768,1024),"六系12张原创奥义独立图集")
+	for id in u.DEFINITIONS:
+		for secondary in [false,true]:
+			var region: Rect2=u.vfx.region(id,secondary)
+			var tile: Image=atlas.get_region(Rect2i(region))
+			_check(tile.get_pixel(0,0).a<0.01 and tile.get_used_rect().has_area(),"奥义素材有内容且边缘透明："+id+str(secondary))
+		var def: Dictionary=main.ELEMENT_DEFS[id]
+		var sid: String=def["skill_id"]
+		var aid: String=def["artifact_id"]
+		main.primary_element=id
+		main.skills={sid:{"level":5,"branch":main.SKILL_BRANCHES[sid][0]["id"],"evolved":""}}
+		main.artifacts={aid:{"level":1}}
+		u.sync_unlock()
+		_check(u.element.is_empty(),"未进化不能解锁奥义 "+id)
+		var choices: Array=main._collect_evolution_candidates()
+		_check(choices.size()==1,"合法主修具有进化资格 "+id)
+		main._apply_upgrade(choices[0])
+		_check(u.element==id and u.energy==u.RECHARGE and main.skills.size()==1,"合法进化首次满能量且不占自动术法槽 "+id)
+		var glyphs:=true
+		for ch in str(u.definition()["name"]+u.definition()["detail"]+"独立终极奥义蓄能释放中"):
+			glyphs=glyphs and main.hud.INK_FONT.has_char(ch.unicode_at(0))
+		_check(glyphs,"奥义中文字体子集完整 "+id)
+		_check(main.hud.reference_action_at(hud_pos)=="ultimate" and main.hud.reference_tooltip_at(hud_pos)=="ultimate","奥义鼠标与触屏热区/说明正确 "+id)
+		var targets: Array=[]
+		for j in range(6):
+			var enemy: Variant=ENEMY_SCRIPT.new()
+			enemy.setup("boss" if j==0 else "armored")
+			enemy.manor=main.manor
+			enemy.position=at+Vector2([95,110,150,180,220,560][j],float(j%3-1)*35)
+			enemy.max_hp=1000 if j==0 else 500
+			enemy.hp=enemy.max_hp
+			main.add_child(enemy)
+			main.enemies.append(enemy)
+			targets.append(enemy)
+		# R is the real gameplay path; repeated keypress must not restart ability.
+		var key:=InputEventKey.new()
+		key.pressed=true
+		key.keycode=KEY_R
+		main._input(key)
+		_check(u.active and u.energy==0 and not u.cast(),"R释放并阻止重复消费 "+id)
+		var cd_age: float=u.age
+		main.state="paused"
+		u.tick(5)
+		_check(u.age==cd_age and u.energy==0,"暂停不推进奥义事件 "+id)
+		main.state="playing"
+		u.tick(1.0)
+		_check(u.event_index>0 and u.active,"奥义实际分阶段执行 "+id)
+		u.tick(10.0)
+		_check(not u.active and u.event_index==0 and u.energy==0,"低帧率完整执行且结束清理 "+id)
+		_check(targets[0].hp<targets[0].max_hp and targets[0].hp>=targets[0].max_hp*0.90,"Boss奥义总伤害不超过10%且有命中 "+id)
+		_check(targets[1].hp<targets[1].max_hp and targets[5].hp==targets[5].max_hp,"合法范围敌人受伤，远处敌人不误伤 "+id)
+		_check(targets[0].freeze_timer==0 and targets[0].wood_bind_timer==0,"Boss不受硬控制 "+id)
+		u.tick(20)
+		var energy: float=u.energy
+		u.on_kill()
+		_check(is_equal_approx(u.energy,energy+u.KILL_ENERGY),"击杀加速独立蓄能 "+id)
+		u.tick(100)
+		_check(u.energy==u.RECHARGE and u.ready_to_cast(),"充能封顶，重新可用 "+id)
+		_check(main.hud.begin_touch_inspect(42,hud_pos) and main.hud.end_touch_inspect(42,hud_pos)=="ultimate","触屏短按奥义动作 "+id)
+		_check(u.cast(),"第二次正常释放 "+id)
+		main.state="game_over"
+		u.tick(10)
+		_check(not u.active and u.strikes.is_empty() and u.anchors.is_empty(),"结算清理全部奥义状态 "+id)
+		main.state="playing"
+		main.skills.clear()
+		u.sync_unlock()
+		for enemy in targets:
+			enemy.queue_free()
+		main.enemies.clear()
+		_check(u.element.is_empty() and u.energy==0,"构筑无效时销毁奥义资格 "+id)
 	main.queue_free()
 	await process_frame
 

@@ -31,6 +31,7 @@ const HUD_SKILL_CLUSTER_FRAME: Texture2D = preload("res://assets/sprites/hud_ref
 const HUD_XP_FOOTER_FRAME: Texture2D = preload("res://assets/sprites/hud_reference/xp_footer.svg")
 const HUD_PAUSE_FRAME: Texture2D = preload("res://assets/sprites/hud_reference/pause_button.svg")
 
+const ULTIMATE_VFX = preload("res://scripts/ultimate_vfx.gd")
 const INK_FONT: Font = preload("res://assets/sprites/ui_ink/zhenmo_ink_ui.otf")
 const ARTIFACT_CULTIVATION_ICON_ATLAS: Texture2D = preload("res://assets/sprites/ui_ink/artifact_cultivation_icons.webp")
 const ARTIFACT_CULTIVATION_ICON_IDS := [
@@ -196,6 +197,8 @@ func reference_action_at(screen_position: Vector2) -> String:
 		return "heal"
 	if screen_position.distance_to(touch["blink_center"]) <= float(touch["blink_hit_radius"]):
 		return "blink"
+	if main_ref!=null and is_instance_valid(main_ref.ultimate) and not main_ref.ultimate.element.is_empty() and screen_position.distance_to(touch["ultimate_center"])<=float(touch["ultimate_hit_radius"]):
+		return "ultimate"
 	return ""
 
 
@@ -905,6 +908,29 @@ func _draw_reference_controls(view: Vector2, unit: float) -> void:
 
 	var blink_cd: float = main_ref.player.blink_cooldown
 	_ink_blink_action(l["blink_center"],l["blink_radius"],blink_cd,main_ref.player.BLINK_COOLDOWN,unit)
+	if is_instance_valid(main_ref.ultimate) and not main_ref.ultimate.element.is_empty():
+		_draw_ultimate_action(l["ultimate_center"],l["ultimate_radius"],unit)
+
+
+func _draw_ultimate_action(center: Vector2, radius: float, u: float) -> void:
+	var ult=main_ref.ultimate
+	var ratio:=clampf(float(ult.energy)/ult.RECHARGE,0,1)
+	var color: Color=ult.definition()["color"]
+	var ready: bool=ratio>=1 and not ult.active
+	draw_circle(center,radius,Color("#14201d"))
+	if ult.vfx.atlas!=null:
+		_draw_circular_texture(ult.vfx.atlas,center,radius-4*u,ULTIMATE_VFX.region(ult.element))
+	if not ready:
+		draw_circle(center,radius-3*u,Color("#07100f",0.50))
+	draw_arc(center,radius,0,TAU,64,Color(color,0.42),2*u,true)
+	draw_arc(center,radius,-PI/2,-PI/2+TAU*ratio,64,color,3*u,true)
+	if ready:
+		draw_arc(center,radius+3*u,0,TAU,64,Color(color,0.3+0.16*sin(ui_clock*4)),1.5*u,true)
+	var label: String="释放中" if ult.active else ("就绪" if ready else "%d%%"%floori(ratio*100))
+	var status:=Rect2(center+Vector2(-radius,radius-20*u),Vector2(radius*2,20*u))
+	draw_rect(status,Color("#091210",0.77))
+	_center_text_outline(status,label,maxi(9,roundi(12*u)),INK_BONE,1)
+	_center_text_outline(Rect2(center.x-52*u,center.y+radius+3*u,104*u,18*u),str(ult.definition()["name"])+" · R",maxi(9,roundi(11*u)),color,1)
 
 
 func _ink_blink_action(center: Vector2, radius: float, cd: float, total: float, u: float) -> void:
@@ -980,6 +1006,8 @@ func reference_tooltip_at(position: Vector2) -> String:
 		return "active"
 	if action == "blink":
 		return "blink"
+	if action == "ultimate":
+		return "ultimate"
 	var layout := _reference_hud_layout(get_viewport_rect().size)
 	var cells: Array = layout["slot_cells"]
 	var ids := _equipped_skill_ids()
@@ -1053,6 +1081,9 @@ func tooltip_details(key: String) -> Dictionary:
 	if key == "blink":
 		var cd: float = main_ref.player.blink_cooldown
 		return {"name":"闪身", "level":"通用道术", "detail":"向当前移动方向闪身，短时无敌。", "stat":"%s · Shift 使用" % ("就绪" if cd <= 0.0 else "冷却剩余 %.1f 秒" % cd)}
+	if key == "ultimate" and is_instance_valid(main_ref.ultimate) and not main_ref.ultimate.element.is_empty():
+		var ult=main_ref.ultimate
+		return {"name":ult.definition()["name"],"level":"独立终极奥义","detail":ult.definition()["detail"],"stat":"蓄能 %d%% · R 使用"%floori(ult.energy/ult.RECHARGE*100)}
 	if key == "active":
 		var lvl: int = main_ref.active_skill_level
 		var ready_text := "就绪" if main_ref.active_skill_cooldown <= 0.0 else "冷却剩余 %.1f 秒" % main_ref.active_skill_cooldown
@@ -1106,7 +1137,7 @@ func _draw_reference_tooltip(view: Vector2) -> void:
 		anchor = Vector2(slots.get_center().x - size.x * 0.5, slots.position.y - size.y - 8.0 * unit)
 	else:
 		var touch := _touch_layout(view)
-		var center: Vector2 = touch["skill_center"] if key == "active" else (touch["blink_center"] if key == "blink" else touch["heal_center"])
+		var center: Vector2 = touch["skill_center"] if key == "active" else (touch["blink_center"] if key == "blink" else (touch["ultimate_center"] if key == "ultimate" else touch["heal_center"]))
 		anchor = Vector2(center.x - size.x * 0.5, center.y - size.y - 57.0 * unit)
 	anchor.x = clampf(anchor.x, 5.0 * unit, maxf(5.0 * unit, view.x - size.x - 5.0 * unit))
 	anchor.y = clampf(anchor.y, 5.0 * unit, maxf(5.0 * unit, view.y - size.y - 5.0 * unit))
@@ -2194,7 +2225,8 @@ func _touch_layout(view: Vector2) -> Dictionary:
 		"joystick_rect":Rect2(joy-Vector2.ONE*64*u, Vector2.ONE*128*u),
 		"joystick_move_radius":49*u, "heal_center":heal, "heal_radius":42*u, "heal_hit_radius":45*u,
 		"skill_center":skill, "skill_radius":45*u, "skill_hit_radius":48*u,
-		"blink_center":Vector2(view.x-61*u,view.y-186*u), "blink_radius":30*u, "blink_hit_radius":33*u}
+		"blink_center":Vector2(view.x-61*u,view.y-186*u), "blink_radius":30*u, "blink_hit_radius":33*u,
+		"ultimate_center":Vector2(view.x-164*u,view.y-186*u), "ultimate_radius":36*u, "ultimate_hit_radius":39*u}
 
 
 func _draw_touch_controls(view: Vector2) -> void:

@@ -84,7 +84,64 @@ func _capture() -> void:
 	await _shot("05-defeat")
 	main.queue_free()
 	await process_frame
+	await _capture_ultimates()
 	quit(0)
+
+
+func _capture_ultimates() -> void:
+	var folder:=out_dir.path_join("ultimates")
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder))!=OK:
+		quit(1)
+		return
+	main=SCENE.instantiate()
+	root.add_child(main)
+	main.set_process(false)
+	for enemy in main.enemies:
+		enemy.queue_free()
+	main.enemies.clear()
+	main.player.position=Vector2(1100,800)
+	main.player.z_index=main.manor.depth(830)
+	main.gameplay_camera.position=Vector2(1200,800)
+	main.gameplay_camera.force_update_scroll()
+	main.player.facing=Vector2.RIGHT
+	main.elapsed_seconds=405.0
+	main.player.level=14
+	var phases: Dictionary={"metal":[0.44,0.91,1.60],"wood":[0.35,1.25,2.7],"water":[0.55,1.3,2.3],"fire":[0.67,1.65,3.15],"earth":[0.83,1.58,2.25],"thunder":[0.63,1.74,2.96]}
+	for id in phases:
+		main.primary_element=id
+		var def: Dictionary=main.ELEMENT_DEFS[id]
+		var sid: String=def["skill_id"]
+		main.skills={sid:{"level":5,"branch":main.SKILL_BRANCHES[sid][0]["id"],"evolved":def["evolution_id"]}}
+		main.artifacts={def["artifact_id"]:{"level":1}}
+		for i in range(7):
+			var enemy: Node2D=ENEMY.new()
+			enemy.setup(["walker","armored","jumper"][i%3])
+			enemy.manor=main.manor
+			enemy.position=main.player.position+Vector2(90+float(i%3)*63,float(i/3-1)*82+float(i%2)*15)
+			enemy.z_as_relative=false
+			enemy.z_index=main.manor.depth(enemy.position.y+30)
+			enemy.max_hp=600
+			enemy.hp=600
+			main.add_child(enemy)
+			main.enemies.append(enemy)
+		main.ultimate.sync_unlock()
+		if id=="fire":
+			await _shot("ultimates/fire-ready")
+		main.ultimate.cast()
+		for i in range(3):
+			main.ultimate.tick(float(phases[id][i])-main.ultimate.age)
+			await _shot("ultimates/%s-%d"%[id,i+1])
+		main.ultimate.tick(10)
+		if id=="fire":
+			await _shot("ultimates/fire-recharge")
+		for enemy in main.enemies:
+			enemy.queue_free()
+		main.enemies.clear()
+		main.skills.clear()
+		main.ultimate.sync_unlock()
+	main.queue_free()
+	await process_frame
+	print("Saved 20 actual single-element ultimate viewport captures")
 
 func _shot(name: String) -> void:
 	# Let the HUD state entrance finish, then capture the actual viewport.
