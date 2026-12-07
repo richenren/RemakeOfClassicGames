@@ -44,6 +44,11 @@ const PLAYER_DEATH_FRAMES = [
 
 const MOVE_ACCELERATION := 1500.0
 const MOVE_DECELERATION := 1900.0
+# Universal defensive blink: deliberately independent of skill slots and damage.
+const BLINK_DISTANCE := 150.0
+const BLINK_COOLDOWN := 4.0
+const BLINK_INVULN := 0.20
+const BLINK_TRAIL_DURATION := 0.26
 
 var main_ref: Node
 # Character identity is data-driven so future selection screens can swap name and portrait together.
@@ -59,6 +64,11 @@ var pickup_radius: float = 92.0
 var xp_gain_multiplier: float = 1.0
 var xp_fractional: float = 0.0
 var invuln_time: float = 0.0
+var blink_cooldown := 0.0
+var blink_trail_time := 0.0
+var blink_from := Vector2.ZERO
+var blink_to := Vector2.ZERO
+var blink_texture: Texture2D
 var level: int = 1
 var xp: int = 0
 var xp_to_next: int = 6
@@ -84,16 +94,7 @@ var cast_element: String = "neutral"
 var hit_animation_timer: float = 0.0
 
 
-func tick(delta: float) -> void:
-	animation_time += delta
-	invuln_time = maxf(0.0, invuln_time - delta)
-	hit_flash = maxf(0.0, hit_flash - delta)
-	footstep_flash = maxf(0.0, footstep_flash - delta)
-	attack_pulse = maxf(0.0, attack_pulse - delta)
-	attack_animation_timer = maxf(0.0, attack_animation_timer - delta)
-	cast_animation_timer = maxf(0.0, cast_animation_timer - delta)
-	hit_animation_timer = maxf(0.0, hit_animation_timer - delta)
-
+func movement_input() -> Vector2:
 	var keyboard_move := Vector2.ZERO
 	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
 		keyboard_move.x -= 1.0
@@ -103,10 +104,46 @@ func tick(delta: float) -> void:
 		keyboard_move.y -= 1.0
 	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
 		keyboard_move.y += 1.0
+	return (keyboard_move if keyboard_move.length_squared() > 0.0 else mobile_move).limit_length(1.0)
 
-	var move_vector := keyboard_move if keyboard_move.length_squared() > 0.0 else mobile_move
-	if move_vector.length_squared() > 1.0:
-		move_vector = move_vector.normalized()
+
+func try_blink(direction: Vector2) -> bool:
+	if hp <= 0.0 or blink_cooldown > 0.0:
+		return false
+	var aim := direction.normalized() if direction.length_squared() > 0.001 else facing.normalized()
+	if aim.length_squared() < 0.001:
+		return false
+	# Current prototype has only world boundaries. When building collision is
+	# introduced, resolve this swept displacement against its obstacle geometry.
+	var destination := (position + aim * BLINK_DISTANCE).clamp(WORLD_MIN, WORLD_MAX)
+	if destination.distance_squared_to(position) < 1.0:
+		return false
+	blink_from = position
+	blink_to = destination
+	facing = aim
+	blink_texture = _player_sprite_texture()
+	position = destination
+	velocity = Vector2.ZERO
+	blink_cooldown = BLINK_COOLDOWN
+	blink_trail_time = BLINK_TRAIL_DURATION
+	invuln_time = maxf(invuln_time, BLINK_INVULN)
+	queue_redraw()
+	return true
+
+
+func tick(delta: float) -> void:
+	animation_time += delta
+	invuln_time = maxf(0.0, invuln_time - delta)
+	blink_cooldown = maxf(0.0, blink_cooldown - delta)
+	blink_trail_time = maxf(0.0, blink_trail_time - delta)
+	hit_flash = maxf(0.0, hit_flash - delta)
+	footstep_flash = maxf(0.0, footstep_flash - delta)
+	attack_pulse = maxf(0.0, attack_pulse - delta)
+	attack_animation_timer = maxf(0.0, attack_animation_timer - delta)
+	cast_animation_timer = maxf(0.0, cast_animation_timer - delta)
+	hit_animation_timer = maxf(0.0, hit_animation_timer - delta)
+
+	var move_vector := movement_input()
 	var desired_velocity := move_vector * move_speed
 	var acceleration := MOVE_ACCELERATION if move_vector.length_squared() > 0.001 else MOVE_DECELERATION
 	velocity = velocity.move_toward(desired_velocity, acceleration * delta)
@@ -446,6 +483,12 @@ func _draw() -> void:
 	elif invuln_time > 0.0 and int(Time.get_ticks_msec() / 80) % 2 == 0:
 		tint = Color(1.0, 1.0, 1.0, 0.62)
 
+	# Existing directional artwork, world-anchored ghosts; no new character art.
+	if blink_trail_time > 0.0 and blink_texture != null:
+		var fade := blink_trail_time / BLINK_TRAIL_DURATION
+		for i in range(3):
+			var at := blink_from.lerp(blink_to, float(i) * 0.29) - position
+			draw_texture_rect(blink_texture, Rect2(sprite_rect.position + at, sprite_rect.size), false, Color(0.68, 0.88, 0.85, fade * (0.24 + i * 0.08)))
 	# Layered soft shadow + warm floor bounce prevent the larger full-body sprite from reading as a flat sticker.
 	var shadow_y := PLAYER_DRAW_SIZE.y * 0.47
 	draw_set_transform(Vector2(0.0, shadow_y + absf(bob) * 0.12), 0.0, Vector2(1.46 + gait * 0.03, 0.34 - gait * 0.012))

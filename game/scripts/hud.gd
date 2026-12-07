@@ -167,6 +167,8 @@ func reference_action_at(screen_position: Vector2) -> String:
 		return "cast"
 	if screen_position.distance_to(touch["heal_center"]) <= float(touch["heal_hit_radius"]):
 		return "heal"
+	if screen_position.distance_to(touch["blink_center"]) <= float(touch["blink_hit_radius"]):
+		return "blink"
 	return ""
 
 
@@ -814,6 +816,26 @@ func _draw_reference_controls(view: Vector2, unit: float) -> void:
 	var cd: float = main_ref.active_skill_cooldown
 	_ink_action(l["skill_center"],l["skill_radius"],"control_art","%.1f秒"%cd if cd>0 else "就绪","Q / 空格",cd<=0,cd/maxf(0.1,main_ref.active_skill_base_cooldown),unit)
 
+	var blink_cd: float = main_ref.player.blink_cooldown
+	_ink_blink_action(l["blink_center"],l["blink_radius"],blink_cd,main_ref.player.BLINK_COOLDOWN,unit)
+
+
+func _ink_blink_action(center: Vector2, radius: float, cd: float, total: float, u: float) -> void:
+	# Compact neutral control icon; existing skill artwork stays untouched.
+	var ready := cd <= 0.0
+	var tint := INK_JADE if ready else Color("#62746e")
+	draw_circle(center,radius,Color("#101a18"))
+	draw_arc(center,radius,0,TAU,48,tint,1.6*u,true)
+	for i in range(2):
+		var x := (-11.0 + i*11.0)*u
+		var points := PackedVector2Array([center+Vector2(x-4*u,-12*u),center+Vector2(x+4*u,-5*u),center+Vector2(x-4*u,2*u)])
+		draw_polyline(points,tint,2.5*u,true)
+	if not ready:
+		draw_arc(center,radius,-PI/2,-PI/2+TAU*clampf(cd/total,0,1),48,INK_RED,2.5*u,true)
+	var status := "闪身" if ready else "%.1f秒"%cd
+	_center_text_outline(Rect2(center+Vector2(-radius,5*u),Vector2(radius*2,19*u)),status,maxi(8,roundi(12*u)),INK_BONE,1)
+	_center_text(Rect2(center+Vector2(-radius,radius+2*u),Vector2(radius*2,16*u)),"Shift",maxi(8,roundi(10*u)),INK_BONE)
+
 
 func _draw_action_keycap(center: Vector2, radius: float, key: String, unit: float) -> void:
 	var rect := Rect2(Vector2(center.x - 23.0 * unit, center.y + radius * 0.66), Vector2(46.0, 26.0) * unit)
@@ -869,6 +891,8 @@ func reference_tooltip_at(position: Vector2) -> String:
 		return "heal"
 	if action == "cast":
 		return "active"
+	if action == "blink":
+		return "blink"
 	var layout := _reference_hud_layout(get_viewport_rect().size)
 	var cells: Array = layout["slot_cells"]
 	var ids := _equipped_skill_ids()
@@ -939,6 +963,9 @@ func tooltip_details(key: String) -> Dictionary:
 		return _ledger_detail(key)
 	if key == "heal":
 		return {"name":"回春丹", "level":"治疗道具", "detail":"恢复最大生命值的 30%，满血时无法使用。", "stat":"剩余 %d 次 · E 使用" % main_ref.heal_charges}
+	if key == "blink":
+		var cd: float = main_ref.player.blink_cooldown
+		return {"name":"闪身", "level":"通用道术", "detail":"向当前移动方向闪身，短时无敌。", "stat":"%s · Shift 使用" % ("就绪" if cd <= 0.0 else "冷却剩余 %.1f 秒" % cd)}
 	if key == "active":
 		var lvl: int = main_ref.active_skill_level
 		var ready_text := "就绪" if main_ref.active_skill_cooldown <= 0.0 else "冷却剩余 %.1f 秒" % main_ref.active_skill_cooldown
@@ -992,7 +1019,7 @@ func _draw_reference_tooltip(view: Vector2) -> void:
 		anchor = Vector2(slots.get_center().x - size.x * 0.5, slots.position.y - size.y - 8.0 * unit)
 	else:
 		var touch := _touch_layout(view)
-		var center: Vector2 = touch["skill_center"] if key == "active" else touch["heal_center"]
+		var center: Vector2 = touch["skill_center"] if key == "active" else (touch["blink_center"] if key == "blink" else touch["heal_center"])
 		anchor = Vector2(center.x - size.x * 0.5, center.y - size.y - 57.0 * unit)
 	anchor.x = clampf(anchor.x, 5.0 * unit, maxf(5.0 * unit, view.x - size.x - 5.0 * unit))
 	anchor.y = clampf(anchor.y, 5.0 * unit, maxf(5.0 * unit, view.y - size.y - 5.0 * unit))
@@ -1877,7 +1904,8 @@ func _touch_layout(view: Vector2) -> Dictionary:
 	return {"scale":u, "offset":Vector2.ZERO, "joystick_center":joy, "joystick_radius":60*u,
 		"joystick_rect":Rect2(joy-Vector2.ONE*64*u, Vector2.ONE*128*u),
 		"joystick_move_radius":49*u, "heal_center":heal, "heal_radius":42*u, "heal_hit_radius":45*u,
-		"skill_center":skill, "skill_radius":45*u, "skill_hit_radius":48*u}
+		"skill_center":skill, "skill_radius":45*u, "skill_hit_radius":48*u,
+		"blink_center":Vector2(view.x-61*u,view.y-186*u), "blink_radius":30*u, "blink_hit_radius":33*u}
 
 
 func _draw_touch_controls(view: Vector2) -> void:

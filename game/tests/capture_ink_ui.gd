@@ -57,6 +57,7 @@ func _capture() -> void:
 	await _shot("06-hud-three-skills")
 	main.skills = saved
 	await _capture_hud_edges()
+	await _capture_blink()
 	await _capture_kill_pulse()
 	await _capture_health_pulse()
 	main.kills = 126
@@ -89,6 +90,43 @@ func _shot(name: String) -> void:
 		quit(1)
 		return
 	print("Saved graphic viewport: "+name)
+
+func _capture_blink() -> void:
+	var folder := out_dir.path_join("blink")
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder)) != OK:
+		push_error("Cannot create blink capture folder")
+		quit(1)
+		return
+	# Deterministic ready, active trail and cooled-down frames; real viewport.
+	var p = main.player
+	var original: Vector2 = p.position
+	var original_facing: Vector2 = p.facing
+	var original_invuln: float = p.invuln_time
+	for i in range(3):
+		if i == 1:
+			p.try_blink(Vector2.RIGHT)
+			main.gameplay_camera.global_position = p.global_position
+		elif i == 2:
+			p.blink_trail_time = 0.0
+			p.blink_cooldown = 2.8
+		p.queue_redraw()
+		main.hud.queue_redraw()
+		await process_frame
+		await RenderingServer.frame_post_draw
+		var frame := root.get_texture().get_image()
+		if frame.save_png(folder.path_join("%02d.png"%i)) != OK:
+			push_error("Failed to capture blink frame")
+			quit(1)
+			return
+	p.position = original
+	p.facing = original_facing
+	p.blink_cooldown = 0.0
+	p.blink_trail_time = 0.0
+	p.invuln_time = original_invuln
+	main.gameplay_camera.global_position = p.global_position
+	p.queue_redraw()
+	print("Saved 3 blink viewport states")
+
 
 func _capture_kill_pulse() -> void:
 	# Record the actual viewport clipped to the right-side feedback area.

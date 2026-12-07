@@ -47,6 +47,7 @@ func _run_tests() -> void:
 	_test_round_area_boundaries(main)
 	await _test_wood_runtime()
 	await _test_boss_runtime()
+	await _test_blink_runtime()
 
 	main.queue_free()
 	await process_frame
@@ -55,6 +56,96 @@ func _run_tests() -> void:
 	await _test_ink_ui_runtime()
 	print("=== 测试汇总：%d 通过，%d 失败 ===" % [passed, failed])
 	quit(1 if failed > 0 else 0)
+
+func _test_blink_runtime() -> void:
+	var main: Variant = MAIN_SCENE.instantiate()
+	root.add_child(main)
+	main.set_process(false)
+	var p: Variant = main.player
+	var hud: Variant = main.hud
+	var start := Vector2(900,800)
+	p.position = start
+	p.mobile_move = Vector2(1,-1)
+	var active_cd: float = main.active_skill_cooldown
+	var heal: int = main.heal_charges
+	_check(main.cast_blink(), "闪身开局即可以使用")
+	_check(p.position.is_equal_approx(start+Vector2(1,-1).normalized()*150),"斜向闪身归一化为150px")
+	_check(p.blink_from==start and p.blink_to==p.position and p.blink_texture!=null and p.blink_trail_time>0,"残影锁定实际闪身起止点")
+	_check(is_equal_approx(p.blink_cooldown,p.BLINK_COOLDOWN) and is_equal_approx(p.invuln_time,p.BLINK_INVULN),"独立4秒冷却和0.20秒无敌")
+	_check(main.active_skill_cooldown==active_cd and main.heal_charges==heal and main.skills.is_empty(),"不占法术槽或消耗主动技能及治疗")
+	var hp: float = p.hp
+	p.take_damage(10)
+	_check(p.hp==hp,"闪身无敌复用现有伤害保护")
+	var end: Vector2 = p.position
+	_check(not main.cast_blink() and p.position==end,"冷却内连续按键不重复位移")
+	p.mobile_move = Vector2.ZERO
+	p.tick(0.21)
+	_check(p.invuln_time==0.0 and p.blink_cooldown>0,"无敌先于冷却结束")
+	p.take_damage(10)
+	_check(p.hp==hp-10,"无敌结束后恢复受伤")
+	p.tick(4.0)
+	_check(p.blink_cooldown==0.0 and p.blink_trail_time==0.0,"冷却及残影按战斗时间完整结束")
+	p.position = Vector2(PLAYER_SCRIPT.WORLD_MAX.x-20,800)
+	p.facing = Vector2.RIGHT
+	p.invuln_time = 0.6
+	_check(main.cast_blink() and p.position.x==PLAYER_SCRIPT.WORLD_MAX.x,"静止按朝向闪身，场界截断")
+	_check(p.invuln_time==0.6,"闪身不会缩短已有受击无敌")
+	p.blink_cooldown = 0
+	p.invuln_time = 0
+	_check(not main.cast_blink() and p.blink_cooldown==0 and p.invuln_time==0,"朝场界无有效位移不消耗冷却或获得无敌")
+	for state in ["paused","level_up","victory","game_over"]:
+		main.state = state
+		p.position = start
+		_check(not main.cast_blink() and p.position==start,"非战斗状态不能闪身： "+state)
+	main.state = "playing"
+	p.hp = 0
+	_check(not main.cast_blink(),"死亡不可闪身")
+	p.hp = p.max_hp
+	p.position = start
+	p.mobile_move = Vector2.LEFT
+	var key := InputEventKey.new()
+	key.keycode = KEY_SHIFT
+	key.pressed = true
+	main._input(key)
+	_check(p.position==start+Vector2.LEFT*150 and p.blink_cooldown>0,"Shift触发独立闪身")
+	p.blink_cooldown=0
+	key.echo=true
+	main._input(key)
+	_check(p.position==start+Vector2.LEFT*150 and p.blink_cooldown==0,"按键回显不重复触发")
+	var view: Vector2 = main.get_viewport_rect().size
+	var touch: Dictionary = hud._touch_layout(view)
+	var center: Vector2 = touch["blink_center"]
+	_check(hud.reference_action_at(center)=="blink" and hud.reference_tooltip_at(center)=="blink","闪身独立热区和提示")
+	_check(hud.tooltip_details("blink")["name"]=="闪身" and hud.INK_FONT.has_char("闪".unicode_at(0)),"闪身说明与内置字形")
+	var mouse := InputEventMouseButton.new()
+	mouse.position = center
+	mouse.button_index = MOUSE_BUTTON_LEFT
+	mouse.pressed = true
+	p.position = start
+	main._input(mouse)
+	_check(p.position==start+Vector2.LEFT*150 and p.blink_cooldown>0,"鼠标点击闪身")
+	p.blink_cooldown=0
+	p.position=start
+	var press := InputEventScreenTouch.new()
+	press.index=42
+	press.position=center
+	press.pressed=true
+	main._handle_screen_touch(press)
+	_check(p.position==start and hud.pressed_touch_index==42,"触屏按下不提前位移")
+	press.pressed=false
+	main._handle_screen_touch(press)
+	_check(p.position==start+Vector2.LEFT*150 and p.blink_cooldown>0,"触屏短按释放")
+	p.blink_cooldown=0
+	p.position=start
+	press.pressed=true
+	main._handle_screen_touch(press)
+	hud._advance_tooltips(0.6)
+	press.pressed=false
+	main._handle_screen_touch(press)
+	_check(p.position==start and p.blink_cooldown==0,"触屏长按仅查看说明")
+	main.queue_free()
+	await process_frame
+
 
 func _test_boss_runtime() -> void:
 	var main: Variant = MAIN_SCENE.instantiate()
@@ -977,6 +1068,11 @@ func _test_reference_hud_layout() -> void:
 				_check(not cells[i].intersects(cells[i-1]),"技能槽无热区重叠")
 		var touch: Dictionary = hud._touch_layout(view)
 		_check(not touch.has("secondary_center"),"无预留按钮")
+		var blink: Vector2 = touch["blink_center"]
+		var radius: float = touch["blink_hit_radius"]
+		_check(bounds.encloses(Rect2(blink-Vector2.ONE*radius,Vector2.ONE*radius*2)),"闪身热区完整可见")
+		_check(blink.distance_to(touch["skill_center"])>radius+touch["skill_hit_radius"] and blink.distance_to(touch["heal_center"])>radius+touch["heal_hit_radius"],"闪身与原操作热区互不重叠")
+		_check(not Rect2(blink-Vector2.ONE*radius,Vector2.ONE*radius*2).intersects(layout["skill_row"]) and not Rect2(blink-Vector2.ONE*radius,Vector2.ONE*radius*2).intersects(layout["kills"]),"闪身避开技能行与击杀区")
 		_check(touch["skill_center"].distance_to(touch["heal_center"]) > touch["skill_hit_radius"]+touch["heal_hit_radius"],"主动与治疗按钮热区不交叠")
 		_check(is_equal_approx(layout["xp"].size.x,view.x) and is_equal_approx(layout["xp"].end.y,view.y),"窄蓝紫经验条贴底贯穿全屏")
 		_check(layout["xp"].position.y > touch["skill_center"].y+touch["skill_hit_radius"],"经验条与操作热区垂直分离")

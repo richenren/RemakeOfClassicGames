@@ -69,6 +69,7 @@ jobs:
           test "$(find "$RUNNER_TEMP/ink-ui/kill-pulse" -name '*.png' | wc -l)" -eq 21
           test "$(find "$RUNNER_TEMP/ink-ui/health-pulse" -name '*.png' | wc -l)" -eq 24
           test "$(find "$RUNNER_TEMP/ink-ui/hud-edges" -name '*.png' | wc -l)" -eq 3
+          test "$(find "$RUNNER_TEMP/ink-ui/blink" -name '*.png' | wc -l)" -eq 3
 
       - name: Upload actual UI viewport captures
         if: success()

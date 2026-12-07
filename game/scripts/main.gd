@@ -310,6 +310,10 @@ func _input(event: InputEvent) -> void:
 				state = "playing"
 			get_viewport().set_input_as_handled()
 			return
+		if event.keycode == KEY_SHIFT and state == "playing":
+			cast_blink()
+			get_viewport().set_input_as_handled()
+			return
 		if event.keycode in [KEY_SPACE, KEY_Q] and state == "playing":
 			cast_active_skill()
 			return
@@ -341,6 +345,8 @@ func _input(event: InputEvent) -> void:
 					cast_active_skill()
 				"heal":
 					use_heal()
+				"blink":
+					cast_blink()
 				"pause":
 					state = "paused"
 					joystick_touch_id = -1
@@ -406,6 +412,8 @@ func _handle_screen_touch(event: InputEventScreenTouch) -> void:
 			cast_active_skill()
 		elif released_action == "heal":
 			use_heal()
+		elif released_action == "blink":
+			cast_blink()
 		if event.index == joystick_touch_id:
 			joystick_touch_id = -1
 			player.mobile_move = Vector2.ZERO
@@ -2098,6 +2106,12 @@ func _ground_effect_cells(_effect_kind: String) -> PackedVector2Array:
 func _draw_fire_zones() -> void:
 	for zone in fire_zones:
 		FIRE_FIELD_VFX_SCRIPT.draw_zone(self, zone)
+
+
+func cast_blink() -> bool:
+	if state != "playing" or player == null:
+		return false
+	return player.try_blink(player.movement_input())
 
 
 func cast_active_skill() -> void:
