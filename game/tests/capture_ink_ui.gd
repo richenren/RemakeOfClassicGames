@@ -85,7 +85,80 @@ func _capture() -> void:
 	main.queue_free()
 	await process_frame
 	await _capture_ultimates()
+	await _capture_altar_and_elites()
 	quit(0)
+
+
+func _capture_altar_and_elites() -> void:
+	var folder:=out_dir.path_join("altar-elites")
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder))!=OK:
+		quit(1)
+		return
+	main=SCENE.instantiate()
+	root.add_child(main)
+	main.set_process(false)
+	main.merit_save_path=""
+	for enemy in main.enemies:
+		enemy.queue_free()
+	main.enemies.clear()
+	main.elapsed_seconds=130
+	main.player.position=main.manor.ALTAR_SITES[0]
+	main.player.z_index=main.manor.depth(main.player.position.y+30)
+	main.gameplay_camera.position=main.player.position
+	main.gameplay_camera.force_update_scroll()
+	main.altar.tick(0.0)
+	await _shot("altar-elites/01-ready")
+	main.altar.start()
+	main.altar.tick(17)
+	for i in range(9):
+		var mob: Variant=ENEMY.new()
+		mob.setup(["walker","jumper","armored"][i%3])
+		if i in [2,5]:
+			mob.make_elite("tough" if i==2 else "fury")
+		mob.manor=main.manor
+		mob.position=main.player.position+Vector2(65+(i%3)*64,45+float(i/3)*65)
+		mob.z_as_relative=false
+		mob.z_index=main.manor.depth(mob.position.y+30)
+		main.add_child(mob)
+		main.enemies.append(mob)
+		mob.damaged.connect(main.damage_numbers.record)
+		mob.take_damage(8+i*2)
+	main.damage_numbers.tick(0.14)
+	await _shot("altar-elites/02-active-combat")
+	main.altar.tick(13)
+	await _shot("altar-elites/03-rare-reward")
+	main.player.xp_to_next=10000
+	main._select_upgrade(0)
+	for mob in main.enemies:
+		mob.queue_free()
+	main.enemies.clear()
+	main.damage_numbers.entries.clear()
+	main.damage_numbers.queue_redraw()
+	main.elapsed_seconds=560
+	main.boss_spawned=true
+	main.player.position=main.manor.ALTAR_SITES[1]
+	main.player.z_index=main.manor.depth(main.player.position.y+30)
+	main.gameplay_camera.position=main.player.position
+	main.gameplay_camera.force_update_scroll()
+	main.spawn_enemy("boss")
+	var boss: Variant=main.get_boss()
+	boss.position=main.player.position+Vector2(-210,95)
+	boss.z_index=main.manor.depth(boss.position.y+30)
+	boss.hp=boss.max_hp*0.46
+	boss.boss_phase=2
+	boss.take_damage(58)
+	main.altar.start()
+	main.altar.tick(29)
+	main.damage_numbers.tick(0.24)
+	await _shot("altar-elites/04-second-boss")
+	main.altar.tick(16)
+	await _shot("altar-elites/05-second-reward")
+	main._select_upgrade(0)
+	main.state="victory"
+	await _shot("altar-elites/06-settlement")
+	main.queue_free()
+	await process_frame
+	print("Saved 6 actual altar, elite and damage viewport captures")
 
 
 func _capture_ultimates() -> void:

@@ -18,10 +18,15 @@ const WOOD_VFX_SCRIPT = preload("res://scripts/wood_vfx.gd")
 const FIRE_FIELD_VFX_SCRIPT = preload("res://scripts/fire_field_vfx.gd")
 const AREA_DEPTH_VFX_SCRIPT = preload("res://scripts/area_depth_vfx.gd")
 const ULTIMATE_SCRIPT = preload("res://scripts/ultimate_system.gd")
+const ALTAR_SCRIPT = preload("res://scripts/altar_challenge.gd")
+const DAMAGE_NUMBERS = preload("res://scripts/damage_numbers.gd")
+const HEAL_PICKUP = preload("res://scripts/heal_pickup.gd")
+const ELITE_TIMES := [90.0,150.0,210.0,270.0,330.0,390.0,450.0,555.0,645.0]
+const HEAL_CAP := 2
 
 const WORLD_SIZE := Vector2(2400.0, 1600.0)
 const MAX_ENEMIES := 100
-const BOSS_PHASE_ENEMY_CAP := 18
+const BOSS_PHASE_ENEMY_CAP := 24
 # Future chapter configs replace this entire UI profile with the chapter boss's name and portrait.
 # Current prototype only contains the first chapter boss; no other chapters are implied.
 const DEFAULT_STAGE_BOSS_PROFILE := {"id":"ruined_manor", "name":"义庄尸王", "portrait_path":"res://assets/sprites/enemy_boss.svg", "spawn_time":480.0}
@@ -37,6 +42,15 @@ var fire_water_ground_vfx_layer: Node2D
 var fire_water_hit_vfx_layer: Node2D
 var area_depth_vfx_layer: Node2D
 var ultimate: Node2D
+var altar: Node2D
+var damage_numbers: Node2D
+var heal_pickups: Array[Node2D]=[]
+var elite_spawned_count := 0
+var elite_kills := 0
+var elite_next_time := 90.0
+var run_merit := 0
+var account_merit := 0
+var merit_save_path := "user://merit.cfg"
 var wood_ground_vfx_layer: Node2D
 var wood_bind_vfx_layer: Node2D
 var wood_vines: Array[Dictionary] = []
@@ -223,6 +237,17 @@ func _ready() -> void:
 	ultimate=ULTIMATE_SCRIPT.new()
 	ultimate.main_ref=self
 	add_child(ultimate)
+	altar=ALTAR_SCRIPT.new()
+	altar.main_ref=self
+	altar.z_index=8
+	altar.material=manor.ground_mask_material
+	add_child(altar)
+	damage_numbers=DAMAGE_NUMBERS.new()
+	damage_numbers.z_index=509
+	add_child(damage_numbers)
+	var saved_merit:=ConfigFile.new()
+	if saved_merit.load(merit_save_path)==OK:
+		account_merit=int(saved_merit.get_value("progress","merit",0))
 	boss_hit_vfx_layer = BOSS_VFX_SCRIPT.new()
 	boss_hit_vfx_layer.name = "BossHitVFX"
 	boss_hit_vfx_layer.main_ref = self
@@ -291,6 +316,7 @@ func _process(delta: float) -> void:
 			_auto_attack()
 			attack_timer = player.attack_interval
 
+		_tick_elites()
 		spawn_timer -= delta
 		if spawn_timer <= 0.0 and _count_live_ordinary_enemies() < _ordinary_enemy_cap():
 			_spawn_wave()
@@ -311,7 +337,14 @@ func _process(delta: float) -> void:
 		_tick_projectiles(delta)
 		ultimate.tick(delta)
 		_remove_dead_enemies()
-		_tick_xp_orbs(delta)
+		if player.hp<=0 and state!="victory":
+			state="game_over"
+		if state=="playing":
+			altar.tick(delta)
+			_tick_heal_pickups(delta)
+			if state=="playing":
+				_tick_xp_orbs(delta)
+		damage_numbers.tick(delta)
 		_tick_skill_effects(delta)
 		area_depth_vfx_layer.sync()
 
@@ -320,6 +353,9 @@ func _process(delta: float) -> void:
 		if state in ["victory", "game_over"]:
 			_clear_boss_hazards()
 			ultimate.cancel()
+			altar.cancel()
+			damage_numbers.entries.clear()
+			damage_numbers.queue_redraw()
 
 	if hud != null:
 		hud.queue_redraw()
@@ -345,6 +381,10 @@ func _input(event: InputEvent) -> void:
 			return
 		if event.keycode == KEY_E and state == "playing":
 			use_heal()
+			return
+		if event.keycode == KEY_T and state=="playing":
+			altar.start()
+			get_viewport().set_input_as_handled()
 			return
 		if event.keycode == KEY_R and state == "playing":
 			ultimate.cast()
@@ -379,6 +419,8 @@ func _input(event: InputEvent) -> void:
 					cast_blink()
 				"ultimate":
 					ultimate.cast()
+				"altar":
+					altar.start()
 				"pause":
 					state = "paused"
 					joystick_touch_id = -1
@@ -426,6 +468,9 @@ func _handle_screen_touch(event: InputEventScreenTouch) -> void:
 		if state != "playing":
 			return
 		var view := get_viewport_rect().size
+		if hud.reference_action_at(event.position) == "altar":
+			altar.start()
+			return
 		if hud.reference_action_at(event.position) == "pause":
 			state = "paused"
 			joystick_touch_id = -1
@@ -476,23 +521,33 @@ func _random_enemy_kind() -> String:
 
 
 func _ordinary_enemy_cap() -> int:
-		if boss_spawned:
-			return BOSS_PHASE_ENEMY_CAP
-		if elapsed_seconds < 120.0:
-			return 24
-		if elapsed_seconds < 300.0:
-			return 34
-		return 46
+	var base: int
+	if boss_spawned:
+		base=BOSS_PHASE_ENEMY_CAP+(6 if elapsed_seconds>=570.0 else 0)
+	elif elapsed_seconds<120.0:
+		base=36
+	elif elapsed_seconds<300.0:
+		base=52
+	else:
+		base=68
+	if altar!=null and altar.active>=0:
+		base+=6 if altar.active==0 else 10
+	return mini(84,base)
 
 
 func _spawn_interval() -> float:
+	var base: float
 	if boss_spawned:
-		return 1.7
-	if elapsed_seconds < 120.0:
-		return 2.05
-	if elapsed_seconds < 300.0:
-		return 1.55
-	return 1.15
+		base=1.25 if elapsed_seconds<570.0 else 1.05
+	elif elapsed_seconds<120.0:
+		base=1.35
+	elif elapsed_seconds<300.0:
+		base=0.98
+	else:
+		base=0.76
+	if altar!=null and altar.active>=0:
+		base*=0.82 if altar.active==0 else 0.70
+	return base
 
 
 func _count_live_ordinary_enemies() -> int:
@@ -508,7 +563,7 @@ func _trim_regular_enemies_for_boss_phase(max_count: int) -> void:
 		var farthest = null
 		var farthest_distance := -1.0
 		for enemy in enemies:
-			if not is_instance_valid(enemy) or enemy.hp <= 0.0 or enemy.is_boss:
+			if not is_instance_valid(enemy) or enemy.hp <= 0.0 or enemy.is_boss or enemy.is_elite:
 				continue
 			var distance: float = player.position.distance_squared_to(enemy.position)
 			if distance > farthest_distance:
@@ -521,18 +576,49 @@ func _trim_regular_enemies_for_boss_phase(max_count: int) -> void:
 
 
 func _spawn_wave() -> void:
-	var amount := 1
-	if elapsed_seconds > 90.0 and randf() < 0.24:
-		amount = 2
+	var amount:=1
+	if not boss_spawned and randf()<(0.50 if elapsed_seconds<120 else 0.75):
+		amount=2
+	if not boss_spawned and elapsed_seconds>=300 and randf()<0.28:
+		amount=3
 	for i in range(amount):
 		if enemies.size() >= MAX_ENEMIES or _count_live_ordinary_enemies() >= _ordinary_enemy_cap():
 			break
 		spawn_enemy(_random_enemy_kind())
 
 
-func spawn_enemy(kind: String = "walker") -> void:
+func _live_elites() -> int:
+	var count:=0
+	for enemy in enemies:
+		if is_instance_valid(enemy) and enemy.hp>0 and enemy.is_elite:
+			count+=1
+	return count
+
+
+func _tick_elites() -> void:
+	if elite_spawned_count>=ELITE_TIMES.size() or elapsed_seconds<maxf(elite_next_time,ELITE_TIMES[elite_spawned_count]):
+		return
+	if elapsed_seconds>=float(get_boss_ui_profile().get("spawn_time",480.0)) and elapsed_seconds<555:
+		return
+	if _live_elites()>=(1 if elapsed_seconds<300 else 2) or _count_live_ordinary_enemies()>=_ordinary_enemy_cap() or enemies.size()>=MAX_ENEMIES:
+		return
+	var kind:=_random_enemy_kind()
+	var affixes: Array[String]=["swift","tough","fury","stout"]
+	if kind=="armored":
+		affixes.erase("stout")
+	if spawn_enemy(kind,affixes.pick_random()):
+		elite_spawned_count+=1
+		elite_next_time=elapsed_seconds+(38.0 if altar.active==1 else 55.0)
+	else:
+		elite_next_time=elapsed_seconds+0.8
+
+
+func spawn_enemy(kind: String = "walker", affix: String = "") -> bool:
 	var enemy = ENEMY_SCRIPT.new()
 	enemy.setup(kind)
+	if not affix.is_empty() and not enemy.make_elite(affix):
+		enemy.free()
+		return false
 	enemy.manor = manor
 	var spawn_position: Vector2
 	if kind=="boss":
@@ -547,13 +633,51 @@ func spawn_enemy(kind: String = "walker") -> void:
 		spawn_position = manor.spawn_point(player.position,Rect2(visible_origin,visible_size),enemy.collision_radius)
 		if not spawn_position.is_finite():
 			enemy.free()
-			return
+			return false
 	enemy.position = spawn_position
 	enemy.visible = true
 	enemy.z_as_relative = false
 	enemy.z_index = manor.depth(spawn_position.y+30.0)
 	add_child(enemy)
 	enemies.append(enemy)
+	enemy.damaged.connect(damage_numbers.record)
+	return true
+
+
+func award_merit(amount: int) -> void:
+	run_merit+=amount
+	account_merit+=amount
+	if merit_save_path.is_empty():
+		return
+	var config:=ConfigFile.new()
+	config.set_value("progress","merit",account_merit)
+	var result:=config.save(merit_save_path)
+	if result!=OK:
+		push_warning("Unable to save merit: %s"%result)
+
+
+func spawn_heal_pickup(at: Vector2) -> void:
+	var pickup:=HEAL_PICKUP.new()
+	# Rewards must never be trapped in a prop footprint.
+	var safe: Vector2=at if manor.is_free(at,3.0) else player.position
+	pickup.position=safe
+	pickup.z_index=manor.depth(safe.y+10)
+	add_child(pickup)
+	heal_pickups.append(pickup)
+
+
+func _tick_heal_pickups(delta: float) -> void:
+	for i in range(heal_pickups.size()-1,-1,-1):
+		var pickup=heal_pickups[i]
+		pickup.age+=delta
+		var collected: bool=heal_charges<HEAL_CAP and pickup.position.distance_to(player.position)<27 and manor.clear_path(pickup.position,player.position,1.0)
+		if collected or pickup.age>=pickup.LIFE:
+			if collected:
+				heal_charges+=1
+			heal_pickups.remove_at(i)
+			pickup.queue_free()
+		else:
+			pickup.queue_redraw()
 
 
 func _auto_attack() -> void:
@@ -766,6 +890,12 @@ func _remove_dead_enemies() -> void:
 				xp_value = 2
 			elif enemy.kind == "armored":
 				xp_value = 3
+			if enemy.is_elite:
+				elite_kills+=1
+				xp_value*=5
+				award_merit(3)
+				if elite_kills%2==1:
+					spawn_heal_pickup(enemy.position)
 			_spawn_xp_orb(enemy.position, xp_value)
 		enemies.remove_at(i)
 		enemy.queue_free()
@@ -815,7 +945,7 @@ func can_reroll_level_cards() -> bool:
 		return false
 	# The forced Lv3 fork cannot be bypassed with refresh.
 	for card in level_cards:
-		if str(card.get("kind", "")) in ["skill_branch", "branch_required_info"]:
+		if str(card.get("kind", "")) in ["skill_branch", "branch_required_info", "altar_reward"]:
 			return false
 	return true
 
@@ -1311,6 +1441,8 @@ func _can_select_upgrade(index: int) -> bool:
 	var upgrade: Dictionary = level_cards[index]
 	var kind := str(upgrade.get("kind", ""))
 	var artifact_id := str(upgrade.get("artifact_id", ""))
+	if kind == "altar_reward":
+		return altar.reward_pending>=0
 	if kind == "branch_required_info":
 		return false
 	if kind == "artifact_acquire" and not _can_acquire_artifact(artifact_id):
@@ -1323,7 +1455,11 @@ func _can_select_upgrade(index: int) -> bool:
 func _select_upgrade(index: int) -> void:
 	if not _can_select_upgrade(index):
 		return
-	_apply_upgrade(level_cards[index])
+	if level_cards[index].get("kind")=="altar_reward":
+		if not altar.claim(level_cards[index]):
+			return
+	else:
+		_apply_upgrade(level_cards[index])
 	state = "playing"
 	_maybe_level_up()
 
@@ -1851,7 +1987,7 @@ func _apply_area_damage(center: Vector2, radius: float, damage: float, effect_ki
 				push_direction = enemy.position - player.position
 			if push_direction.length_squared() < 0.001:
 				push_direction = Vector2.UP
-			enemy.position = manor.clip_segment(enemy.position,(enemy.position + push_direction.normalized() * knockback).clamp(manor.MIN_POS,manor.MAX_POS),enemy.collision_radius)
+			enemy.position = manor.clip_segment(enemy.position,(enemy.position + push_direction.normalized() * knockback * enemy.knockback_multiplier).clamp(manor.MIN_POS,manor.MAX_POS),enemy.collision_radius)
 	_spawn_skill_effect(effect_kind, center, radius, 0.48)
 	if effect_kind == "steam":
 		skill_effects.back()["area_center"] = center

@@ -124,6 +124,7 @@ func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, view), Color(0.006, 0.009, 0.014, 0.42))
 	_draw_boss_arrival_warning(view)
 	_draw_reference_hud(view)
+	_draw_altar_status(view)
 	if main_ref.state == "playing":
 		_draw_reference_tooltip(view)
 	if main_ref.state == "level_up":
@@ -187,6 +188,8 @@ func reference_action_at(screen_position: Vector2) -> String:
 	var view := get_viewport_rect().size
 	var layout := _reference_hud_layout(view)
 	var unit: float = layout["scale"]
+	if main_ref!=null and main_ref.altar!=null and main_ref.altar.startable()>=0 and _altar_rect(view).has_point(screen_position):
+		return "altar"
 	var pause_center: Vector2 = layout["pause_center"]
 	if screen_position.distance_to(pause_center) <= 20.0 * unit:
 		return "pause"
@@ -200,6 +203,40 @@ func reference_action_at(screen_position: Vector2) -> String:
 	if main_ref!=null and is_instance_valid(main_ref.ultimate) and not main_ref.ultimate.element.is_empty() and screen_position.distance_to(touch["ultimate_center"])<=float(touch["ultimate_hit_radius"]):
 		return "ultimate"
 	return ""
+
+
+func _altar_rect(view: Vector2) -> Rect2:
+	var u:=minf(view.x/1280.0,view.y/720.0)
+	return Rect2(Vector2(18,18)*u,Vector2(236,70)*u)
+
+func _draw_altar_status(view: Vector2) -> void:
+	if main_ref.altar==null:
+		return
+	var altar=main_ref.altar
+	var u:=minf(view.x/1280.0,view.y/720.0)
+	var r:=_altar_rect(view)
+	var ready: bool=altar.startable()>=0
+	var active: int=altar.active
+	_card_plate(r,8*u,Color("#14251f",0.86),Color("#c9a96c",0.86 if ready else 0.45),u)
+	_text(r.position+Vector2(10,19)*u,"精华法坛  %d/2"%(int(altar.completed[0])+int(altar.completed[1])),maxi(9,roundi(15*u)),Color("#d7b979"))
+	_text(r.position+Vector2(10,39)*u,altar.status_text(),maxi(8,roundi(13*u)),INK_BONE)
+	if active>=0:
+		var rail:=Rect2(r.position+Vector2(10,50)*u,Vector2(216,7)*u)
+		_bar(rail,float(altar.progress[active])/float(altar.DURATIONS[active]),INK_JADE)
+	elif ready:
+		_center_text(Rect2(r.position+Vector2(6,45)*u,Vector2(224,20)*u),"按 T 或点击启动",maxi(8,roundi(12*u)),Color("#e9d08c"))
+	elif not altar.completed[1]:
+		var i:=1 if altar.completed[0] else 0
+		if altar.available(i):
+			var dir: Vector2=(main_ref.manor.ALTAR_SITES[i]-main_ref.player.position).normalized()
+			var at:=r.position+Vector2(214,32)*u
+			var side:=dir.orthogonal()
+			draw_colored_polygon(PackedVector2Array([at+dir*8*u,at-dir*5*u+side*5*u,at-dir*5*u-side*5*u]),Color("#e6c77e"))
+			_text(r.position+Vector2(10,58)*u,"距离 %d"% roundi(main_ref.player.position.distance_to(main_ref.manor.ALTAR_SITES[i])),maxi(8,roundi(11*u)),INK_JADE)
+		else:
+			_text(r.position+Vector2(10,58)*u,"守护净化 · 获取稀有材料",maxi(8,roundi(10*u)),MUTED_COLOR)
+	else:
+		_text(r.position+Vector2(10,58)*u,"合道材料已取得",maxi(8,roundi(11*u)),INK_JADE)
 
 
 func _reference_panel(rect: Rect2, accent: Color, unit: float) -> void:
@@ -1500,6 +1537,7 @@ func _card_tag(card: Dictionary) -> String:
 		"artifact_acquire", "artifact_level": return "被动法器"
 		"general_upgrade": return "通用强化"
 		"active_skill_upgrade": return "主动道术"
+		"altar_reward": return "稀有奖励"
 		_: return "修为精进"
 
 
@@ -1612,14 +1650,16 @@ func _draw_level_up(view: Vector2) -> void:
 	var u: float=layout["scale"]
 	var alpha:=clampf(card_age*7.0,0.0,1.0)
 	var title_rect:=Rect2(panel.position+Vector2(0,0)*u,Vector2(panel.size.x,33*u))
-	_center_text_outline(title_rect,"修为精进",maxi(14,roundi(27*u)),Color("#edd5a3",alpha),1)
-	_center_text(Rect2(panel.position+Vector2(0,35)*u,Vector2(panel.size.x,22*u)),"择一道法 · 战斗暂停",maxi(8,roundi(12*u)),Color("#c1ad86",alpha))
+	var rare: bool=main_ref.altar!=null and main_ref.altar.reward_pending>=0
+	_center_text_outline(title_rect,"法坛净化完成" if rare else "修为精进",maxi(14,roundi(27*u)),Color("#edd5a3",alpha),1)
+	var subtitle: String=("获得"+main_ref.altar.MATERIALS[main_ref.altar.reward_pending]+" · 三选一") if rare else "择一道法 · 战斗暂停"
+	_center_text(Rect2(panel.position+Vector2(0,35)*u,Vector2(panel.size.x,22*u)),subtitle,maxi(8,roundi(12*u)),Color("#c1ad86",alpha))
 	var reroll: Rect2=layout["reroll"]
 	var available: bool=main_ref.can_reroll_level_cards() and card_action=="" and card_age>=CARD_ENTER_TIME+2.0*CARD_STAGGER
 	var hover:=available and reroll.has_point(get_viewport().get_mouse_position())
 	_card_plate(reroll,6*u,Color("#192b23",0.95),Color("#c6a26c" if hover else ("#8e7955" if available else "#59645b"),0.9),u)
 	var text_value: String="刷新  %d/%d · F"%[main_ref.rerolls_remaining,main_ref.REROLLS_PER_STAGE] if available else ("刷新中…" if card_action=="refresh" else "刷新不可用 · 剩余%d"%main_ref.rerolls_remaining)
-	_center_text(reroll,text_value,maxi(7,roundi(12*u)),Color("#ddc59d" if available else "#89958b"))
+	_center_text(reroll,"稀有奖励 · 不可刷新" if rare else text_value,maxi(7,roundi(12*u)),Color("#ddc59d" if available else "#89958b"))
 	var cards: Array=layout["cards"]
 	for i in range(mini(3,main_ref.level_cards.size())):
 		_draw_lingfu_card(_animated_card_rect(cards[i],i,u),main_ref.level_cards[i],i,u,_card_opacity(i))
@@ -2500,6 +2540,7 @@ func _draw_ledger(view: Vector2, result: bool) -> void:
 			var r := Rect2(p.position+Vector2(34+i*222,94)*u,Vector2(210,58)*u)
 			_center_text(Rect2(r.position,Vector2(r.size.x,20*u)),labels[i],maxi(9,roundi(14*u)),accent)
 			_center_text(Rect2(r.position+Vector2(0,18)*u,Vector2(r.size.x,40*u)),values[i],maxi(15,roundi(30*u)),INK_BONE)
+		_center_text(Rect2(p.position+Vector2(260,151)*u,Vector2(500,24)*u),"法坛 %d/2 · 精英 %d · 功德 %d"%[int(main_ref.altar.completed[0])+int(main_ref.altar.completed[1]),main_ref.elite_kills,main_ref.run_merit],maxi(9,roundi(13*u)),INK_JADE)
 		for item in [["本局构筑",36,160],["通用强化",36,310],["法宝",394,310],["元素修炼",36,410]]:
 			_text(p.position+Vector2(item[1],item[2]+16)*u,item[0],maxi(9,roundi(15*u)),accent)
 	else:

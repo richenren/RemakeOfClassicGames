@@ -214,7 +214,7 @@ func _hit_event(index: int) -> void:
 				_hurt(enemy,[85.0,98.0,125.0][index])
 				enemy.apply_slow(0.85,0.62)
 				if not enemy.is_boss:
-					var push: Vector2=(enemy.position-origin).normalized()*22
+					var push: Vector2=(enemy.position-origin).normalized()*22*enemy.knockback_multiplier
 					enemy.position=main_ref.manor.clip_segment(enemy.position,(enemy.position+push).clamp(main_ref.manor.MIN_POS,main_ref.manor.MAX_POS),enemy.collision_radius)
 		"thunder":
 			var strike: Dictionary=strikes[index]

@@ -53,6 +53,7 @@ func _run_tests() -> void:
 	await _test_manor_runtime()
 	await _test_area_depth_runtime()
 	await _test_ultimate_runtime()
+	await _test_altar_elites_and_damage()
 
 	main.queue_free()
 	await process_frame
@@ -61,6 +62,150 @@ func _run_tests() -> void:
 	await _test_ink_ui_runtime()
 	print("=== 测试汇总：%d 通过，%d 失败 ===" % [passed, failed])
 	quit(1 if failed > 0 else 0)
+
+func _test_altar_elites_and_damage() -> void:
+	var main: Variant=MAIN_SCENE.instantiate()
+	root.add_child(main)
+	main.set_process(false)
+	main.merit_save_path=""
+	var altar: Variant=main.altar
+	var p: Variant=main.player
+	_check(not altar.start() and not altar.available(0),"法坛开放前不可启动")
+	main.elapsed_seconds=120
+	_check(main._ordinary_enemy_cap()==52 and is_equal_approx(main._spawn_interval(),0.98),"中期提高尸潮频率与预算")
+	_check(altar.available(0) and not altar.available(1) and not altar.start(),"第一坛按时间开放，远处不能启动")
+	p.position=main.manor.ALTAR_SITES[0]
+	_check(main.hud.reference_action_at(main.hud._altar_rect(Vector2(1280,720)).get_center())=="altar","法坛触屏与鼠标启动热区")
+	_check(altar.start() and not altar.start(),"法坛自主启动，防重复")
+	_check(main._ordinary_enemy_cap()==58 and main._spawn_interval()<0.98,"守护期间有受控尸潮压力")
+	altar.tick(10)
+	_check(altar.progress[0]==10,"坛内守护推进")
+	main.state="paused"
+	altar.tick(10)
+	_check(altar.progress[0]==10,"暂停冻结净化")
+	main.state="playing"
+	p.position=Vector2(1200,800)
+	altar.tick(10)
+	_check(is_equal_approx(altar.progress[0],5.5),"离开范围净化衰减")
+	altar.tick(20)
+	_check(altar.active==-1 and altar.progress[0]==0 and altar.available(0),"衰减至零可再次启动")
+	p.position=main.manor.ALTAR_SITES[0]
+	_check(altar.start(),"重新尝试不锁死")
+	altar.tick(30)
+	_check(altar.completed[0] and main.state=="level_up" and main.level_cards.size()==3 and main.run_merit==20,"完成固定奖励及暂停三选一")
+	_check(altar.materials.get("合道残印",0)==1 and not main.can_reroll_level_cards(),"合道残印仅一次且稀有卡不刷新")
+	var old_cards: Array=main.level_cards.duplicate()
+	var old_xp: int=p.xp
+	p.xp_to_next=10000
+	main._select_upgrade(0)
+	_check(altar.reward_pending==-1 and main.state=="playing" and not altar.claim(old_cards[0]),"稀有奖励一次性消费，旧卡无效")
+	_check(p.xp>=old_xp and not altar.start(),"已完成第一坛不可重复")
+	main.elapsed_seconds=330
+	p.position=main.manor.ALTAR_SITES[1]
+	_check(altar.available(1) and altar.start(),"第二坛按阶段开放")
+	_check(main._ordinary_enemy_cap()==78 and main._spawn_interval()<0.76,"第二坛压力高于第一坛")
+	main.elapsed_seconds=480
+	main.boss_spawned=true
+	main.spawn_enemy("boss")
+	var boss: Variant=main.get_boss()
+	altar.tick(40)
+	_check(altar.active==1 and altar.progress[1]==40,"尸王在场时第二坛仍可挑战")
+	altar.tick(5)
+	_check(altar.completed[1] and altar.materials.get("两仪合道符",0)==1 and main.run_merit==55,"第二坛给独立核心材料及功德")
+	main._select_upgrade(0)
+	_check(main.state=="playing" and not altar.start(),"两坛完成无重复发放")
+	_check(boss.max_hp==2100 and boss.shows_health_bar(),"尸王生命提高，保留血条")
+	var hp: float=boss.hp
+	boss.take_damage(100)
+	_check(is_equal_approx(hp-boss.hp,82),"尸王一期统一18%减伤")
+	boss.boss_phase=2
+	hp=boss.hp
+	boss.take_damage(100)
+	_check(is_equal_approx(hp-boss.hp,74),"尸王二期统一26%减伤")
+	boss.apply_burn(1.0,100)
+	hp=boss.hp
+	boss.tick(0.1,p.position,Vector2.ZERO)
+	_check(is_equal_approx(hp-boss.hp,7.4),"灼烧也应用防御")
+	boss.boss_action="phase_shift"
+	hp=boss.hp
+	boss.take_damage(999)
+	_check(boss.hp==hp,"转阶段免伤维持")
+	_check(main.BOSS_COMBAT.GLOBAL_COOLDOWN_MIN[0]<2.25 and main.BOSS_COMBAT.GLOBAL_COOLDOWN_MIN[1]<1.45 and main.BOSS_COMBAT.windup("charge",1)==0.85,"提高技能频率但保留预警")
+	for affix in ["swift","tough","fury","stout"]:
+		var normal: Variant=ENEMY_SCRIPT.new()
+		normal.setup("walker")
+		var elite: Variant=ENEMY_SCRIPT.new()
+		elite.setup("walker")
+		_check(elite.make_elite(affix) and elite.is_elite and elite.shows_health_bar() and not normal.shows_health_bar(),"精英词条及专属血条 "+affix)
+		_check(elite.max_hp>=normal.max_hp*3 and not elite.make_elite(affix),"精英生命强化且不可叠加 "+affix)
+		match affix:
+			"swift": _check(elite.move_speed>normal.move_speed*1.3,"迅捷实际移速提升")
+			"tough":
+				elite.apply_freeze(2)
+				elite.apply_wood_bind(2)
+				_check(elite.freeze_timer==1 and elite.wood_bind_timer==1,"坚韧缩短控制")
+			"fury": _check(elite.contact_damage>normal.contact_damage*1.5,"狂暴接触伤害提高")
+			"stout": _check(elite.knockback_multiplier==0.25,"霸体降低击退")
+		normal.free()
+		elite.free()
+	var armored: Variant=ENEMY_SCRIPT.new()
+	armored.setup("armored")
+	_check(not armored.make_elite("stout"),"铁甲尸排除霸体重复词条")
+	armored.free()
+	main.boss_spawned=false
+	main.elapsed_seconds=90
+	main.elite_next_time=90
+	p.position=Vector2(1200,800)
+	main._tick_elites()
+	_check(main.elite_spawned_count==1 and main._live_elites()==1,"阶段配额合法生成一只精英")
+	main._tick_elites()
+	_check(main._live_elites()==1 and main.elite_spawned_count==1,"同一时刻不会连续生成精英")
+	var elite_target: Variant=null
+	for mob in main.enemies:
+		if mob.is_elite:
+			elite_target=mob
+			break
+	_check(elite_target!=null,"精英实例存在")
+	if elite_target!=null:
+		main.damage_numbers.entries.clear()
+		elite_target.take_damage(5)
+		elite_target.take_damage(7)
+		_check(main.damage_numbers.entries.size()==1 and is_equal_approx(main.damage_numbers.entries[0]["amount"],12),"同目标真实伤害合并飘字")
+		elite_target.hp=2
+		elite_target.take_damage(50)
+		_check(is_equal_approx(main.damage_numbers.entries[0]["amount"],14),"溢出伤害不虚报实际扣血")
+		var drops: int=main.heal_pickups.size()
+		main._remove_dead_enemies()
+		_check(main.elite_kills==1 and main.heal_pickups.size()==drops+1 and main.run_merit==58,"精英击杀奖励及受控疗丹")
+		main.damage_numbers.tick(1)
+		_check(main.damage_numbers.entries.is_empty(),"伤害飘字到期回收")
+	main.heal_charges=2
+	main.spawn_heal_pickup(p.position)
+	var count: int=main.heal_pickups.size()
+	main._tick_heal_pickups(0.01)
+	_check(main.heal_pickups.size()==count and main.heal_charges==2,"满回春丹库存不拾取")
+	main.heal_charges=1
+	main._tick_heal_pickups(0.01)
+	_check(main.heal_charges==2 and main.heal_pickups.size()==count-1,"靠近自动拾取且库存封顶")
+	main.queue_free()
+	await process_frame
+	var unsuccessful: Variant=MAIN_SCENE.instantiate()
+	root.add_child(unsuccessful)
+	unsuccessful.set_process(false)
+	unsuccessful.merit_save_path=""
+	unsuccessful.elapsed_seconds=120
+	unsuccessful.player.position=unsuccessful.manor.ALTAR_SITES[0]
+	unsuccessful.altar.start()
+	unsuccessful.altar.tick(29)
+	unsuccessful.player.hp=0
+	unsuccessful.altar.tick(10)
+	_check(not unsuccessful.altar.completed[0] and unsuccessful.run_merit==0 and unsuccessful.altar.materials.is_empty(),"死亡前未完成法坛无奖励")
+	unsuccessful.player.hp=100
+	unsuccessful.state="victory"
+	unsuccessful.altar.tick(10)
+	_check(not unsuccessful.altar.completed[0],"尸王击败后禁止完成法坛")
+	unsuccessful.queue_free()
+	await process_frame
 
 func _test_manor_runtime() -> void:
 	var main: Variant = MAIN_SCENE.instantiate()
@@ -1044,9 +1189,9 @@ func _test_skill_build_system(main: Variant) -> void:
 	_check(main.ARTIFACT_DEFS.size() == 6, "首版配置六种被动法器")
 	_check(main.ELEMENT_DEFS.size() == 6, "六大元素各自拥有攻击、修炼与法宝进化配置")
 	_check(main.GENERAL_UPGRADE_DEFS.size() == 4, "通用强化池只包含四项设计内容")
-	_check(main._ordinary_enemy_cap() == 24, "前期尸潮存在明确存活上限")
+	_check(main._ordinary_enemy_cap() == 36, "前期尸潮存在明确存活上限")
 	main.elapsed_seconds = 400.0
-	_check(main._ordinary_enemy_cap() == 46, "中后期尸潮压力按阶段提升")
+	_check(main._ordinary_enemy_cap() == 68, "中后期尸潮压力按阶段提升")
 	main.elapsed_seconds = 0.0
 	main.player.level = 1
 	main.primary_element = ""

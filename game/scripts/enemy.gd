@@ -35,7 +35,14 @@ var hp: float = 30.0
 var move_speed: float = 65.0
 var contact_damage: float = 8.0
 var collision_radius: float = 12.0
+signal damaged(enemy, amount: float)
+const ELITE_AFFIXES := {"swift":"迅捷","tough":"坚韧","fury":"狂暴","stout":"霸体"}
 var is_boss: bool = false
+var is_elite := false
+var elite_affix := ""
+var damage_reduction := 0.0
+var knockback_multiplier := 1.0
+const BAR_FONT: Font = preload("res://assets/sprites/ui_ink/zhenmo_ink_ui.otf")
 var hit_flash: float = 0.0
 var slow_timer: float = 0.0
 var slow_multiplier: float = 1.0
@@ -88,7 +95,9 @@ func setup(enemy_kind: String) -> void:
 			collision_radius = 16.0
 		"boss":
 			is_boss = true
-			max_hp = 1200.0
+			max_hp = 2100.0
+			damage_reduction = 0.18
+			knockback_multiplier = 0.65
 			move_speed = 54.0
 			contact_damage = 22.0
 			collision_radius = 34.0
@@ -101,6 +110,26 @@ func setup(enemy_kind: String) -> void:
 	hp = max_hp
 	queue_redraw()
 
+
+func make_elite(affix: String) -> bool:
+	if is_boss or is_elite or not ELITE_AFFIXES.has(affix) or (kind=="armored" and affix=="stout"):
+		return false
+	is_elite=true
+	elite_affix=affix
+	max_hp*=3.0
+	move_speed*=1.08
+	contact_damage*=1.25
+	match affix:
+		"swift": move_speed*=1.32
+		"tough": max_hp*=1.40
+		"fury": contact_damage*=1.35
+		"stout": knockback_multiplier=0.25
+	hp=max_hp
+	queue_redraw()
+	return true
+
+func shows_health_bar() -> bool:
+	return is_elite or is_boss
 
 func _navigation_target(delta: float, player_position: Vector2) -> Vector2:
 	if manor==null:
@@ -122,9 +151,10 @@ func tick(delta: float, player_position: Vector2, separation: Vector2) -> void:
 	footstep_flash = maxf(0.0, footstep_flash - delta)
 	wet_timer = maxf(0.0, wet_timer - delta)
 	if burn_timer > 0.0:
+		var burning_delta:=minf(delta,burn_timer)
 		burn_timer = maxf(0.0, burn_timer - delta)
 		if not is_boss or boss_action != "phase_shift":
-			hp = maxf(0.0, hp - burn_dps * delta)
+			_receive_damage(burn_dps * burning_delta, false)
 		if burn_timer <= 0.0:
 			burn_dps = 0.0
 	if slow_timer > 0.0:
@@ -310,10 +340,17 @@ func _tick_boss(delta: float, player_position: Vector2) -> void:
 
 
 func take_damage(amount: float) -> void:
-	if is_boss and boss_action == "phase_shift":
+	_receive_damage(amount,true)
+
+func _receive_damage(amount: float, flash: bool) -> void:
+	if amount<=0 or hp<=0 or (is_boss and boss_action=="phase_shift"):
 		return
-	hp = maxf(0.0, hp - amount)
-	hit_flash = 0.12
+	var reduction:=0.26 if is_boss and boss_phase==2 else damage_reduction
+	var actual:=minf(hp,amount*(1.0-reduction))
+	hp-=actual
+	if flash:
+		hit_flash=0.12
+	damaged.emit(self,actual)
 	queue_redraw()
 
 
@@ -321,6 +358,9 @@ func apply_slow(duration: float, multiplier: float) -> void:
 	if is_boss:
 		duration *= 0.35
 		multiplier = maxf(multiplier, 0.72)
+	if elite_affix=="tough":
+		duration*=0.60
+		multiplier=maxf(multiplier,0.75)
 	slow_timer = maxf(slow_timer, duration)
 	slow_multiplier = minf(slow_multiplier, multiplier)
 	queue_redraw()
@@ -331,7 +371,7 @@ func apply_freeze(duration: float) -> void:
 		# Bosses resist hard crowd control; a freeze application becomes a short slow.
 		apply_slow(minf(0.35, duration * 0.25), 0.82)
 		return
-	freeze_timer = maxf(freeze_timer, duration)
+	freeze_timer = maxf(freeze_timer, duration*(0.5 if elite_affix=="tough" else 1.0))
 	velocity *= 0.15
 	queue_redraw()
 
@@ -342,7 +382,7 @@ func apply_wood_bind(duration: float) -> void:
 		# Boss keeps its action, charge and phase transitions; only walking slows briefly.
 		apply_slow(minf(0.9, duration), 0.82)
 		return
-	wood_bind_timer = maxf(wood_bind_timer, duration)
+	wood_bind_timer = maxf(wood_bind_timer, duration*(0.5 if elite_affix=="tough" else 1.0))
 	velocity = Vector2.ZERO
 	queue_redraw()
 
@@ -569,6 +609,14 @@ func _draw() -> void:
 		if boss_phase == 2:
 			draw_arc(Vector2(0.0, 20.0), 50.0 + sin(animation_time * 5.0) * 2.5, 0.0, TAU, 48, Color(0.72, 0.16, 0.10, 0.62), 2.2)
 
+	elif is_elite:
+		var elite_color:=Color("#d5ac62")
+		draw_set_transform(Vector2(0,shadow_y),0,Vector2(1,0.45))
+		draw_arc(Vector2.ZERO,shadow_radius+5,0,TAU,36,Color(elite_color,0.75),2,true)
+		for j in range(4):
+			var a:=j*TAU/4+PI/4
+			draw_line(Vector2.from_angle(a)*(shadow_radius+1),Vector2.from_angle(a)*(shadow_radius+9),elite_color,2,true)
+		draw_set_transform(Vector2.ZERO)
 	elif kind == "armored":
 		draw_circle(Vector2(0.0, 12.0), 18.0, Color(0.45, 0.40, 0.29, 0.10))
 
@@ -608,13 +656,17 @@ func _draw() -> void:
 		draw_circle(Vector2(-7.0 * footstep_side, sprite_size.y * 0.4), 2.6, Color(0.70, 0.62, 0.43, dust_alpha))
 		draw_circle(Vector2(-10.0 * footstep_side, sprite_size.y * 0.42), 1.8, Color(0.70, 0.62, 0.43, dust_alpha * 0.7))
 
-	if not is_boss:
+	if is_elite:
 		var bar_width := 48.0 if kind == "walker" else (46.0 if kind == "jumper" else 54.0)
-		var bar_y := sprite_rect.position.y - 5.0 + bob
+		var bar_y := sprite_rect.position.y - 6.0 + bob
 		var bar_rect := Rect2(-bar_width * 0.5, bar_y, bar_width, 4.5)
 		var ratio := clampf(hp / maxf(1.0, max_hp), 0.0, 1.0)
-		var hp_color := Color("#b45b4a") if ratio >= 0.3 else Color("#d17a4e")
+		var hp_color := Color("#cea45d") if ratio >= 0.3 else Color("#d17a4e")
 		_draw_health_pill(bar_rect, ratio, hp_color)
+		var label: String="精英 · "+ELITE_AFFIXES[elite_affix]
+		var label_at:=Vector2(-BAR_FONT.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,12).x*0.5,bar_y-4)
+		draw_string_outline(BAR_FONT,label_at,label,HORIZONTAL_ALIGNMENT_LEFT,-1,12,2,Color("#21170e"))
+		draw_string(BAR_FONT,label_at,label,HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("#f6ce81"))
 
 
 

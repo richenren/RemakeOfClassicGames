@@ -18,14 +18,14 @@ const BLOCKADE_TICK := 0.9
 const MAX_HAZARDS := 16
 const PHASE_SHIFT_DURATION := 0.9
 const PHASE_SHIFT_COOLDOWN := 0.8
-const GLOBAL_COOLDOWN_MIN := [2.25, 1.45]
-const GLOBAL_COOLDOWN_MAX := [3.0, 2.15]
+const GLOBAL_COOLDOWN_MIN := [1.55, 0.95]
+const GLOBAL_COOLDOWN_MAX := [2.10, 1.45]
 const ATTACKS := {
-	"charge": {"windup": [0.85, 0.70], "recovery": [0.72, 0.62], "cooldown": 4.3, "min": 145.0, "max": 650.0, "weight": 1.4},
-	"slam": {"windup": [0.85, 0.72], "recovery": [0.58, 0.48], "cooldown": 4.0, "min": 0.0, "max": 180.0, "weight": 1.6},
-	"zone": {"windup": [0.85, 0.72], "recovery": [0.58, 0.48], "cooldown": 4.5, "min": 0.0, "max": 500.0, "weight": 1.0},
-	"claw": {"windup": [0.78, 0.68], "recovery": [0.60, 0.50], "cooldown": 5.0, "min": 150.0, "max": 520.0, "weight": 1.25},
-	"blockade": {"windup": [0.95, 0.95], "recovery": [0.65, 0.65], "cooldown": 7.0, "min": 0.0, "max": 480.0, "weight": 1.3}
+	"charge": {"windup": [0.85, 0.70], "recovery": [0.72, 0.62], "cooldown": 3.5, "min": 145.0, "max": 650.0, "weight": 1.4},
+	"slam": {"windup": [0.85, 0.72], "recovery": [0.58, 0.48], "cooldown": 3.3, "min": 0.0, "max": 180.0, "weight": 1.6},
+	"zone": {"windup": [0.85, 0.72], "recovery": [0.58, 0.48], "cooldown": 3.7, "min": 0.0, "max": 500.0, "weight": 1.0},
+	"claw": {"windup": [0.78, 0.68], "recovery": [0.60, 0.50], "cooldown": 4.1, "min": 150.0, "max": 520.0, "weight": 1.25},
+	"blockade": {"windup": [0.95, 0.95], "recovery": [0.65, 0.65], "cooldown": 5.8, "min": 0.0, "max": 480.0, "weight": 1.3}
 }
 const DAMAGE := {"charge": [1.30, 1.50], "slam": [1.25, 1.25], "zone": [1.40, 1.40], "claw": [1.0, 1.10], "blockade": [0.65, 0.65]}
 const PUSH := {"charge": 68.0, "slam": 58.0, "zone": 34.0, "claw": 0.0, "blockade": 0.0}
