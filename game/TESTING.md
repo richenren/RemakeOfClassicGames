@@ -445,3 +445,5 @@ GitHub Actions 工作流：`.github/workflows/godot-prototype-tests.yml`
 - 本地 Godot 4.7.2：1841 通过、0 失败；补充图集唯一映射、单技能和多技能Lv6随机抽取、闪身真实中间位置/最终扫掠终点、实体遮罩、火海双层世界深度条带一致性、深度池化与血书透明度。
 - CI 增加 `supplement-depth/` 9张实际视口和 `blink/` 14张中间位置动态采样，保留既有全部图形验证。
 - [实施与回滚基线](../docs/41-补充图标与实体遮挡闪身随机突破.md)。
+
+- Godot 4.5.1 [CI 47774184008](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47774184008)：导入、回归、启动、Mesa真实渲染通过；火海双层断纹实机复核消除。
