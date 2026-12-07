@@ -1,5 +1,6 @@
 extends Node2D
 
+var manor
 var value: int = 1
 var age: float = 0.0
 var pulse: float = 0.0
@@ -16,8 +17,11 @@ func tick(delta: float, player_position: Vector2, pickup_radius: float) -> bool:
 	var distance := offset.length()
 	if distance < pickup_radius * 1.8 and distance > 1.0:
 		var pull_speed := 170.0 if distance > pickup_radius else 280.0
-		position += offset.normalized() * pull_speed * delta
-	return distance < 17.0
+		var next := position + offset.normalized() * pull_speed * delta
+		position = manor.slide(position,next,3.0) if manor!=null else next
+		if manor!=null:
+			z_index=manor.depth(position.y)
+	return distance < 17.0 and (manor == null or manor.clear_path(position,player_position,1.0))
 
 
 func _draw() -> void:

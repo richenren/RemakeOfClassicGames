@@ -48,6 +48,7 @@ func _run_tests() -> void:
 	await _test_wood_runtime()
 	await _test_boss_runtime()
 	await _test_blink_runtime()
+	await _test_manor_runtime()
 
 	main.queue_free()
 	await process_frame
@@ -56,6 +57,81 @@ func _run_tests() -> void:
 	await _test_ink_ui_runtime()
 	print("=== 测试汇总：%d 通过，%d 失败 ===" % [passed, failed])
 	quit(1 if failed > 0 else 0)
+
+func _test_manor_runtime() -> void:
+	var main: Variant = MAIN_SCENE.instantiate()
+	root.add_child(main)
+	main.set_process(false)
+	var map: Variant = main.manor
+	var p: Variant = main.player
+	_check(map.sprites.size()==12 and map.footprints.size()>12,"方案C场景对象拆成12个独立精灵及多个实体基脚")
+	_check(map.GROUND.get_size()==Vector2(1536,1024),"独立无物件地面保持3:2")
+	var goal := Vector2(1200,800)
+	map.update_flow(goal)
+	for entry in map.ENTRANCES:
+		var point: Vector2 = entry*map.SCALE
+		_check(map.is_free(point,34.0),"五入口具备尸王尺度可通行空间")
+		var nav: int = map._nearest_nav_cell(point)
+		_check(nav>=0 and map.flow[nav]>=0,"入口与中央庭院共享可达导航")
+	_check(map.is_free(map.BOSS_EXIT,34.0),"尸王从停灵房门前合法出现")
+	for site in map.ALTAR_SITES:
+		_check(map.is_free(site,13.0) and map.flow[map._nearest_nav_cell(site)]>=0,"两处净化点可达")
+	for enemy in main.enemies:
+		_check(map.is_free(enemy.position,enemy.collision_radius) and enemy.position.distance_to(p.position)>=300.0,"开局敌人合法入口生成、保持距离")
+	var visible := Rect2(560,440,1280,720)
+	for i in range(20):
+		var at: Vector2 = map.spawn_point(goal,visible,16.0)
+		_check(at.is_finite() and map.is_free(at,16.0) and not visible.grow(40).has_point(at),"入口随机刷新始终在屏幕外合法位置")
+	_check(not map.spawn_point(goal,Rect2(Vector2.ZERO,map.WORLD_SIZE),16.0).is_finite(),"全图可见时推迟普通刷新而非贴脸凭空出现")
+	var start := Vector2(1200,580)
+	var wall := Vector2(1200,250)
+	var stopped: Vector2 = map.clip_segment(start,wall,13.0)
+	_check(stopped.y>457.0 and stopped.y<start.y and map.is_free(stopped,13.0),"连续扫掠阻挡穿越停灵房")
+	_check(not map.clear_path(start,wall,13.0),"建筑遮挡路径")
+	var diagonal: Vector2 = map.slide(start,Vector2(1400,250),13.0)
+	_check(diagonal.x>start.x and map.is_free(diagonal,13.0),"斜向贴墙滑动不穿入")
+	p.position=start
+	p.mobile_move=Vector2.UP
+	p.velocity=Vector2.UP*215
+	p.tick(1.2)
+	_check(p.position.y>=stopped.y-1.0 and map.is_free(p.position,13.0),"低帧率玩家正常走动不穿墙")
+	p.position=start
+	p.blink_cooldown=0
+	_check(main.cast_blink() and p.position.y>=stopped.y-1.0 and p.position.distance_to(start)<p.BLINK_DISTANCE,"闪身被建筑截断、仍可短距突围")
+	_check(p.blink_to==p.position,"闪身残影终点与碰撞一致")
+	p.position=stopped
+	p.blink_cooldown=0
+	p.invuln_time=0
+	_check(not main.cast_blink() and p.blink_cooldown==0 and p.invuln_time==0,"贴墙无有效闪身不消耗冷却")
+	var boss: Variant = ENEMY_SCRIPT.new()
+	boss.setup("boss")
+	boss.manor=map
+	boss.position=Vector2(1200,620)
+	main.add_child(boss)
+	boss._begin_boss_attack("charge",wall)
+	var locked: Vector2 = boss.boss_charge_end
+	_check(locked.y>480 and locked.y<boss.position.y and map.is_free(locked,34.0),"尸王预警预先裁剪至实体建筑")
+	boss.tick(1.0,wall,Vector2.ZERO)
+	boss.tick(1.0,wall,Vector2.ZERO)
+	_check(boss.position.is_equal_approx(locked) and boss.boss_action=="recovery","尸王冲锋碰墙位置与预警完全一致")
+	var mob: Variant = ENEMY_SCRIPT.new()
+	mob.setup("walker")
+	mob.manor=map
+	mob.position=Vector2(460,100)
+	main.add_child(mob)
+	var target := Vector2(1600,700)
+	map.update_flow(target)
+	var initial: float = mob.position.distance_to(target)
+	var all_clear := true
+	for i in range(300):
+		mob.tick(0.14,target,Vector2.ZERO)
+		if not map.is_free(mob.position,mob.collision_radius):
+			all_clear=false
+	_check(all_clear and mob.position.distance_to(target)<70 and mob.position.distance_to(target)<initial,"普通怪沿共享导航绕过停灵房并抵达目标")
+	_check(map.depth(350)<map.depth(500) and map.depth(501)<=map.depth(505),"物件与演员按脚底深度稳定排序")
+	main.queue_free()
+	await process_frame
+
 
 func _test_blink_runtime() -> void:
 	var main: Variant = MAIN_SCENE.instantiate()
@@ -85,7 +161,7 @@ func _test_blink_runtime() -> void:
 	_check(p.hp==hp-10,"无敌结束后恢复受伤")
 	p.tick(4.0)
 	_check(p.blink_cooldown==0.0 and p.blink_trail_time==0.0,"冷却及残影按战斗时间完整结束")
-	p.position = Vector2(PLAYER_SCRIPT.WORLD_MAX.x-20,800)
+	p.position = Vector2(PLAYER_SCRIPT.WORLD_MAX.x-20,900)
 	p.facing = Vector2.RIGHT
 	p.invuln_time = 0.6
 	_check(main.cast_blink() and p.position.x==PLAYER_SCRIPT.WORLD_MAX.x,"静止按朝向闪身，场界截断")

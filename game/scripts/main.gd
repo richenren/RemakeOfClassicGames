@@ -5,7 +5,7 @@ const ENEMY_SCRIPT = preload("res://scripts/enemy.gd")
 const PROJECTILE_SCRIPT = preload("res://scripts/projectile.gd")
 const XP_ORB_SCRIPT = preload("res://scripts/xp_orb.gd")
 const HUD_SCRIPT = preload("res://scripts/hud.gd")
-const GRAVEYARD_BACKGROUND: Texture2D = preload("res://assets/sprites/graveyard_background.svg")
+const MANOR_SCRIPT = preload("res://scripts/ruined_manor.gd")
 # Isolated contact animations render above actors; other elements keep their existing layer.
 const METAL_VFX_SCRIPT = preload("res://scripts/metal_vfx.gd")
 const EARTH_THUNDER_VFX_SCRIPT = preload("res://scripts/earth_thunder_vfx.gd")
@@ -25,6 +25,7 @@ const BOSS_PHASE_ENEMY_CAP := 18
 const DEFAULT_STAGE_BOSS_PROFILE := {"id":"ruined_manor", "name":"义庄尸王", "portrait_path":"res://assets/sprites/enemy_boss.svg", "spawn_time":480.0}
 
 var player
+var manor
 var hud
 var gameplay_camera: Camera2D
 var metal_vfx_layer: Node2D
@@ -152,18 +153,23 @@ func _ready() -> void:
 	randomize()
 	queue_redraw()
 
+	manor = MANOR_SCRIPT.new()
+	manor.name = "RuinedManor"
+	manor.z_index = -1
+	add_child(manor)
 	player = PLAYER_SCRIPT.new()
+	player.manor = manor
 	player.main_ref = self
 	player.position = WORLD_SIZE * 0.5
 	player.visible = true
 	player.z_as_relative = false
-	player.z_index = 20
+	player.z_index = manor.depth(player.position.y+30.0)
 	add_child(player)
 
 	metal_vfx_layer = METAL_VFX_SCRIPT.new()
 	metal_vfx_layer.name = "MetalVFX"
 	metal_vfx_layer.main_ref = self
-	metal_vfx_layer.z_index = 32
+	metal_vfx_layer.z_index = 502
 	add_child(metal_vfx_layer)
 	earth_ground_vfx_layer = EARTH_THUNDER_VFX_SCRIPT.new()
 	earth_ground_vfx_layer.name = "EarthGroundVFX"
@@ -174,7 +180,7 @@ func _ready() -> void:
 	earth_thunder_hit_vfx_layer = EARTH_THUNDER_VFX_SCRIPT.new()
 	earth_thunder_hit_vfx_layer.name = "EarthThunderHitVFX"
 	earth_thunder_hit_vfx_layer.main_ref = self
-	earth_thunder_hit_vfx_layer.z_index = 33
+	earth_thunder_hit_vfx_layer.z_index = 503
 	add_child(earth_thunder_hit_vfx_layer)
 	fire_water_ground_vfx_layer = FIRE_WATER_VFX_SCRIPT.new()
 	fire_water_ground_vfx_layer.name = "FireWaterGroundVFX"
@@ -185,7 +191,7 @@ func _ready() -> void:
 	fire_water_hit_vfx_layer = FIRE_WATER_VFX_SCRIPT.new()
 	fire_water_hit_vfx_layer.name = "FireWaterHitVFX"
 	fire_water_hit_vfx_layer.main_ref = self
-	fire_water_hit_vfx_layer.z_index = 34
+	fire_water_hit_vfx_layer.z_index = 504
 	add_child(fire_water_hit_vfx_layer)
 
 	wood_ground_vfx_layer = WOOD_VFX_SCRIPT.new()
@@ -195,7 +201,7 @@ func _ready() -> void:
 	wood_bind_vfx_layer = WOOD_VFX_SCRIPT.new()
 	wood_bind_vfx_layer.main_ref = self
 	wood_bind_vfx_layer.ground_layer = false
-	wood_bind_vfx_layer.z_index = 31
+	wood_bind_vfx_layer.z_index = 501
 	add_child(wood_bind_vfx_layer)
 
 	boss_ground_vfx_layer = BOSS_VFX_SCRIPT.new()
@@ -207,7 +213,7 @@ func _ready() -> void:
 	boss_hit_vfx_layer.name = "BossHitVFX"
 	boss_hit_vfx_layer.main_ref = self
 	boss_hit_vfx_layer.ground_layer = false
-	boss_hit_vfx_layer.z_index = 35
+	boss_hit_vfx_layer.z_index = 505
 	add_child(boss_hit_vfx_layer)
 
 	# Create the screen-space UI and opening wave before activating the camera.
@@ -223,6 +229,7 @@ func _ready() -> void:
 	hud.z_index = 100
 	canvas.add_child(hud)
 
+	manor.update_flow(player.position)
 	for i in range(7):
 		spawn_enemy(_random_enemy_kind())
 
@@ -261,7 +268,8 @@ func _process(delta: float) -> void:
 		elapsed_seconds += delta
 		active_skill_cooldown = maxf(0.0, active_skill_cooldown - delta)
 		player.tick(delta)
-		player.z_index = 20 + roundi(clampf(player.position.y / WORLD_SIZE.y, 0.0, 1.0) * 8.0)
+		player.z_index = manor.depth(player.position.y+30.0)
+		manor.update_flow(player.position)
 
 		attack_timer -= delta
 		if attack_timer <= 0.0:
@@ -499,15 +507,25 @@ func _spawn_wave() -> void:
 func spawn_enemy(kind: String = "walker") -> void:
 	var enemy = ENEMY_SCRIPT.new()
 	enemy.setup(kind)
-	var angle := randf_range(0.0, TAU)
-	var distance := randf_range(760.0, 850.0) if kind != "boss" else 820.0
-	var spawn_position: Vector2 = player.position + Vector2(cos(angle), sin(angle)) * distance
-	spawn_position.x = clampf(spawn_position.x, 40.0, WORLD_SIZE.x - 40.0)
-	spawn_position.y = clampf(spawn_position.y, 40.0, WORLD_SIZE.y - 40.0)
+	enemy.manor = manor
+	var spawn_position: Vector2
+	if kind=="boss":
+		spawn_position = manor.BOSS_EXIT
+		enemy.spawn_grace = 0.8
+	else:
+		manor.update_flow(player.position)
+		var view := get_viewport_rect().size
+		var zoom := _camera_zoom_for_size(view)
+		var visible_size: Vector2 = view/zoom
+		var visible_origin: Vector2 = (player.position-visible_size*0.5).clamp(Vector2.ZERO,(WORLD_SIZE-visible_size).max(Vector2.ZERO))
+		spawn_position = manor.spawn_point(player.position,Rect2(visible_origin,visible_size),enemy.collision_radius)
+		if not spawn_position.is_finite():
+			enemy.free()
+			return
 	enemy.position = spawn_position
 	enemy.visible = true
 	enemy.z_as_relative = false
-	enemy.z_index = 24 if kind == "boss" else 20
+	enemy.z_index = manor.depth(spawn_position.y+30.0)
 	add_child(enemy)
 	enemies.append(enemy)
 
@@ -523,7 +541,7 @@ func _auto_attack() -> void:
 	projectile.setup(target, player.damage)
 	projectile.visible = true
 	projectile.z_as_relative = false
-	projectile.z_index = 30
+	projectile.z_index = 490
 	var direction: Vector2 = (target.position - player.position).normalized()
 	player.trigger_attack(direction)
 	projectile.position = player.position + direction * 18.0
@@ -541,7 +559,7 @@ func _tick_enemies(delta: float) -> void:
 		enemy.tick(delta, player.position, separation)
 		if enemy.hp <= 0.0:
 			continue
-		enemy.z_index = 20 + roundi(clampf(enemy.position.y / WORLD_SIZE.y, 0.0, 1.0) * 8.0) + (1 if enemy.is_boss else 0)
+		enemy.z_index = manor.depth(enemy.position.y+30.0) + (1 if enemy.is_boss else 0)
 		if enemy.is_boss:
 			_queue_boss_redraw()
 		if enemy.is_boss and not str(enemy.boss_attack_event).is_empty():
@@ -553,7 +571,7 @@ func _tick_enemies(delta: float) -> void:
 			if enemy.boss_charge_segment_active:
 				_resolve_boss_charge(enemy)
 			continue
-		if enemy.is_boss and enemy.boss_action == "phase_shift":
+		if enemy.is_boss and (enemy.boss_action == "phase_shift" or enemy.spawn_grace>0.0):
 			continue
 		var collision_distance: float = enemy.collision_radius + player.collision_radius
 		if enemy.position.distance_squared_to(player.position) <= collision_distance * collision_distance:
@@ -596,7 +614,7 @@ func _boss_hit_player(boss, kind_name: String, center: Vector2) -> bool:
 		var direction: Vector2 = player.position - center
 		if direction.length_squared() < 0.001:
 			direction = boss.boss_charge_direction if kind_name == "charge" else Vector2.UP
-		player.position = (player.position + direction.normalized() * push).clamp(PLAYER_SCRIPT.WORLD_MIN, PLAYER_SCRIPT.WORLD_MAX)
+		player.position = manor.clip_segment(player.position,(player.position + direction.normalized() * push).clamp(PLAYER_SCRIPT.WORLD_MIN, PLAYER_SCRIPT.WORLD_MAX),player.collision_radius)
 	return true
 
 
@@ -730,7 +748,8 @@ func _spawn_xp_orb(spawn_position: Vector2, amount: int) -> void:
 	orb.setup(amount)
 	orb.visible = true
 	orb.z_as_relative = false
-	orb.z_index = 25
+	orb.z_index = manor.depth(spawn_position.y)
+	orb.manor = manor
 	orb.position = spawn_position
 	add_child(orb)
 	xp_orbs.append(orb)
@@ -1470,7 +1489,7 @@ func _spawn_skill_projectile(target, skill_id: String, damage: float):
 	projectile.setup(target, damage, skill_id)
 	projectile.visible = true
 	projectile.z_as_relative = false
-	projectile.z_index = 30
+	projectile.z_index = 490
 	var direction: Vector2 = (target.position - player.position).normalized()
 	player.facing = direction
 	projectile.position = player.position + direction * 18.0
@@ -1775,7 +1794,7 @@ func _apply_area_damage(center: Vector2, radius: float, damage: float, effect_ki
 				push_direction = enemy.position - player.position
 			if push_direction.length_squared() < 0.001:
 				push_direction = Vector2.UP
-			enemy.position += push_direction.normalized() * knockback
+			enemy.position = manor.clip_segment(enemy.position,(enemy.position + push_direction.normalized() * knockback).clamp(manor.MIN_POS,manor.MAX_POS),enemy.collision_radius)
 	_spawn_skill_effect(effect_kind, center, radius, 0.48)
 	if effect_kind == "steam":
 		skill_effects.back()["area_center"] = center
@@ -2154,12 +2173,6 @@ func get_boss():
 
 
 func _draw() -> void:
-	# A dedicated illustrated graveyard texture replaces the old flat moss dots and
-	# horizontal road. The world remains live: actors, projectiles and effects draw
-	# above this background and continue to use their real collision/gameplay logic.
-	draw_texture_rect(GRAVEYARD_BACKGROUND, Rect2(Vector2.ZERO, WORLD_SIZE), false)
-	draw_rect(Rect2(Vector2.ZERO, WORLD_SIZE), Color("#080d11", 0.18), false, 8.0)
-
 	_draw_skill_effects()
 	_draw_fire_zones()
 

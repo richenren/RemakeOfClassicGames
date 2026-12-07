@@ -25,6 +25,10 @@ const JUMPER_DRAW_SIZE := Vector2(56.0, 64.0)
 const ARMORED_DRAW_SIZE := Vector2(62.0, 80.0)
 const BOSS_DRAW_SIZE := Vector2(96.0, 116.0)
 
+var manor
+var nav_waypoint := Vector2.INF
+var nav_repath_time := 0.0
+var spawn_grace := 0.0
 var kind: String = "walker"
 var max_hp: float = 30.0
 var hp: float = 30.0
@@ -98,8 +102,22 @@ func setup(enemy_kind: String) -> void:
 	queue_redraw()
 
 
+func _navigation_target(delta: float, player_position: Vector2) -> Vector2:
+	if manor==null:
+		return player_position
+	if manor.clear_path(position,player_position,collision_radius):
+		nav_waypoint=Vector2.INF
+		return player_position
+	nav_repath_time -= delta
+	if nav_repath_time<=0.0 or not nav_waypoint.is_finite() or position.distance_squared_to(nav_waypoint)<100.0:
+		nav_waypoint=manor.chase_target(position,player_position,collision_radius)
+		nav_repath_time=randf_range(0.22,0.35)
+	return nav_waypoint
+
+
 func tick(delta: float, player_position: Vector2, separation: Vector2) -> void:
 	animation_time += delta
+	spawn_grace=maxf(0.0,spawn_grace-delta)
 	hit_flash = maxf(0.0, hit_flash - delta)
 	footstep_flash = maxf(0.0, footstep_flash - delta)
 	wet_timer = maxf(0.0, wet_timer - delta)
@@ -122,7 +140,8 @@ func tick(delta: float, player_position: Vector2, separation: Vector2) -> void:
 		queue_redraw()
 		return
 
-	var direction := player_position - position
+	var chase := _navigation_target(delta,player_position)
+	var direction := chase - position
 	if direction.length_squared() > 1.0:
 		direction = direction.normalized()
 	else:
@@ -139,7 +158,7 @@ func tick(delta: float, player_position: Vector2, separation: Vector2) -> void:
 	is_moving = velocity.length_squared() > 25.0
 	if velocity.length_squared() > 4.0:
 		facing_direction = facing_direction.lerp(velocity.normalized(), clampf(delta * 8.5, 0.0, 1.0)).normalized()
-	position += velocity * delta
+	position = manor.slide(position,(position+velocity*delta).clamp(BOSS_COMBAT.ARENA_MIN,BOSS_COMBAT.ARENA_MAX),collision_radius) if manor!=null else position+velocity*delta
 
 	var cadence := 14.0 if kind == "jumper" else (4.2 if kind == "armored" else 7.2)
 	var speed_ratio := clampf(velocity.length() / maxf(1.0, move_speed), 0.0, 1.0)
@@ -168,6 +187,8 @@ func _begin_boss_attack(kind_name: String, player_position: Vector2) -> void:
 	facing_direction = boss_attack_direction
 	boss_charge_direction = boss_attack_direction
 	boss_charge_end = BOSS_COMBAT.ray_end(position, boss_charge_direction, BOSS_COMBAT.CHARGE_DISTANCE[BOSS_COMBAT.phase_index(boss_phase)])
+	if manor!=null:
+		boss_charge_end = manor.clip_segment(position,boss_charge_end,collision_radius)
 	boss_charge_hit = false
 	boss_blockade_centers = BOSS_COMBAT.blockade_centers(boss_attack_target, boss_attack_direction) if kind_name == "blockade" else PackedVector2Array()
 	boss_action = kind_name + "_windup"
@@ -256,11 +277,13 @@ func _tick_boss(delta: float, player_position: Vector2) -> void:
 	var distance := to_player.length()
 	var desired_velocity := Vector2.ZERO
 	if distance > 112.0 and to_player.length_squared() > 1.0:
-		facing_direction = facing_direction.lerp(to_player.normalized(), clampf(delta * 4.0, 0.0, 1.0)).normalized()
+		var chase := _navigation_target(delta,player_position)
+		var aim := (chase-position).normalized()
+		facing_direction = facing_direction.lerp(aim, clampf(delta * 4.0, 0.0, 1.0)).normalized()
 		var walk_speed := 64.0 if boss_phase == 2 else move_speed
 		desired_velocity = facing_direction * walk_speed * slow_multiplier
 	velocity = velocity.move_toward(desired_velocity, 320.0 * delta)
-	position += velocity * delta
+	position = manor.slide(position,(position+velocity*delta).clamp(BOSS_COMBAT.ARENA_MIN,BOSS_COMBAT.ARENA_MAX),collision_radius) if manor!=null else position+velocity*delta
 	is_moving = velocity.length_squared() > 64.0
 	var old_phase := gait_phase
 	gait_phase += delta * (5.0 if is_moving else 1.5)
@@ -274,6 +297,11 @@ func _tick_boss(delta: float, player_position: Vector2) -> void:
 	position = position.clamp(BOSS_COMBAT.ARENA_MIN, BOSS_COMBAT.ARENA_MAX)
 	distance = position.distance_to(player_position)
 	var choices := BOSS_COMBAT.legal_attacks(distance, boss_phase, boss_skill_cooldowns, boss_last_action)
+	if manor!=null and choices.has("charge"):
+		var charge_aim := (player_position-position).normalized()
+		var charge_limit: Vector2 = manor.clip_segment(position,BOSS_COMBAT.ray_end(position,charge_aim,BOSS_COMBAT.CHARGE_DISTANCE[BOSS_COMBAT.phase_index(boss_phase)]),collision_radius)
+		if charge_limit.distance_to(position)<40.0:
+			choices.erase("charge")
 	if choices.is_empty():
 		boss_cooldown = 0.18
 		return

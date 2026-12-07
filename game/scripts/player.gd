@@ -51,6 +51,7 @@ const BLINK_INVULN := 0.20
 const BLINK_TRAIL_DURATION := 0.26
 
 var main_ref: Node
+var manor
 # Character identity is data-driven so future selection screens can swap name and portrait together.
 var character_id: String = "longhushan_tianshi"
 var character_display_name: String = "龙虎山天师"
@@ -116,6 +117,8 @@ func try_blink(direction: Vector2) -> bool:
 	# Current prototype has only world boundaries. When building collision is
 	# introduced, resolve this swept displacement against its obstacle geometry.
 	var destination := (position + aim * BLINK_DISTANCE).clamp(WORLD_MIN, WORLD_MAX)
+	if manor!=null:
+		destination = manor.clip_segment(position,destination,collision_radius)
 	if destination.distance_squared_to(position) < 1.0:
 		return false
 	blink_from = position
@@ -154,7 +157,7 @@ func tick(delta: float) -> void:
 	if is_moving:
 		var target_facing := cast_direction if cast_animation_timer > 0.0 else (attack_direction if attack_pulse > 0.0 else velocity.normalized())
 		facing = facing.lerp(target_facing, clampf(delta * 13.0, 0.0, 1.0)).normalized()
-		position += velocity * delta
+		position = manor.slide(position,(position+velocity*delta).clamp(WORLD_MIN,WORLD_MAX),collision_radius) if manor!=null else position+velocity*delta
 		var old_phase := gait_phase
 		var speed_ratio := clampf(velocity.length() / maxf(1.0, move_speed), 0.0, 1.0)
 		gait_phase += delta * lerpf(4.5, 11.0, speed_ratio)

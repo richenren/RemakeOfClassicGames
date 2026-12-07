@@ -58,6 +58,7 @@ func _capture() -> void:
 	main.skills = saved
 	await _capture_hud_edges()
 	await _capture_blink()
+	await _capture_manor()
 	await _capture_kill_pulse()
 	await _capture_health_pulse()
 	main.kills = 126
@@ -90,6 +91,43 @@ func _shot(name: String) -> void:
 		quit(1)
 		return
 	print("Saved graphic viewport: "+name)
+
+func _capture_manor() -> void:
+	var folder := out_dir.path_join("manor")
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder)) != OK:
+		push_error("Cannot create manor capture directory")
+		quit(1)
+		return
+	var p = main.player
+	var cam: Camera2D = main.gameplay_camera
+	var old_pos: Vector2 = p.position
+	var old_zoom: Vector2 = cam.zoom
+	var old_cam: Vector2 = cam.position
+	# Actual complete map and native-size foreground/behind-roof views.
+	var positions := [Vector2(1200,800),Vector2(1200,590),Vector2(1000,110)]
+	for i in range(3):
+		p.position=positions[i]
+		p.z_index=main.manor.depth(p.position.y+30.0)
+		cam.position=p.position
+		cam.zoom=Vector2.ONE*0.45 if i==0 else Vector2.ONE
+		cam.force_update_scroll()
+		p.queue_redraw()
+		main.hud.queue_redraw()
+		await process_frame
+		await RenderingServer.frame_post_draw
+		var frame := root.get_texture().get_image()
+		if frame.save_png(folder.path_join("%02d.png"%i)) != OK:
+			push_error("Failed to capture manor viewport")
+			quit(1)
+			return
+	p.position=old_pos
+	p.z_index=main.manor.depth(p.position.y+30.0)
+	cam.zoom=old_zoom
+	cam.position=old_cam
+	cam.force_update_scroll()
+	p.queue_redraw()
+	print("Saved 3 actual manor viewport images")
+
 
 func _capture_blink() -> void:
 	var folder := out_dir.path_join("blink")
