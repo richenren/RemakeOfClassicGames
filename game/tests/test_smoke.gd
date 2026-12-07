@@ -40,6 +40,7 @@ func _run_tests() -> void:
 	_test_sprite_assets(main)
 	_test_upgrade_rerolls(main)
 	_test_skill_build_system(main)
+	await _test_painted_selection_cards()
 
 	if main.player != null and not main.enemies.is_empty():
 		_test_combat_and_progression(main)
@@ -1057,8 +1058,8 @@ func _test_skill_art_assets() -> void:
 		_check(card_atlas.get_size() == Vector2(3840.0, 208.0), "十二种技能/修炼卡插画使用 3840×208 横向图集")
 	var hud: Variant = HUD_SCRIPT.new()
 	root.add_child(hud)
-	_check(hud._uses_water_formation_card_art("water_array"), "寒潮阵升级卡使用独立水系主视觉")
-	_check(hud._uses_water_formation_card_art("ice_array"), "冰魄阵进化卡复用水冰主视觉")
+	_check(hud._uses_water_formation_card_art("water_array"), "旧寒潮阵图源仍可用")
+	_check(hud._uses_water_formation_card_art("ice_array"), "旧冰魄阵图源仍可用")
 	_check(hud._uses_water_formation_card_art("cold_relic"), "寒魄法器卡复用水冰主视觉")
 	_check(not hud._uses_water_formation_card_art("fire_talisman"), "火符卡保持火系独立主视觉")
 	_check(hud._skill_art_region("fire_talisman").position.x == 0.0, "火符使用专属插画帧")
@@ -1067,14 +1068,14 @@ func _test_skill_art_assets() -> void:
 	_check(hud._wood_icon_for("peachwood_sword") == hud.WOOD_SKILL_ICON, "青藤缚邪使用独立藤蔓插画")
 	_check(hud._skill_art_region("water_array").position.x == 512.0, "水阵使用专属插画帧")
 	_check(hud._skill_art_region("earth_formation").position.x == 640.0, "地刺使用专属插画帧")
-	_check(hud._skill_card_art_region("fire_talisman").position.x == 0.0, "火符卡使用横向火符主视觉")
-	_check(hud._skill_card_art_region("thunder_talisman").position.x == 320.0, "雷符卡使用横向雷符主视觉")
-	_check(hud._skill_card_art_region("copper_coin_sword").position.x == 640.0, "铜钱剑卡使用横向御剑主视觉")
+	_check(hud._skill_card_art_region("fire_talisman").position.x == 0.0, "旧火符横向主视觉仍可用")
+	_check(hud._skill_card_art_region("thunder_talisman").position.x == 320.0, "旧雷符横向主视觉仍可用")
+	_check(hud._skill_card_art_region("copper_coin_sword").position.x == 640.0, "旧御剑横向主视觉仍可用")
 	_check(hud._skill_card_art_region("peachwood_sword").size == Vector2.ZERO, "青藤卡不再读取旧剑图集")
 	_check(hud._wood_icon_for("greenwood_guardian") == hud.WOOD_EVOLVED_ICON, "万藤锁魂使用独立进阶藤蔓插画")
 	_check(hud._skill_card_art_region("body_jade").position.x == 2240.0, "护身玉佩使用灵玉主视觉")
-	_check(hud._skill_card_art_region("water_array").position.x == 1280.0, "水阵卡使用横向水阵主视觉")
-	_check(hud._skill_card_art_region("earth_formation").position.x == 1600.0, "地刺卡使用横向地刺主视觉")
+	_check(hud._skill_card_art_region("water_array").position.x == 1280.0, "旧水阵横向主视觉仍可用")
+	_check(hud._skill_card_art_region("earth_formation").position.x == 1600.0, "旧地刺横向主视觉仍可用")
 	var card_svg_source := FileAccess.get_file_as_string("res://assets/sprites/skill_card_art_atlas.svg")
 	var earth_start := card_svg_source.find('<g transform="translate(1600 0)">')
 	var earth_end := card_svg_source.find('<g transform="translate(1920 0)">')
@@ -1091,6 +1092,68 @@ func _test_skill_art_assets() -> void:
 	_check(hud._cultivation_art_region("cultivation_thunder").position.x == 640.0, "雷系修炼使用专属引雷插画")
 	_check(hud.has_method("_center_text") and hud.has_method("_draw_wrapped_text"), "升级卡支持居中标题与多行技能说明")
 	hud.queue_free()
+
+
+func _test_painted_selection_cards() -> void:
+	var main: Variant = MAIN_SCENE.instantiate()
+	root.add_child(main)
+	main.set_process(false)
+	var hud: Variant = main.hud
+	var atlas: Texture2D = hud.SKILL_SELECTION_PAINTED_ATLAS
+	_check(atlas.get_size() == Vector2(1944, 848), "24张手绘卡图集尺寸与保护边正确")
+	var image: Image = atlas.get_image()
+	var unique_regions := {}
+	var unique_pixels := {}
+	var elements := ["metal", "wood", "water", "fire", "earth", "thunder"]
+	for col in range(elements.size()):
+		var element: String = elements[col]
+		var definition: Dictionary = main.ELEMENT_DEFS[element]
+		var skill: String = definition["skill_id"]
+		var branches: Array = main.SKILL_BRANCHES[skill]
+		var ids: Array[String] = [skill, skill + "_" + str(branches[0]["id"]), skill + "_" + str(branches[1]["id"]), str(definition["evolution_id"])]
+		for row in range(ids.size()):
+			var region: Rect2 = hud._skill_selection_art_region(ids[row])
+			_check(region == Rect2(col * 324 + 2, row * 212 + 2, 320, 208), "%s 对应独立图集区域" % ids[row])
+			if region.has_area():
+				var art: Image = image.get_region(Rect2i(region))
+				unique_regions[region] = true
+				unique_pixels[hash(art.get_data())] = true
+				_check(art.get_used_rect() == Rect2i(0, 0, 320, 208), "%s 不含透明空白或缺帧" % ids[row])
+				_check(hud._skill_selection_accent(ids[row], "unused") == Color(hud.SKILL_SELECTION_COLORS[col]), "%s 保持系别边框配色" % ids[row])
+		main.primary_element = element
+		main.skills.clear()
+		main.artifacts.clear()
+		_check(main._skill_card(skill, "skill_acquire")["icon"] == ids[0], "基础卡使用基础插画")
+		main.skills[skill] = {"level": 1, "branch": "", "evolved": ""}
+		_check(main._skill_card(skill, "skill_level")["icon"] == ids[0], "未分支精进保持基础插画")
+		for b in range(2):
+			_check(main._branch_card(skill, branches[b])["icon"] == ids[b + 1], "分支卡使用正确分支插画")
+			main.skills[skill] = {"level": 4, "branch": branches[b]["id"], "evolved": ""}
+			_check(main._skill_card(skill, "skill_level")["icon"] == ids[b + 1], "分支精进保持选定分支插画")
+		main.skills[skill]["level"] = 5
+		main.artifacts[definition["artifact_id"]] = {"level": 1}
+		var evolutions: Array = main._collect_evolution_candidates()
+		_check(evolutions.size() == 1 and evolutions[0]["icon"] == ids[3] and evolutions[0]["id"] == "evolve_" + ids[3], "进化卡使用独立终极插画且保持原ID")
+		main.level_cards.assign([main._branch_card(skill, branches[0]), main._branch_card(skill, branches[1]), main._branch_required_info_card(skill)])
+		main.state = "level_up"
+		await process_frame
+		if not evolutions.is_empty():
+			main.level_cards[0] = evolutions[0]
+			await process_frame
+	_check(unique_regions.size() == 24 and unique_pixels.size() == 24, "24张手绘插画无区域或像素重复")
+	for icon in ["body_jade", "cold_relic", "sword_manual", "cultivation_metal", "cultivation_wood", "cultivation_water", "cultivation_fire", "cultivation_earth", "cultivation_thunder", "control_art", "vitality", ""]:
+		_check(not hud._skill_selection_art_region(icon).has_area(), "%s 保留既有非技能插画路径" % icon)
+	for view in [Vector2(1280, 720), Vector2(960, 540), Vector2(720, 1280), Vector2(640, 360)]:
+		var layout: Dictionary = hud._level_up_layout(view)
+		var scale: float = layout["scale"]
+		for rect: Rect2 in layout["cards"]:
+			var art := Rect2(rect.position + Vector2(8, 8) * scale, Vector2(rect.size.x - 16 * scale, minf(206 * scale, rect.size.y * 0.52)))
+			var unit := clampf(minf(art.size.x / 320, art.size.y / 208), 0.42, 1.0)
+			var bounds := art.grow(-4 * unit)
+			var fitted: Rect2 = hud._skill_selection_fit_rect(bounds)
+			_check(art.encloses(fitted) and is_equal_approx(fitted.size.aspect(), 320.0 / 208.0), "%s 画幅适配保持比例且不越界" % str(view))
+	main.queue_free()
+	await process_frame
 
 
 func _test_end_screen_layout() -> void:

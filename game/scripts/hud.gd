@@ -3,6 +3,17 @@ extends Node2D
 const WOOD_SKILL_ICON: Texture2D = preload("res://assets/sprites/wood_vine_icon.png")
 const WOOD_EVOLVED_ICON: Texture2D = preload("res://assets/sprites/wood_vine_evolved_icon.png")
 const SKILL_ART_ATLAS: Texture2D = preload("res://assets/sprites/skill_art_atlas.svg")
+# Skill selection only; compact battle icons and non-skill cards keep their existing art.
+const SKILL_SELECTION_PAINTED_ATLAS: Texture2D = preload("res://assets/sprites/skill_selection_painted.webp")
+const SKILL_SELECTION_CELL := Vector2(320, 208)
+const SKILL_SELECTION_STRIDE := Vector2(324, 212)
+const SKILL_SELECTION_IDS := [
+	["copper_coin_sword", "peachwood_sword", "water_array", "fire_talisman", "earth_formation", "thunder_talisman"],
+	["copper_coin_sword_pierce", "peachwood_sword_guardian", "water_array_cold", "fire_talisman_flame", "earth_formation_mountain", "thunder_talisman_chain"],
+	["copper_coin_sword_return", "peachwood_sword_chase", "water_array_tide", "fire_talisman_spread", "earth_formation_earthspike", "thunder_talisman_heaven"],
+	["golden_sword_array", "greenwood_guardian", "ice_array", "heavenfire_array", "earth_seal", "five_thunder"]
+]
+const SKILL_SELECTION_COLORS := ["#c9a66a", "#80b98a", "#69b9d0", "#d9784d", "#b2a071", "#dcefff"]
 const SKILL_CARD_ART_ATLAS: Texture2D = preload("res://assets/sprites/skill_card_art_atlas.svg")
 const WATER_COLD_TIDE_CARD_TEXTURE: Texture2D = preload("res://assets/sprites/water_cold_tide_card.svg")
 const ELEMENT_CULTIVATION_ATLAS: Texture2D = preload("res://assets/sprites/element_cultivation_atlas.svg")
@@ -811,7 +822,7 @@ func _draw_level_up(view: Vector2) -> void:
 		var card_kind := str(card.get("kind", ""))
 		var icon_id := str(card.get("icon", card_id))
 		var locked_info := card_kind == "branch_required_info"
-		var accent := Color("#756d5e") if locked_info else _upgrade_color(card_id)
+		var accent := Color("#756d5e") if locked_info else _skill_selection_accent(icon_id, card_id)
 		var hovered := not locked_info and rect.has_point(get_viewport().get_mouse_position())
 		var border_alpha := 1.0 if hovered else 0.78
 		draw_rect(rect, Color("#100d0b", 0.99))
@@ -1138,13 +1149,37 @@ func _draw_skill_emblem(center: Vector2, ready: bool, color: Color) -> void:
 	draw_line(center + Vector2(-3.0, 1.0), center + Vector2(3.0, 4.0), Color("#6b352b"), 1.0)
 
 
+func _skill_selection_art_region(icon_id: String) -> Rect2:
+	for row in range(SKILL_SELECTION_IDS.size()):
+		var col: int = SKILL_SELECTION_IDS[row].find(icon_id)
+		if col >= 0:
+			return Rect2(Vector2(col, row) * SKILL_SELECTION_STRIDE + Vector2(2, 2), SKILL_SELECTION_CELL)
+	return Rect2()
+
+
+func _skill_selection_fit_rect(bounds: Rect2) -> Rect2:
+	var size := SKILL_SELECTION_CELL * minf(bounds.size.x / SKILL_SELECTION_CELL.x, bounds.size.y / SKILL_SELECTION_CELL.y)
+	return Rect2(bounds.get_center() - size * 0.5, size)
+
+
+func _skill_selection_accent(icon_id: String, card_id: String) -> Color:
+	var region := _skill_selection_art_region(icon_id)
+	if region.has_area():
+		var col := floori(region.position.x / SKILL_SELECTION_STRIDE.x)
+		return Color(SKILL_SELECTION_COLORS[col])
+	return _upgrade_color(card_id)
+
+
 func _draw_skill_card_illustration(art_rect: Rect2, icon_id: String, accent: Color) -> void:
 	var unit := clampf(minf(art_rect.size.x / 320.0, art_rect.size.y / 208.0), 0.42, 1.0)
 	draw_rect(art_rect, Color("#080d12"))
 	var inset := 4.0 * unit
 	var image_rect := Rect2(art_rect.position + Vector2(inset, inset), art_rect.size - Vector2(inset * 2.0, inset * 2.0))
+	var painted_region := _skill_selection_art_region(icon_id)
 	var wood_icon := _wood_icon_for(icon_id)
-	if wood_icon != null:
+	if painted_region.has_area():
+		draw_texture_rect_region(SKILL_SELECTION_PAINTED_ATLAS, _skill_selection_fit_rect(image_rect), painted_region, Color.WHITE, false, true)
+	elif wood_icon != null:
 		var ratio: float = minf(image_rect.size.x / wood_icon.get_width(), image_rect.size.y / wood_icon.get_height())
 		var size := wood_icon.get_size() * ratio * 0.94
 		draw_rect(image_rect, Color(0.12, 0.19, 0.10, 0.48))

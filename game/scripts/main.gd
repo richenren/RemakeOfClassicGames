@@ -933,7 +933,7 @@ func _collect_evolution_candidates() -> Array[Dictionary]:
 			"name": str(definition["evolution_name"]),
 			"desc": str(definition["evolution_desc"]),
 			"category": "专属法宝进化",
-			"icon": skill_id
+			"icon": evolution_id
 		})
 	return result
 
@@ -1026,8 +1026,12 @@ func _skill_card(skill_id: String, card_kind: String) -> Dictionary:
 	var card_name := str(definition["name"])
 	var description := str(definition["desc"])
 	var card_id := "acquire_" + skill_id
+	var icon_id := skill_id
 	if card_kind == "skill_level":
 		var current_data: Dictionary = skills[skill_id]
+		var branch := str(current_data.get("branch", ""))
+		if not branch.is_empty():
+			icon_id = "%s_%s" % [skill_id, branch]
 		var current_level := int(current_data.get("level", 1))
 		var element_id := _element_for_skill(skill_id)
 		card_id = "upgrade_" + skill_id
@@ -1043,7 +1047,7 @@ func _skill_card(skill_id: String, card_kind: String) -> Dictionary:
 			description = str(definition["upgrade_desc"])
 			if element_id == primary_element and current_level == 4:
 				description += "；Lv5 后需配合专属法宝才能最终进化"
-	return {"id": card_id, "kind": card_kind, "skill_id": skill_id, "name": card_name, "desc": description, "category": "攻击技能" if card_kind == "skill_acquire" else ("立道突破" if card_name.begins_with("立道突破") else "技能精进"), "icon": skill_id}
+	return {"id": card_id, "kind": card_kind, "skill_id": skill_id, "name": card_name, "desc": description, "category": "攻击技能" if card_kind == "skill_acquire" else ("立道突破" if card_name.begins_with("立道突破") else "技能精进"), "icon": icon_id}
 
 
 func _branch_card(skill_id: String, branch_data: Dictionary) -> Dictionary:
