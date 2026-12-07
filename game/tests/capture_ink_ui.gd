@@ -36,6 +36,8 @@ func _capture() -> void:
 	main.active_skill_cooldown = 3.2
 	main.player.hp = 82
 	main.player.level = 8
+	main.player.xp_to_next = 25
+	main.player.xp = 16
 	main.elapsed_seconds = 444
 	main.kills = 126
 	main.boss_spawned = true
@@ -45,12 +47,17 @@ func _capture() -> void:
 	boss.hp = boss.max_hp*0.38
 	boss.boss_phase = 2
 	main.gameplay_camera.global_position = main.player.global_position
+	# Frozen projectile instance uses the actual game sprite and draw method.
+	var sword = main._spawn_skill_projectile(boss,"copper_coin_sword",17.0)
+	sword.position = main.player.position.lerp(boss.position,0.50)
+	sword.queue_redraw()
 	await _shot("01-hud")
 	var saved: Dictionary = main.skills.duplicate(true)
 	main.skills.erase("water_array")
 	await _shot("06-hud-three-skills")
 	main.skills = saved
 	await _capture_kill_pulse()
+	await _capture_health_pulse()
 	main.kills = 126
 	main.hud.kill_last_count = -1
 	main.hud._advance_kill_feedback(0.0)
@@ -110,3 +117,36 @@ func _capture_kill_pulse() -> void:
 			return
 	main.hud.set_process(true)
 	print("Saved 21 kill feedback viewport frames")
+
+func _capture_health_pulse() -> void:
+	var folder := out_dir.path_join("health-pulse")
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder)) != OK:
+		push_error("Cannot create health feedback capture directory")
+		quit(1)
+		return
+	main.hud.set_process(false)
+	var boss = main.get_boss()
+	var original_hp: float = main.player.hp
+	var original_boss_hp: float = boss.hp
+	main.hud._advance_vital_feedback(0.0)
+	for i in range(24):
+		if i == 2:
+			main.player.hp = 37
+			boss.hp = boss.max_hp * 0.22
+		if i == 14:
+			main.player.hp = 64
+			main.player.xp = 20
+		main.hud.ui_clock += 0.05
+		main.hud._advance_vital_feedback(0.05)
+		main.hud.queue_redraw()
+		await RenderingServer.frame_post_draw
+		var image := root.get_texture().get_image()
+		if image.save_png(folder.path_join("%02d.png"%i)) != OK:
+			push_error("Failed to save health feedback frame")
+			quit(1)
+			return
+	main.player.hp = original_hp
+	boss.hp = original_boss_hp
+	main.player.xp = 16
+	main.hud.set_process(true)
+	print("Saved 24 health feedback viewport frames")

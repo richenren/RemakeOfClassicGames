@@ -51,6 +51,15 @@ var kill_feedback_age := KILL_FEEDBACK_DURATION
 var kill_feedback_delta := 0
 var kill_feedback_milestone := false
 var main_ref
+# Presentation-only tracks; authoritative HP/XP values always come from gameplay.
+var player_health_fx: Dictionary = {}
+var boss_health_fx: Dictionary = {}
+var xp_fx := -1.0
+var xp_level := -1
+var feedback_player_id := -1
+var feedback_boss_id := -1
+var hud_skill_levels: Dictionary = {}
+var hud_skill_flashes: Dictionary = {}
 const MOUSE_TOOLTIP_DELAY := 0.40
 const TOUCH_TOOLTIP_DELAY := 0.52
 var hovered_tooltip_key: String = ""
@@ -77,6 +86,7 @@ func _process(delta: float) -> void:
 		else:
 			state_age += delta
 	_advance_kill_feedback(delta)
+	_advance_vital_feedback(delta)
 	_advance_tooltips(delta)
 	queue_redraw()
 
@@ -100,28 +110,48 @@ func _draw() -> void:
 # The approved 1672x941 reference defines the full ornamental gameplay HUD.
 # Only layout and presentation change: all combat, upgrade and fire effects remain intact.
 
-func _reference_hud_layout(view: Vector2, owned_count: int = -1) -> Dictionary:
+func _reference_hud_layout(view: Vector2, owned_count: int = -1, general_count: int = -1) -> Dictionary:
 	var u := minf(view.x / 1280.0, view.y / 720.0)
 	var edge := 18.0 * u
 	var cap := 4 if main_ref == null else int(main_ref.MAX_AUTO_SKILL_SLOTS)
-	var count := clampi(owned_count if owned_count >= 0 else (cap if main_ref == null else _equipped_skill_ids().size()), 0, cap)
-	var size := 46.0
-	var gap := 6.0
-	var width := count * size + maxi(0, count-1) * gap
-	var slots := Rect2(view.x * 0.5 - width * u * 0.5, view.y - 86 * u, width * u, size * u)
+	# Render all owned skills; the gameplay cap is independent from presentation.
+	var count := maxi(0, owned_count if owned_count >= 0 else (cap if main_ref == null else _equipped_skill_ids().size()))
+	var passive_count := maxi(0, general_count if general_count >= 0 else (0 if main_ref == null else _equipped_general_ids().size()))
+	var size := 44.0
+	var gap := 5.0
+	var passive_size := 27.0
+	var passive_gap := 4.0
+	var skill_width := count * size + maxi(0, count-1) * gap
+	var passive_width := passive_count * passive_size + maxi(0, passive_count-1) * passive_gap
+	var separator := 16.0 if count > 0 and passive_count > 0 else 0.0
+	var width := skill_width + passive_width + separator
+	# Respect joystick and right-side action buttons even on narrow displays.
+	var row_scale := minf(u, (view.x-440.0*u)/maxf(1.0,width))
+	var origin := Vector2(view.x * 0.5 - width * row_scale * 0.5, view.y - 114*u)
+	var slots := Rect2(origin, Vector2(skill_width*row_scale,size*row_scale))
 	var cells: Array[Rect2] = []
 	for i in range(count):
-		cells.append(Rect2(slots.position + Vector2(i * (size+gap), 0) * u, Vector2.ONE * size * u))
+		cells.append(Rect2(origin + Vector2(i*(size+gap),0)*row_scale,Vector2.ONE*size*row_scale))
+	var passive_origin := origin + Vector2(skill_width+separator,size-passive_size)*row_scale
+	var passive_cells: Array[Rect2] = []
+	for i in range(passive_count):
+		passive_cells.append(Rect2(passive_origin+Vector2(i*(passive_size+passive_gap),0)*row_scale,Vector2.ONE*passive_size*row_scale))
+	var health_width := 500.0*u
+	var status := Rect2(view.x*0.5-health_width*0.5,view.y-63*u,health_width,30*u)
 	return {
-		"scale":u, "offset":Vector2.ZERO,
-		"status":Rect2(edge, edge, 252*u, 78*u),
+		"scale":u, "offset":Vector2.ZERO, "row_scale":row_scale,
+		"status":status, "level":Rect2(status.position,Vector2(48,30)*u),
+		"health":Rect2(status.position+Vector2(52,1)*u,Vector2(448,28)*u),
 		"kills":Rect2(view.x-edge-176*u, edge+78*u, 176*u, 108*u),
 		"time":Rect2(view.x*0.5-70*u, edge, 140*u, 36*u),
 		"boss":Rect2(view.x*0.5-245*u, edge+44*u, 490*u, 44*u),
+		"boss_health":Rect2(view.x*0.5-235*u,edge+70*u,470*u,16*u),
 		"objective":Rect2(view.x-edge-244*u, edge, 194*u, 62*u),
 		"pause_center":Vector2(view.x-edge-20*u, edge+20*u),
-		"slots":slots, "slot_cells":cells,
-		"xp":Rect2(view.x*0.5-172*u, view.y-34*u, 344*u, 24*u)
+		"slots":slots, "slot_cells":cells, "general_cells":passive_cells,
+		"skill_row":Rect2(origin,Vector2(width*row_scale,size*row_scale)),
+		"xp":Rect2(0,view.y-5*u,view.x,5*u),
+		"xp_label":Rect2(view.x*0.5-40*u,view.y-25*u,80*u,20*u)
 	}
 
 
@@ -389,14 +419,12 @@ func _draw_reference_hud(view: Vector2) -> void:
 		return
 	var l := _reference_hud_layout(view)
 	var u: float = l["scale"]
-	var r: Rect2 = l["status"]
-	var portrait := Rect2(r.position+Vector2(4,5)*u,Vector2(65,65)*u)
-	draw_texture_rect(PLAYER_PORTRAIT_TEXTURE,portrait,false)
-	draw_rect(portrait,INK_JADE,false,maxf(1,u))
-	_center_text(Rect2(r.position+Vector2(77,3)*u, Vector2(170,23)*u), str(player.character_display_name), maxi(9,roundi(17*u)), INK_BONE)
-	var health := Rect2(r.position+Vector2(78,29)*u, Vector2(166,18)*u)
-	_ink_bar(health,player.hp/maxf(1,player.max_hp),INK_RED,u)
-	_center_text_outline(health,"%d / %d" % [ceili(player.hp),ceili(player.max_hp)],maxi(9,roundi(12*u)),INK_BONE,1)
+	var health: Rect2 = l["health"]
+	var level: Rect2 = l["level"]
+	_draw_blood_rail(health,player.hp/maxf(1,player.max_hp),player_health_fx,u,true)
+	_draw_ornate_game_card(level,Color("#a48b60"),u,false)
+	_center_text_outline(level,"Lv%d"%player.level,maxi(9,roundi(16*u)),INK_BONE,1)
+	_center_text_outline(health,"%d/%d" % [ceili(player.hp),ceili(player.max_hp)],maxi(11,roundi(21*u)),INK_BONE,2)
 	_draw_kill_feedback(l["kills"],u)
 	var time_rect: Rect2 = l["time"]
 	for x in [time_rect.position.x,time_rect.end.x]:
@@ -410,30 +438,50 @@ func _draw_reference_hud(view: Vector2) -> void:
 	var boss = main_ref.get_boss()
 	if boss != null:
 		var b: Rect2 = l["boss"]
-		draw_rect(Rect2(b.position+Vector2(0,20)*u,Vector2(b.size.x,24*u)),Color("#080e0d",0.66))
-		_center_text(Rect2(b.position,Vector2(b.size.x,22*u)), "%s · %s阶段  %d%%" % [goal["boss_name"],"二" if boss.boss_phase==2 else "一",ceili(100*boss.hp/maxf(1,boss.max_hp))],maxi(9,roundi(14*u)),INK_BONE)
-		_ink_bar(Rect2(b.position+Vector2(10,26)*u,Vector2(b.size.x-20*u,10*u)),boss.hp/maxf(1,boss.max_hp),INK_RED,u)
-		var midpoint := b.position+Vector2(b.size.x*0.5,25*u)
-		draw_line(midpoint,midpoint+Vector2(0,12*u),INK_BONE,maxf(1,u))
+		_center_text_outline(Rect2(b.position,Vector2(b.size.x,22*u)), "%s · %s阶段  %d%%" % [goal["boss_name"],"二" if boss.boss_phase==2 else "一",ceili(100*boss.hp/maxf(1,boss.max_hp))],maxi(9,roundi(15*u)),INK_BONE,1)
+		var boss_rail: Rect2 = l["boss_health"]
+		_draw_blood_rail(boss_rail,boss.hp/maxf(1,boss.max_hp),boss_health_fx,u,false)
+		var midpoint := Vector2(boss_rail.get_center().x,boss_rail.position.y)
+		draw_line(midpoint,midpoint+Vector2(0,boss_rail.size.y),Color(INK_BONE,0.58),maxf(0.7,u))
+
 	var pause: Vector2 = l["pause_center"]
 	draw_line(pause+Vector2(-18,-12)*u,pause+Vector2(-18,12)*u,INK_JADE,u,true)
 	for x in [-5,5]:
 		draw_rect(Rect2(pause+Vector2(x-2,-9)*u,Vector2(4,18)*u),INK_BONE)
 	var ids := _equipped_skill_ids()
 	var cells: Array = l["slot_cells"]
+	var row_u: float = l["row_scale"]
 	for i in range(cells.size()):
 		var sid: String = ids[i]
 		var data: Dictionary = main_ref.skills[sid]
-		_draw_compact_skill_cell(cells[i],_shown_skill(sid,data),int(data.get("level",1)),not str(data.get("evolved","")).is_empty(),u)
-	var xp: Rect2 = l["xp"]
-	draw_rect(xp,Color("#091210",0.72))
-	_center_text(Rect2(xp.position,Vector2(61,24)*u),"Lv%d"%player.level,maxi(9,roundi(15*u)),INK_BONE)
-	_ink_bar(Rect2(xp.position+Vector2(64,6)*u,Vector2(210,12)*u),float(player.xp)/maxf(1,player.xp_to_next),INK_JADE,u)
-	_center_text(Rect2(xp.position+Vector2(275,0)*u,Vector2(69,24)*u),"%d/%d"%[player.xp,player.xp_to_next],maxi(8,roundi(11*u)),INK_BONE)
+		_draw_compact_skill_cell(cells[i],_shown_skill(sid,data),int(data.get("level",1)),not str(data.get("evolved","")).is_empty(),row_u,float(hud_skill_flashes.get("skill:"+sid,0.0)))
+		_draw_skill_flash(cells[i], "skill:"+sid, row_u)
+	var general_ids := _equipped_general_ids()
+	var general_cells: Array = l["general_cells"]
+	if not cells.is_empty() and not general_cells.is_empty():
+		var x: float = (cells.back().end.x + general_cells[0].position.x)*0.5
+		draw_line(Vector2(x,cells[0].position.y+5*u),Vector2(x,cells[0].end.y),Color(INK_JADE,0.48),maxf(0.6,u))
+	for i in range(general_cells.size()):
+		var id: String = general_ids[i]
+		var rect: Rect2 = general_cells[i]
+		draw_rect(rect,Color("#101a18",0.90))
+		draw_texture_rect_region(INK_ICONS,rect.grow(-1.5*row_u),_ink_icon_region(id))
+		draw_rect(rect,Color(INK_JADE,0.85),false,maxf(0.65,row_u))
+		_draw_skill_flash(rect, "general:"+id, row_u)
 	_draw_reference_controls(view,u)
+	var xp: Rect2 = l["xp"]
+	var ratio := clampf(float(player.xp)/maxf(1,player.xp_to_next),0.0,1.0)
+	var shown := ratio if xp_fx < 0 else xp_fx
+	draw_rect(xp,Color("#18192d",0.98))
+	if shown > 0:
+		var fill := Rect2(xp.position,Vector2(xp.size.x*shown,xp.size.y))
+		draw_rect(fill,Color("#5954b8"))
+		draw_rect(Rect2(fill.position,Vector2(fill.size.x,fill.size.y*0.40)),Color("#a4a1ff"))
+		draw_line(Vector2(fill.end.x,fill.position.y),fill.end,Color("#d5d0ff"),maxf(1.0,u))
+	_center_text_outline(l["xp_label"],"%d%%"%floori(ratio*100.0),maxi(9,roundi(13*u)),INK_BONE,1)
 
 
-func _draw_compact_skill_cell(rect: Rect2, id: String, level: int, evolved: bool, u: float) -> void:
+func _draw_compact_skill_cell(rect: Rect2, id: String, level: int, evolved: bool, u: float, flash: float = 0.0) -> void:
 	# The HUD is a thumbnail strip, not a second build ledger.
 	draw_rect(rect,Color("#101a18",0.82))
 	var region := _skill_selection_art_region(id)
@@ -447,11 +495,127 @@ func _draw_compact_skill_cell(rect: Rect2, id: String, level: int, evolved: bool
 	draw_rect(rect,Color(accent,0.85),false,maxf(0.65,u))
 	var badge := Rect2(rect.end-Vector2(23,14)*u,Vector2(23,14)*u)
 	draw_rect(badge,Color("#091210",0.86))
-	_center_text_outline(badge,"Lv%d"%level,maxi(8,roundi(10*u)),INK_BONE,1)
+	_center_text_outline(badge,"Lv%d"%level,maxi(8,roundi((10+2*clampf(flash/0.65,0,1))*u)),INK_BONE,1)
 	if evolved:
 		var seal := Rect2(rect.position+Vector2(1,1)*u,Vector2.ONE*14*u)
 		draw_rect(seal,INK_RED)
 		_center_text(seal,"化",maxi(8,roundi(10*u)),INK_BONE)
+
+
+func _track_health(track: Dictionary, ratio: float, delta: float, reset: bool) -> Dictionary:
+	ratio = clampf(ratio,0.0,1.0)
+	if reset or track.is_empty():
+		return {"value":ratio,"display":ratio,"trail":ratio,"hit":0.0,"heal":0.0,"delay":0.0}
+	var old: float = track["value"]
+	if ratio < old-0.00001:
+		track["trail"] = maxf(float(track["trail"]),old)
+		track["value"] = ratio
+		track["display"] = ratio
+		track["delay"] = 0.22
+		track["hit"] = 1.0
+		track["heal"] = 0.0
+	elif ratio > old+0.00001:
+		track["value"] = ratio
+		track["heal"] = 1.0
+		track["hit"] = 0.0
+		track["trail"] = ratio
+		track["delay"] = 0.0
+	track["display"] = move_toward(float(track.get("display",ratio)),ratio,delta*3.0)
+	track["hit"] = move_toward(float(track["hit"]),0.0,delta*3.5)
+	track["heal"] = move_toward(float(track["heal"]),0.0,delta*2.5)
+	track["delay"] = maxf(0.0,float(track["delay"])-delta)
+	if float(track["delay"]) <= 0.0:
+		track["trail"] = move_toward(float(track["trail"]),ratio,delta*0.8)
+	return track
+
+
+func _advance_vital_feedback(delta: float) -> void:
+	if main_ref == null or main_ref.player == null:
+		return
+	var player = main_ref.player
+	var id: int = player.get_instance_id()
+	var reset: bool = id != feedback_player_id or main_ref.state != "playing" or xp_level > int(player.level)
+	feedback_player_id = id
+	player_health_fx = _track_health(player_health_fx,player.hp/maxf(1,player.max_hp),delta,reset)
+	var boss = main_ref.get_boss()
+	if boss == null:
+		boss_health_fx.clear()
+		feedback_boss_id = -1
+	else:
+		var bid: int = boss.get_instance_id()
+		boss_health_fx = _track_health(boss_health_fx,boss.hp/maxf(1,boss.max_hp),delta,reset or bid!=feedback_boss_id)
+		feedback_boss_id = bid
+	var xp := clampf(float(player.xp)/maxf(1,player.xp_to_next),0.0,1.0)
+	if reset or xp_level != int(player.level) or xp_fx < 0 or xp < xp_fx:
+		xp_fx = xp
+	else:
+		xp_fx = move_toward(xp_fx,xp,delta*2.5)
+	xp_level = player.level
+	var levels: Dictionary = {}
+	for sid in _equipped_skill_ids():
+		levels["skill:"+sid] = int(main_ref.skills[sid].get("level",1))
+	for gid in _equipped_general_ids():
+		levels["general:"+gid] = int(main_ref.general_upgrade_levels[gid])
+	if reset or hud_skill_levels.is_empty():
+		hud_skill_flashes.clear()
+	for key in levels:
+		if not reset and hud_skill_levels.has(key) and int(levels[key]) > int(hud_skill_levels[key]):
+			hud_skill_flashes[key] = 0.65
+	for key in hud_skill_flashes.keys():
+		hud_skill_flashes[key] = maxf(0.0,float(hud_skill_flashes[key])-delta)
+		if float(hud_skill_flashes[key]) <= 0 or not levels.has(key):
+			hud_skill_flashes.erase(key)
+	hud_skill_levels = levels
+
+
+func _draw_skill_flash(rect: Rect2, key: String, u: float) -> void:
+	var strength := clampf(float(hud_skill_flashes.get(key,0.0))/0.65,0.0,1.0)
+	if strength > 0:
+		draw_rect(rect.grow(u),Color("#ffdc94",strength),false,maxf(1.0,2*u))
+
+
+func _draw_blood_rail(rect: Rect2, ratio: float, track: Dictionary, u: float, is_player: bool) -> void:
+	# Original aged-bronze frame plus clipped flowing cinnabar filaments.
+	ratio = clampf(ratio,0.0,1.0)
+	var frame := rect.grow(3*u)
+	var bronze := Color("#a78b60")
+	draw_rect(frame,Color("#090807",0.95))
+	draw_rect(frame,bronze,false,maxf(0.8,1.2*u))
+	draw_rect(rect,Color("#160d0e"))
+	for side in [-1.0,1.0]:
+		var tip := Vector2(rect.get_center().x+side*(rect.size.x*0.5+3*u),rect.get_center().y)
+		var diamond := PackedVector2Array([tip+Vector2(0,-6)*u,tip+Vector2(side*7,0)*u,tip+Vector2(0,6)*u,tip-Vector2(side*3,0)*u,tip+Vector2(0,-6)*u])
+		draw_colored_polygon(diamond,Color("#221a13"))
+		draw_polyline(diamond,bronze,maxf(0.8,u),true)
+	var trail := maxf(ratio,clampf(float(track.get("trail",ratio)),0,1))
+	if trail > ratio:
+		draw_rect(Rect2(rect.position+Vector2(rect.size.x*ratio,0),Vector2(rect.size.x*(trail-ratio),rect.size.y)),Color("#d67c6b",0.85))
+	var display := clampf(float(track.get("display",ratio)),0.0,ratio) if is_equal_approx(float(track.get("value",ratio)),ratio) else ratio
+	var width := rect.size.x*display
+	if width <= 0.0:
+		return
+	var pulse := (0.08+0.06*sin(ui_clock*5.0)) if is_player and ratio <= 0.25 and main_ref.state=="playing" else 0.0
+	var hit := float(track.get("hit",0.0))*0.18
+	var tint := Color("#ff6750")
+	for i in range(8):
+		var t := float(i)/7.0
+		var color := Color("#710d16").lerp(Color("#cf312b"),sin(t*PI)*0.85+0.13)
+		color = color.lerp(tint,clampf(pulse+hit,0,1))
+		draw_rect(Rect2(rect.position+Vector2(0,rect.size.y*i/8.0),Vector2(width,rect.size.y/8.0+0.2)),color)
+	# Draw a few low-amplitude animated veins entirely inside the filled area.
+	for i in range(3):
+		var points := PackedVector2Array()
+		var samples := clampi(ceili(width/maxf(1.0,10*u)),2,64)
+		for j in range(samples+1):
+			var x := width*float(j)/samples
+			var y := rect.size.y*(0.28+0.20*i+0.10*sin(x/maxf(u,0.001)*0.055+ui_clock*(0.8+i*0.25)+i*2.2)+0.045*sin(x/maxf(u,0.001)*0.16-ui_clock))
+			points.append(rect.position+Vector2(x,y))
+		draw_polyline(points,Color("#ff694c",0.20+hit),maxf(0.6,u*0.8),true)
+	draw_line(rect.position,rect.position+Vector2(width,0),Color("#f7775b",0.7),maxf(0.65,u),true)
+	draw_line(rect.position+Vector2(width,0),rect.position+Vector2(width,rect.size.y),Color("#ffb18a",0.92),maxf(1.0,1.3*u),true)
+	var heal := float(track.get("heal",0.0))
+	if is_player and heal>0:
+		draw_rect(Rect2(rect.position,Vector2(width,rect.size.y)),Color("#83e5ab",heal*0.18))
 
 
 func _advance_kill_feedback(delta: float) -> void:
@@ -556,6 +720,15 @@ func _equipped_skill_ids() -> Array[String]:
 	return ids
 
 
+func _equipped_general_ids() -> Array[String]:
+	var ids: Array[String] = []
+	if main_ref != null:
+		for id in main_ref.GENERAL_UPGRADE_DEFS:
+			if int(main_ref.general_upgrade_levels.get(id,0)) > 0:
+				ids.append(str(id))
+	return ids
+
+
 
 func reference_tooltip_at(position: Vector2) -> String:
 	if main_ref == null or main_ref.state != "playing":
@@ -565,11 +738,17 @@ func reference_tooltip_at(position: Vector2) -> String:
 		return "heal"
 	if action == "cast":
 		return "active"
-	var cells: Array = _reference_hud_layout(get_viewport_rect().size)["slot_cells"]
+	var layout := _reference_hud_layout(get_viewport_rect().size)
+	var cells: Array = layout["slot_cells"]
 	var ids := _equipped_skill_ids()
 	for i in range(mini(cells.size(),ids.size())):
 		if cells[i].has_point(position):
 			return "skill:"+ids[i]
+	var general_ids := _equipped_general_ids()
+	var general_cells: Array = layout["general_cells"]
+	for i in range(general_cells.size()):
+		if general_cells[i].has_point(position):
+			return "general:"+general_ids[i]
 	return ""
 
 
@@ -625,6 +804,8 @@ func _advance_tooltips(delta: float) -> void:
 
 
 func tooltip_details(key: String) -> Dictionary:
+	if key.begins_with("general:") and key.trim_prefix("general:") in _equipped_general_ids():
+		return _ledger_detail(key)
 	if key == "heal":
 		return {"name":"回春丹", "level":"治疗道具", "detail":"恢复最大生命值的 30%，满血时无法使用。", "stat":"剩余 %d 次 · E 使用" % main_ref.heal_charges}
 	if key == "active":
@@ -674,9 +855,9 @@ func _draw_reference_tooltip(view: Vector2) -> void:
 		return
 	var size := Vector2(302.0, 137.0) * unit
 	var anchor := Vector2.ZERO
-	if key.begins_with("skill:") or key == "basic":
+	if key.begins_with("skill:") or key.begins_with("general:") or key == "basic":
 		var layout := _reference_hud_layout(view)
-		var slots: Rect2 = layout["slots"]
+		var slots: Rect2 = layout["skill_row"]
 		anchor = Vector2(slots.get_center().x - size.x * 0.5, slots.position.y - size.y - 8.0 * unit)
 	else:
 		var touch := _touch_layout(view)
@@ -1560,8 +1741,8 @@ func end_panel_rect(view: Vector2) -> Rect2:
 func _touch_layout(view: Vector2) -> Dictionary:
 	var u: float = _reference_hud_layout(view)["scale"]
 	var joy := Vector2(88*u, view.y-88*u)
-	var heal := Vector2(view.x-164*u, view.y-76*u)
-	var skill := Vector2(view.x-61*u, view.y-76*u)
+	var heal := Vector2(view.x-164*u, view.y-84*u)
+	var skill := Vector2(view.x-61*u, view.y-84*u)
 	return {"scale":u, "offset":Vector2.ZERO, "joystick_center":joy, "joystick_radius":60*u,
 		"joystick_rect":Rect2(joy-Vector2.ONE*64*u, Vector2.ONE*128*u),
 		"joystick_move_radius":49*u, "heal_center":heal, "heal_radius":42*u, "heal_hit_radius":45*u,

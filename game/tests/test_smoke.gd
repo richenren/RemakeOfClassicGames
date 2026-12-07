@@ -598,7 +598,7 @@ func _test_sprite_assets(main: Variant) -> void:
 	_check(sky_paths.size() == 6 and sky_trunk[0].y == sky_end.y - 220.0 and sky_trunk[-1] == sky_end and sky_paths != next_sky, "天雷从高空下击、主干与多级分支自然闪烁且终点固定")
 	_check(terrain_vfx.STRIKE_DURATION <= 0.15 and terrain_vfx.STRIKE_CONTACT_TIME < terrain_vfx.CHAIN_START and terrain_vfx.EVOLVED_STAGGER > terrain_vfx.STRIKE_CONTACT_TIME, "短促落雷先触达，再产生错峰连锁")
 
-	_check(PROJECTILE_SCRIPT.METAL_SWORD_DRAW_SIZE.x < PLAYER_SCRIPT.PLAYER_DRAW_SIZE.x and PROJECTILE_SCRIPT.METAL_SWORD_DRAW_SIZE.y < PLAYER_SCRIPT.PLAYER_DRAW_SIZE.y, "御剑素材保持小于主角的克制战斗比例")
+	_check(PROJECTILE_SCRIPT.METAL_SWORD_DRAW_SIZE.is_equal_approx(Vector2(38.4,70.4)) and PROJECTILE_SCRIPT.PROJECTILE_HIT_RADIUS == 4.0, "御剑仅画面尺寸放大60%，碰撞半径不变")
 	_check(not PLAYER_SCRIPT.cast_uses_paper("metal") and PLAYER_SCRIPT.cast_uses_paper("fire") and PLAYER_SCRIPT.cast_uses_paper("lightning"), "金系改用御剑起手，不绘制纸符；其他元素符箓不变")
 	var water_profile: Dictionary = PROJECTILE_SCRIPT.visual_profile_for_skill("water_array")
 	_check(water_profile["primary"] != fire_profile["primary"] and water_profile["element"] == "water", "水系投射物拥有独立的水球视觉配置")
@@ -940,13 +940,15 @@ func _test_reference_hud_layout() -> void:
 		var bounds := Rect2(Vector2.ZERO,view)
 		for key in ["status","objective","time","slots","xp","boss","kills"]:
 			_check(bounds.encloses(layout[key]),"墨玉HUD %s 在 %s 内"%[key,view])
-		_check(layout["status"].end.x < layout["boss"].position.x and layout["boss"].end.x < layout["objective"].position.x,"顶部信息区不交叠")
+		_check(layout["status"].position.y > layout["boss"].end.y and layout["boss"].end.x < layout["objective"].position.x,"底部生命与顶部Boss及目标不交叠")
 		_check(layout["time"].get_center().x == view.x*0.5,"生存时间常驻居中")
-		_check(layout["slots"].end.y < layout["xp"].position.y,"技能区与经验栏分离")
+		_check(layout["slots"].end.y < layout["health"].position.y and layout["health"].end.y < layout["xp_label"].position.y,"技能在生命上方且经验独立贴底")
+		_check(bounds.encloses(layout["health"]) and layout["health"].size.y >= 27*layout["scale"] and layout["health"].size.x >= 440*layout["scale"],"玩家长血条清晰且不越界")
+		_check(layout["boss_health"].size.y >= 16*layout["scale"]-0.01 and layout["boss"].grow(0.1).encloses(layout["boss_health"]),"Boss血条加粗且保留原位置")
 		_check(layout["slots"].size.y <= 46.1*layout["scale"] and layout["slots"].size.x <= 202.1*layout["scale"],"四个技能缩略图仅占紧凑空间")
 		_check(layout["kills"].position.y > layout["objective"].end.y and layout["kills"].position.x > layout["boss"].end.x and not layout["kills"].intersects(layout["status"]),"右侧击杀计数避开目标、Boss及头像")
-		for count in range(5):
-			var compact: Dictionary = hud._reference_hud_layout(view,count)
+		for count in range(7):
+			var compact: Dictionary = hud._reference_hud_layout(view,count,0)
 			_check(compact["slot_cells"].size()==count,"仅为已习得的%d项自动技能分配区域"%count)
 			_check(is_equal_approx(compact["slots"].get_center().x,view.x*0.5),"实际技能条始终水平居中")
 		var cells: Array = layout["slot_cells"]
@@ -958,7 +960,14 @@ func _test_reference_hud_layout() -> void:
 		var touch: Dictionary = hud._touch_layout(view)
 		_check(not touch.has("secondary_center"),"无预留按钮")
 		_check(touch["skill_center"].distance_to(touch["heal_center"]) > touch["skill_hit_radius"]+touch["heal_hit_radius"],"主动与治疗按钮热区不交叠")
-		_check(layout["xp"].end.x < touch["heal_center"].x-touch["heal_hit_radius"],"经验栏避开操作区")
+		_check(is_equal_approx(layout["xp"].size.x,view.x) and is_equal_approx(layout["xp"].end.y,view.y),"窄蓝紫经验条贴底贯穿全屏")
+		_check(layout["xp"].position.y > touch["skill_center"].y+touch["skill_hit_radius"],"经验条与操作热区垂直分离")
+		var expanded: Dictionary = hud._reference_hud_layout(view,6,4)
+		_check(expanded["slot_cells"].size()==6 and expanded["general_cells"].size()==4,"HUD可扩展六法术四通用图标，无玩法上限改动")
+		_check(expanded["skill_row"].end.x < touch["heal_center"].x-touch["heal_hit_radius"] and expanded["skill_row"].position.x > touch["joystick_rect"].end.x,"满图标预览避让操作区")
+		for cell in expanded["general_cells"]:
+			_check(cell.size.x < expanded["slot_cells"][0].size.x and expanded["skill_row"].grow(0.1).encloses(cell),"通用技能更小，独立区域")
+		_check(expanded["slots"].end.x < expanded["general_cells"][0].position.x,"通用与术法分组")
 		_check(bounds.encloses(touch["joystick_rect"]),"移动摇杆不越界")
 		_check(bounds.encloses(hud._ledger_layout(view)["panel"]) and hud._ledger_layout(view)["panel"].encloses(hud._ledger_layout(view)["button"]),"暂停及结算账册与操作按钮适配")
 	_check(hud.INK_FONT.has_char("镇".unicode_at(0)) and hud.INK_FONT.has_char("魔".unicode_at(0)), "墨玉字体内置中文，不依赖系统字体")
@@ -2108,6 +2117,42 @@ func _test_ink_ui_runtime() -> void:
 	_check(not new_auto,"四技能满槽时不再生成新自动技能候选")
 	main._apply_upgrade({"kind":"skill_acquire","skill_id":"earth_formation"})
 	_check(main.skills.size()==4 and not main.skills.has("earth_formation"),"第五个自动技能不能通过升级逻辑绕过上限")
+	var general_cells: Array = hud._reference_hud_layout(view)["general_cells"]
+	_check(general_cells.size()==1 and hud.reference_tooltip_at(general_cells[0].get_center())=="general:vitality","通用强化仅已习得项显示，说明热区正确")
+	_check(hud.tooltip_details("general:vitality")["level"]=="Lv2","通用强化说明使用真实级别")
+	hud._advance_vital_feedback(0.0)
+	var old_hp: float = main.player.hp
+	main.player.hp = 50.0
+	hud._advance_vital_feedback(0.0)
+	_check(hud.player_health_fx["trail"]>hud.player_health_fx["value"] and hud.player_health_fx["hit"]>0,"真实扣血产生伤害残影")
+	hud._advance_vital_feedback(2.0)
+	_check(is_equal_approx(hud.player_health_fx["trail"],hud.player_health_fx["value"]),"残影自然消失")
+	main.player.hp = old_hp
+	hud._advance_vital_feedback(0.0)
+	_check(hud.player_health_fx["heal"]>0 and hud.player_health_fx["trail"]==hud.player_health_fx["value"],"回血立即同步生命值并反馈")
+	_check(hud.player_health_fx["display"]<hud.player_health_fx["value"],"回血填充呈平滑增长而真实生命即时更新")
+	hud._advance_vital_feedback(0.5)
+	_check(is_equal_approx(hud.player_health_fx["display"],hud.player_health_fx["value"]),"回血动画达到真实值")
+	main.general_upgrade_levels["vitality"] = 3
+	hud._advance_vital_feedback(0.0)
+	_check(float(hud.hud_skill_flashes.get("general:vitality",0)) > 0,"真实技能升级触发图标反馈")
+	main.general_upgrade_levels["vitality"] = 2
+	hud._advance_vital_feedback(1.0)
+	_check(hud.hud_skill_flashes.is_empty(),"技能升级效果自然结束")
+	var track: Dictionary = hud._track_health({},0.8,0.0,true)
+	track = hud._track_health(track,0.35,0.0,false)
+	_check(track["hit"]>0 and track["trail"]==0.8,"Boss共用扣血反馈")
+	track = hud._track_health(track,1.0,0.0,true)
+	_check(track["hit"]==0 and track["trail"]==1.0,"更换Boss重置反馈而非虚构回血")
+	var old_xp: int = main.player.xp
+	main.player.xp = mini(main.player.xp_to_next-1,old_xp+2)
+	hud._advance_vital_feedback(0.0)
+	var target_xp: float = float(main.player.xp)/main.player.xp_to_next
+	_check(hud.xp_fx<=target_xp,"经验动画不超越真实进度")
+	hud._advance_vital_feedback(1.0)
+	_check(is_equal_approx(hud.xp_fx,target_xp),"经验动画自然达到目标")
+	main.player.xp = old_xp
+	hud._advance_vital_feedback(0.0)
 	var saved_skills: Dictionary = main.skills.duplicate(true)
 	main.skills.erase("water_array")
 	_check(hud._reference_hud_layout(view)["slot_cells"].size()==3,"三个已习得技能不绘制第四空槽")
@@ -2116,7 +2161,7 @@ func _test_ink_ui_runtime() -> void:
 		var rect: Rect2 = hud._reference_hud_layout(view)["slot_cells"][i]
 		_check(hud.reference_tooltip_at(rect.get_center())=="skill:"+three_ids[i],"紧凑技能栏点击热区跟随实际图标")
 	main.skills.clear()
-	_check(hud._reference_hud_layout(view)["slot_cells"].is_empty(),"未习得技能时只显示经验栏")
+	_check(hud._reference_hud_layout(view)["slot_cells"].is_empty(),"未习得术法时不显示空槽，保留状态栏及通用技能")
 	main.skills = saved_skills
 	hud.kill_last_count = -1
 	main.kills = 49

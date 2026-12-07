@@ -2,7 +2,7 @@ extends Node2D
 
 # Gold-school weapon art is an independent summoned coin-sword, not a paper talisman.
 const METAL_SWORD_TEXTURE: Texture2D = preload("res://assets/sprites/metal_coin_sword_v2.png")
-const METAL_SWORD_DRAW_SIZE := Vector2(24.0, 44.0)
+const METAL_SWORD_DRAW_SIZE := Vector2(24.0, 44.0) * 1.6
 const FIRE_ORB_TEXTURE: Texture2D = preload("res://assets/sprites/fire_orb_v2.png")
 const WATER_ORB_TEXTURE: Texture2D = preload("res://assets/sprites/water_orb_v2.png")
 
