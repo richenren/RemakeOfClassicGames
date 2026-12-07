@@ -712,23 +712,22 @@ func _draw_player_blood_pill(rect: Rect2, ratio: float, track: Dictionary, u: fl
 	draw_colored_polygon(_hud_capsule(rect),Color("#190f10"))
 	var trail := maxf(ratio,clampf(float(track.get("trail",ratio)),0,1))
 	var residue := _hud_capsule_fill(rect,ratio,trail)
-	if residue.size()>=3:
+	if residue.size()>=3 and not Geometry2D.triangulate_polygon(residue).is_empty():
 		draw_colored_polygon(residue,Color("#d67c6b",0.85))
 	var display := clampf(float(track.get("display",ratio)),0.0,ratio) if is_equal_approx(float(track.get("value",ratio)),ratio) else ratio
 	var fill := _hud_capsule_fill(rect,0.0,display)
-	if fill.size()<3:
+	if fill.size()<3 or Geometry2D.triangulate_polygon(fill).is_empty():
 		return
 	var pulse := (0.06+0.05*sin(ui_clock*5.0)) if ratio<=0.25 and main_ref.state=="playing" else 0.0
 	var hit := float(track.get("hit",0.0))*0.18
-	# Continuous gradient made of clipped bands; all health layers obey the same rounded mask.
-	for i in range(8):
-		var t := float(i)/7.0
-		var color := Color("#74131c").lerp(Color("#d23932"),sin(t*PI)*0.82+0.15)
-		color = color.lerp(Color("#ff6750"),clampf(pulse+hit,0,1))
-		var band := _hud_clip_axis(fill,1,rect.position.y+rect.size.y*i/8.0,true)
-		band = _hud_clip_axis(band,1,rect.position.y+rect.size.y*(i+1)/8.0+0.12,false)
-		if band.size()>=3:
-			draw_colored_polygon(band,color)
+	# One convex, clipped polygon with per-vertex tint. Avoid micro-sliver bands
+	# in Godot 4.5.1 when the bar has only a few pixels of HP remaining.
+	var colors := PackedColorArray()
+	for point in fill:
+		var t := clampf((point.y-rect.position.y)/rect.size.y,0,1)
+		var color := Color("#d94137").lerp(Color("#81121b"),t)
+		colors.append(color.lerp(Color("#ff6750"),clampf(pulse+hit,0,1)))
+	draw_polygon(fill,colors)
 	var width := rect.size.x*display
 	if width>3*u:
 		for i in range(3):
