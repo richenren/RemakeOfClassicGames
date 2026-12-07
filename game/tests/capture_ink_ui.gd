@@ -101,11 +101,21 @@ func _capture_altar_and_elites() -> void:
 	for enemy in main.enemies:
 		enemy.queue_free()
 	main.enemies.clear()
-	main.elapsed_seconds=130
+	main.elapsed_seconds=114
 	main.player.position=main.manor.ALTAR_SITES[0]
 	main.player.z_index=main.manor.depth(main.player.position.y+30)
 	main.gameplay_camera.position=main.player.position
 	main.gameplay_camera.force_update_scroll()
+	var feedback_folder:=out_dir.path_join("feedback-refine")
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(feedback_folder))!=OK:
+		quit(1)
+		return
+	main.heal_charges=2
+	main.spawn_heal_pickup(main.player.position+Vector2(72,15))
+	main._tick_heal_pickups(0.0)
+	main.altar.tick(0.0)
+	await _shot("feedback-refine/01-countdown-full-potion")
+	main.elapsed_seconds=130
 	main.altar.tick(0.0)
 	await _shot("altar-elites/01-ready")
 	main.altar.start()
@@ -122,9 +132,18 @@ func _capture_altar_and_elites() -> void:
 		main.add_child(mob)
 		main.enemies.append(mob)
 		mob.damaged.connect(main.damage_numbers.record)
-		mob.take_damage(8+i*2)
+		mob.take_damage([0.3,0.4,12.0,0.7,16.0,18.0,20.0,0.6,24.0][i])
 	main.damage_numbers.tick(0.14)
 	await _shot("altar-elites/02-active-combat")
+	await _shot("feedback-refine/02-red-integer-damage")
+	main.player.hp=60.0
+	main.use_heal()
+	main._tick_heal_pickups(0.01)
+	await _shot("feedback-refine/03-potion-available")
+	main.player.position+=Vector2(35,0)
+	main._tick_heal_pickups(0.01)
+	await _shot("feedback-refine/04-potion-collected")
+	main.player.position=main.manor.ALTAR_SITES[0]
 	main.altar.tick(13)
 	await _shot("altar-elites/03-rare-reward")
 	main.player.xp_to_next=10000

@@ -7,6 +7,7 @@ const MERIT := [20, 35]
 const XP := [12, 24]
 const MATERIALS := ["合道残印", "两仪合道符"]
 const FONT: Font = preload("res://assets/sprites/ui_ink/zhenmo_ink_ui.otf")
+const COMBAT_DISPLAY = preload("res://scripts/combat_display.gd")
 var main_ref
 var progress := [0.0, 0.0]
 var completed := [false, false]
@@ -64,8 +65,8 @@ func _complete(i: int) -> void:
 	var cards: Array[Dictionary]=[
 		{"id":"altar_heal_%d"%i,"kind":"altar_reward","reward":"heal","name":"回春灵丹","desc":"获得%d枚回春丹，满库存时留在地面。"% (i+1),"icon":"heal"},
 		{"id":"altar_xp_%d"%i,"kind":"altar_reward","reward":"xp","name":"凝神精华","desc":"额外获得%d点灵气。"% (18+12*i),"icon":"spirit_gain"},
-		{"id":"altar_hp_%d"%i,"kind":"altar_reward","reward":"hp","name":"固元精华","desc":"本局生命上限增加%d，并恢复等量生命。"% (12+8*i),"icon":"vitality"},
-		{"id":"altar_damage_%d"%i,"kind":"altar_reward","reward":"damage","name":"镇邪精华","desc":"本局铜钱普攻伤害增加%d。"% (3+2*i),"icon":"copper_coin_sword"}
+		{"id":"altar_hp_%d"%i,"kind":"altar_reward","reward":"hp","name":"固元精华","desc":"本局生命上限增加%d，并恢复等量生命。"% COMBAT_DISPLAY.amount(12+8*i),"icon":"vitality"},
+		{"id":"altar_damage_%d"%i,"kind":"altar_reward","reward":"damage","name":"镇邪精华","desc":"本局铜钱普攻伤害增加%d。"% COMBAT_DISPLAY.amount(3+2*i),"icon":"copper_coin_sword"}
 	]
 	cards.shuffle()
 	main_ref.level_cards.assign(cards.slice(0,3))
@@ -102,7 +103,7 @@ func status_text() -> String:
 		return "净化完成 · 2/2"
 	var i:=1 if completed[0] else 0
 	if available(i):
-		return "法坛%d · %s"%[i+1,"T 启动" if startable()==i else "前往"+("东" if i==1 else "西")+"侧"]
+		return "法坛%d · %s"%[i+1,"可开启" if startable()==i else "前往"+("东" if i==1 else "西")+"侧"]
 	return "法坛%d · %s"%[i+1, "%02d:%02d"%[ceili(maxf(0,OPEN_TIMES[i]-main_ref.elapsed_seconds))/60,ceili(maxf(0,OPEN_TIMES[i]-main_ref.elapsed_seconds))%60]]
 
 func _draw() -> void:

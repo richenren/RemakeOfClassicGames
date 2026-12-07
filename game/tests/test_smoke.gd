@@ -70,6 +70,15 @@ func _test_altar_elites_and_damage() -> void:
 	main.merit_save_path=""
 	var altar: Variant=main.altar
 	var p: Variant=main.player
+	_check(main.COMBAT_DISPLAY.amount(100)==1000 and main.COMBAT_DISPLAY.health(0.01)==1 and main.COMBAT_DISPLAY.health(0)==0,"生命与伤害统一十倍显示，存活生命不会显示零")
+	_check(main.damage_numbers.display_label(0.3)=="3" and main.damage_numbers.display_label(0.4)=="4" and main.damage_numbers.display_label(7.25)=="73","小数实际伤害统一转换整数显示")
+	_check(main.damage_numbers.display_label(0.01)=="" and main.damage_numbers.display_label(0)=="" ,"不足半显示单位的伤害不虚报")
+	_check(main.damage_numbers.NORMAL_SIZE==26 and main.damage_numbers.STRONG_SIZE==30 and main.damage_numbers.NORMAL_COLOR.r>0.9 and main.damage_numbers.NORMAL_COLOR.g<0.5,"普通和精英伤害均放大为亮红")
+	_check(main.player.max_hp==100.0 and main.GENERAL_UPGRADE_DEFS["vitality"]["desc"].contains("200"),"生命显示与强化说明十倍换算，不改变模拟数值")
+	for view in [Vector2(1280,720),Vector2(960,540),Vector2(1920,1080),Vector2(720,1280),Vector2(640,360)]:
+		var altar_rect: Rect2=main.hud._altar_rect(view)
+		var time_rect: Rect2=main.hud._reference_hud_layout(view)["time"]
+		_check(not altar_rect.intersects(time_rect) and Rect2(Vector2.ZERO,view).encloses(altar_rect),"净化面板不遮挡计时器且位于屏幕内 "+str(view))
 	_check(not altar.start() and not altar.available(0),"法坛开放前不可启动")
 	main.elapsed_seconds=120
 	_check(main._ordinary_enemy_cap()==52 and is_equal_approx(main._spawn_interval(),0.98),"中期提高尸潮频率与预算")
@@ -184,7 +193,14 @@ func _test_altar_elites_and_damage() -> void:
 	var count: int=main.heal_pickups.size()
 	main._tick_heal_pickups(0.01)
 	_check(main.heal_pickups.size()==count and main.heal_charges==2,"满回春丹库存不拾取")
+	var potion: Variant=main.heal_pickups.back()
+	_check(potion.notice_text()=="回春丹 · 已满" and potion.FLASK!=null,"丹瓶明确区别灵气球，满库存显示原因")
+	potion.update_notice(p.position+Vector2(150,0),true)
+	_check(potion.notice_text().is_empty(),"远处丹瓶不显示提示")
 	main.heal_charges=1
+	potion.position=p.position+Vector2(40,0)
+	potion.update_notice(p.position,false)
+	_check(potion.notice_text()=="回春丹" and potion.PICKUP_RADIUS==48.0,"可拾取丹瓶标签及扩大拾取距离")
 	main._tick_heal_pickups(0.01)
 	_check(main.heal_charges==2 and main.heal_pickups.size()==count-1,"靠近自动拾取且库存封顶")
 	main.queue_free()

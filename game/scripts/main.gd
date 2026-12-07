@@ -21,6 +21,7 @@ const ULTIMATE_SCRIPT = preload("res://scripts/ultimate_system.gd")
 const ALTAR_SCRIPT = preload("res://scripts/altar_challenge.gd")
 const DAMAGE_NUMBERS = preload("res://scripts/damage_numbers.gd")
 const HEAL_PICKUP = preload("res://scripts/heal_pickup.gd")
+const COMBAT_DISPLAY = preload("res://scripts/combat_display.gd")
 const ELITE_TIMES := [90.0,150.0,210.0,270.0,330.0,390.0,450.0,555.0,645.0]
 const HEAL_CAP := 2
 
@@ -108,7 +109,7 @@ const GENERAL_UPGRADE_DEFS := {
 	"swift_step": {"name": "身法", "desc": "移动速度提高 8%", "icon": "swift_step"},
 	"spirit_gain": {"name": "纳气", "desc": "灵气获取效率提高 15%", "icon": "spirit_gain"},
 	"spirit_sense": {"name": "广纳", "desc": "灵气拾取范围提高 25%", "icon": "spirit_sense"},
-	"vitality": {"name": "强身", "desc": "最大生命 +20，并恢复 20 生命", "icon": "vitality"}
+	"vitality": {"name": "强身", "desc": "最大生命 +200，并恢复 200 生命", "icon": "vitality"}
 }
 
 const SKILL_BRANCHES := {
@@ -664,20 +665,21 @@ func spawn_heal_pickup(at: Vector2) -> void:
 	pickup.z_index=manor.depth(safe.y+10)
 	add_child(pickup)
 	heal_pickups.append(pickup)
+	pickup.update_notice(player.position,heal_charges>=HEAL_CAP)
 
 
 func _tick_heal_pickups(delta: float) -> void:
 	for i in range(heal_pickups.size()-1,-1,-1):
 		var pickup=heal_pickups[i]
 		pickup.age+=delta
-		var collected: bool=heal_charges<HEAL_CAP and pickup.position.distance_to(player.position)<27 and manor.clear_path(pickup.position,player.position,1.0)
+		var collected: bool=heal_charges<HEAL_CAP and pickup.position.distance_to(player.position)<=pickup.PICKUP_RADIUS and manor.clear_path(pickup.position,player.position,1.0)
 		if collected or pickup.age>=pickup.LIFE:
 			if collected:
 				heal_charges+=1
 			heal_pickups.remove_at(i)
 			pickup.queue_free()
 		else:
-			pickup.queue_redraw()
+			pickup.update_notice(player.position,heal_charges>=HEAL_CAP)
 
 
 func _auto_attack() -> void:

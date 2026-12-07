@@ -80,6 +80,7 @@ jobs:
           test "$(find "$RUNNER_TEMP/ink-ui/fire-actors" -name '*.png' | wc -l)" -eq 3
           test "$(find "$RUNNER_TEMP/ink-ui/ultimates" -name '*.png' | wc -l)" -eq 20
           test "$(find "$RUNNER_TEMP/ink-ui/altar-elites" -name '*.png' | wc -l)" -eq 6
+          test "$(find "$RUNNER_TEMP/ink-ui/feedback-refine" -name '*.png' | wc -l)" -eq 4
 
       - name: Upload actual UI viewport captures
         if: success()

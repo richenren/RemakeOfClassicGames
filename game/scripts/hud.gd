@@ -32,6 +32,7 @@ const HUD_XP_FOOTER_FRAME: Texture2D = preload("res://assets/sprites/hud_referen
 const HUD_PAUSE_FRAME: Texture2D = preload("res://assets/sprites/hud_reference/pause_button.svg")
 
 const ULTIMATE_VFX = preload("res://scripts/ultimate_vfx.gd")
+const COMBAT_DISPLAY = preload("res://scripts/combat_display.gd")
 const INK_FONT: Font = preload("res://assets/sprites/ui_ink/zhenmo_ink_ui.otf")
 const ARTIFACT_CULTIVATION_ICON_ATLAS: Texture2D = preload("res://assets/sprites/ui_ink/artifact_cultivation_icons.webp")
 const ARTIFACT_CULTIVATION_ICON_IDS := [
@@ -207,7 +208,7 @@ func reference_action_at(screen_position: Vector2) -> String:
 
 func _altar_rect(view: Vector2) -> Rect2:
 	var u:=minf(view.x/1280.0,view.y/720.0)
-	return Rect2(Vector2(18,18)*u,Vector2(236,70)*u)
+	return Rect2(Vector2(18,18)*u,Vector2(236,80)*u)
 
 func _draw_altar_status(view: Vector2) -> void:
 	if main_ref.altar==null:
@@ -217,26 +218,43 @@ func _draw_altar_status(view: Vector2) -> void:
 	var r:=_altar_rect(view)
 	var ready: bool=altar.startable()>=0
 	var active: int=altar.active
-	_card_plate(r,8*u,Color("#14251f",0.86),Color("#c9a96c",0.86 if ready else 0.45),u)
-	_text(r.position+Vector2(10,19)*u,"精华法坛  %d/2"%(int(altar.completed[0])+int(altar.completed[1])),maxi(9,roundi(15*u)),Color("#d7b979"))
-	_text(r.position+Vector2(10,39)*u,altar.status_text(),maxi(8,roundi(13*u)),INK_BONE)
+	var count:=int(altar.completed[0])+int(altar.completed[1])
+	var accent:=Color("#d8bc78") if ready else (Color("#94cbaa") if active>=0 or count==2 else Color("#9b8660"))
+	var base:=r.position
+	# One restrained ink-jade plate, engraved header and a small talisman seal.
+	_card_plate(Rect2(base+Vector2(0,3)*u,r.size),8*u,Color("#080d0c",0.58),Color("#161f19",0.0),u)
+	_card_plate(r,8*u,Color("#101d19",0.94),Color(accent,0.82),u)
+	_card_gradient(Rect2(base+Vector2(8,5)*u,Vector2(220,28)*u),Color("#63856b",0.17),Color("#63856b",0.0))
+	var emblem:=Rect2(base+Vector2(9,8)*u,Vector2(30,30)*u)
+	_card_plate(emblem,5*u,Color("#263b2e"),Color(accent,0.9),u)
+	_center_text_outline(emblem,"净",maxi(10,roundi(19*u)),Color("#f0dba7"),1)
+	_text(base+Vector2(47,29)*u,"净化法坛",maxi(11,roundi(20*u)),Color("#f0dbad"))
+	var count_rect:=Rect2(base+Vector2(186,11)*u,Vector2(38,21)*u)
+	_card_plate(count_rect,4*u,Color("#172820"),Color(accent,0.70),u)
+	_center_text(count_rect,"%d/2"%count,maxi(9,roundi(14*u)),Color("#eddcb4"))
+	draw_line(base+Vector2(10,41)*u,base+Vector2(226,41)*u,Color(accent,0.43),maxf(0.6,u),true)
+	for j in range(2):
+		var c:=base+Vector2(210+j*10,38)*u
+		var fill:=Color("#8acbab") if altar.completed[j] else Color("#4b5040")
+		draw_colored_polygon(PackedVector2Array([c+Vector2(0,-3)*u,c+Vector2(3,0)*u,c+Vector2(0,3)*u,c+Vector2(-3,0)*u]),fill)
+	_text(base+Vector2(12,57)*u,altar.status_text(),maxi(9,roundi(15*u)),INK_BONE)
 	if active>=0:
-		var rail:=Rect2(r.position+Vector2(10,50)*u,Vector2(216,7)*u)
-		_bar(rail,float(altar.progress[active])/float(altar.DURATIONS[active]),INK_JADE)
+		var rail:=Rect2(base+Vector2(12,66)*u,Vector2(212,6)*u)
+		_bar(rail,float(altar.progress[active])/float(altar.DURATIONS[active]),Color("#90d6b1"),true)
 	elif ready:
-		_center_text(Rect2(r.position+Vector2(6,45)*u,Vector2(224,20)*u),"按 T 或点击启动",maxi(8,roundi(12*u)),Color("#e9d08c"))
-	elif not altar.completed[1]:
+		_center_text(Rect2(base+Vector2(8,62)*u,Vector2(220,15)*u),"按 T / 点击启动",maxi(8,roundi(12*u)),Color("#f6d99a"))
+	elif count<2:
 		var i:=1 if altar.completed[0] else 0
 		if altar.available(i):
 			var dir: Vector2=(main_ref.manor.ALTAR_SITES[i]-main_ref.player.position).normalized()
-			var at:=r.position+Vector2(214,32)*u
+			var at:=base+Vector2(215,55)*u
 			var side:=dir.orthogonal()
 			draw_colored_polygon(PackedVector2Array([at+dir*8*u,at-dir*5*u+side*5*u,at-dir*5*u-side*5*u]),Color("#e6c77e"))
-			_text(r.position+Vector2(10,58)*u,"距离 %d"% roundi(main_ref.player.position.distance_to(main_ref.manor.ALTAR_SITES[i])),maxi(8,roundi(11*u)),INK_JADE)
+			_text(base+Vector2(12,73)*u,"距离 %d"% roundi(main_ref.player.position.distance_to(main_ref.manor.ALTAR_SITES[i])),maxi(8,roundi(12*u)),INK_JADE)
 		else:
-			_text(r.position+Vector2(10,58)*u,"守护净化 · 获取稀有材料",maxi(8,roundi(10*u)),MUTED_COLOR)
+			_text(base+Vector2(12,73)*u,"守护净化 · 获取稀有材料",maxi(8,roundi(12*u)),Color("#b4c1a7"))
 	else:
-		_text(r.position+Vector2(10,58)*u,"合道材料已取得",maxi(8,roundi(11*u)),INK_JADE)
+		_text(base+Vector2(12,73)*u,"合道材料已取得",maxi(8,roundi(12*u)),Color("#a6d6b6"))
 
 
 func _reference_panel(rect: Rect2, accent: Color, unit: float) -> void:
@@ -373,7 +391,7 @@ func _draw_player_card(player, rect: Rect2, unit: float) -> void:
 	_center_text_outline(name_rect, name_text, name_size, Color("#ffe4a0"), 1)
 	var hp_rect := Rect2(rect.position + Vector2(197.0, 145.0) * unit, Vector2(264.0, 32.0) * unit)
 	_draw_health_pill(hp_rect, player.hp / maxf(1.0, player.max_hp), Color("#d34b43"), true)
-	_center_text_outline(hp_rect.grow(1.5 * unit), "%d / %d" % [roundi(player.hp), roundi(player.max_hp)], maxi(12, roundi(20.0 * unit)), Color("#fff4df"), 1)
+	_center_text_outline(hp_rect.grow(1.5 * unit), "%d / %d" % [COMBAT_DISPLAY.health(player.hp), COMBAT_DISPLAY.amount(player.max_hp)], maxi(12, roundi(20.0 * unit)), Color("#fff4df"), 1)
 
 
 func _draw_kill_card(rect: Rect2, unit: float) -> void:
@@ -545,7 +563,7 @@ func _draw_reference_hud(view: Vector2) -> void:
 	var level: Rect2 = l["level"]
 	_draw_blood_rail(health,player.hp/maxf(1,player.max_hp),player_health_fx,u,true)
 	_draw_player_level_seal(level,player.level,u)
-	_center_text_outline(health,"%d/%d" % [ceili(player.hp),ceili(player.max_hp)],maxi(10,roundi(19*u)),Color("#fff5e3"),maxi(1,roundi(1.5*u)))
+	_center_text_outline(health,"%d/%d" % [COMBAT_DISPLAY.health(player.hp),COMBAT_DISPLAY.amount(player.max_hp)],maxi(10,roundi(19*u)),Color("#fff5e3"),maxi(1,roundi(1.5*u)))
 	_draw_kill_feedback(l["kills"],u)
 	_center_text_outline(l["time"], _format_time(main_ref.elapsed_seconds), maxi(12,roundi(25*u)), INK_BONE,2)
 	var goal: Dictionary = objective_data()
@@ -1114,7 +1132,7 @@ func tooltip_details(key: String) -> Dictionary:
 	if key.begins_with("general:") and key.trim_prefix("general:") in _equipped_general_ids():
 		return _ledger_detail(key)
 	if key == "heal":
-		return {"name":"回春丹", "level":"治疗道具", "detail":"恢复最大生命值的 30%，满血时无法使用。", "stat":"剩余 %d 次 · E 使用" % main_ref.heal_charges}
+		return {"name":"回春丹", "level":"治疗道具", "detail":"恢复最大生命值的 30%，满血时无法使用。库存已满时无法拾取。", "stat":"剩余 %d 次 · E 使用" % main_ref.heal_charges}
 	if key == "blink":
 		var cd: float = main_ref.player.blink_cooldown
 		return {"name":"闪身", "level":"通用道术", "detail":"向当前移动方向闪身，短时无敌。", "stat":"%s · Shift 使用" % ("就绪" if cd <= 0.0 else "冷却剩余 %.1f 秒" % cd)}
@@ -1126,7 +1144,7 @@ func tooltip_details(key: String) -> Dictionary:
 		var ready_text := "就绪" if main_ref.active_skill_cooldown <= 0.0 else "冷却剩余 %.1f 秒" % main_ref.active_skill_cooldown
 		return {"name":"镇尸诀", "level":"Lv%d · 主动道术" % lvl, "detail":"对周围邪祟造成伤害和减速，等级越高作用范围越大。", "stat":"%s · Q / Space 使用" % ready_text}
 	if key == "basic":
-		return {"name":"基础符箓", "level":"自动攻击", "detail":"自动攻击附近邪祟，伤害和攻击间隔受角色属性影响。", "stat":"伤害 %d · 间隔 %.2f 秒" % [roundi(main_ref.player.damage), main_ref.player.attack_interval]}
+		return {"name":"基础符箓", "level":"自动攻击", "detail":"自动攻击附近邪祟，伤害和攻击间隔受角色属性影响。", "stat":"伤害 %d · 间隔 %.2f 秒" % [COMBAT_DISPLAY.amount(main_ref.player.damage), main_ref.player.attack_interval]}
 	if key.begins_with("skill:"):
 		var skill_id := key.trim_prefix("skill:")
 		if not main_ref.skills.has(skill_id) or not main_ref.AUTO_SKILL_DEFS.has(skill_id):
@@ -1209,7 +1227,7 @@ func _draw_hud(view: Vector2) -> void:
 	var info_x := status_rect.position.x + portrait_size + 22.0 * scale
 	_text(Vector2(info_x, status_rect.position.y + 22.0 * scale), str(player.character_display_name), maxi(11, roundi(16.0 * scale)), Color("#e7cf98"))
 	_draw_seal(Vector2(status_rect.end.x - 15.0 * scale, status_rect.position.y + 19.0 * scale), "令", Color("#b34a3d"))
-	_text(Vector2(info_x, status_rect.position.y + 43.0 * scale), "生命  %d / %d" % [roundi(player.hp), roundi(player.max_hp)], maxi(10, roundi(13.0 * scale)), TEXT_COLOR)
+	_text(Vector2(info_x, status_rect.position.y + 43.0 * scale), "生命  %d / %d" % [COMBAT_DISPLAY.health(player.hp), COMBAT_DISPLAY.amount(player.max_hp)], maxi(10, roundi(13.0 * scale)), TEXT_COLOR)
 	var hp_bar_width := maxf(50.0, status_rect.end.x - info_x - 12.0 * scale)
 	_bar(Rect2(info_x, status_rect.position.y + 51.0 * scale, hp_bar_width, 7.0 * scale), player.hp / maxf(1.0, player.max_hp), Color("#c54e42"), true)
 	_text(Vector2(info_x, status_rect.position.y + 76.0 * scale), "等级 %d   ·   击杀 %d" % [player.level, main_ref.kills], maxi(9, roundi(12.0 * scale)), MUTED_COLOR)
@@ -1226,7 +1244,7 @@ func _draw_hud(view: Vector2) -> void:
 	var skill_panel: Rect2 = layout["skill"]
 	_draw_ornate_panel(skill_panel, Color("#c6a566"))
 	_text(skill_panel.position + Vector2(12.0 * scale, 19.0 * scale), "基础符箓", maxi(10, roundi(15.0 * scale)), TEXT_COLOR)
-	_text(skill_panel.position + Vector2(12.0 * scale, 39.0 * scale), "伤害  %d" % roundi(player.damage), maxi(9, roundi(12.5 * scale)), MUTED_COLOR)
+	_text(skill_panel.position + Vector2(12.0 * scale, 39.0 * scale), "伤害  %d" % COMBAT_DISPLAY.amount(player.damage), maxi(9, roundi(12.5 * scale)), MUTED_COLOR)
 	_text(skill_panel.position + Vector2(12.0 * scale, 57.0 * scale), "攻击间隔  %.2fs" % player.attack_interval, maxi(9, roundi(12.5 * scale)), MUTED_COLOR)
 	var skill_ready: bool = main_ref.active_skill_cooldown <= 0.0
 	var skill_color := Color("#e8c86c") if skill_ready else Color("#9e8b6a")
@@ -1275,7 +1293,7 @@ func _draw_compact_hud(view: Vector2, layout: Dictionary) -> void:
 	draw_texture_rect(PLAYER_PORTRAIT_TEXTURE, Rect2(portrait_center - Vector2.ONE * portrait_size * 0.5, Vector2.ONE * portrait_size), false)
 	var info_x := status_rect.position.x + (42.0 if ultra_compact else 47.0)
 	_text(Vector2(info_x, status_rect.position.y + (14.0 if ultra_compact else 17.0)), "镇邪录", 10 if ultra_compact else 11, Color("#e7cf98"))
-	_text(Vector2(info_x, status_rect.position.y + (26.0 if ultra_compact else 31.0)), "生命 %d/%d" % [roundi(player.hp), roundi(player.max_hp)], 8 if ultra_compact else 9, TEXT_COLOR)
+	_text(Vector2(info_x, status_rect.position.y + (26.0 if ultra_compact else 31.0)), "生命 %d/%d" % [COMBAT_DISPLAY.health(player.hp), COMBAT_DISPLAY.amount(player.max_hp)], 8 if ultra_compact else 9, TEXT_COLOR)
 	var hp_width := maxf(28.0, status_rect.end.x - info_x - 8.0)
 	_bar(Rect2(info_x, status_rect.position.y + (30.0 if ultra_compact else 36.0), hp_width, 3.5 if ultra_compact else 4.0), player.hp / maxf(1.0, player.max_hp), Color("#c54e42"), true)
 	_text(Vector2(info_x, status_rect.position.y + (43.0 if ultra_compact else 53.0)), "Lv%d · 击杀%d" % [player.level, main_ref.kills], 8 if ultra_compact else 9, MUTED_COLOR)
@@ -1294,7 +1312,7 @@ func _draw_compact_hud(view: Vector2, layout: Dictionary) -> void:
 	_text(Vector2(skill_rect.position.x + 8.0, skill_rect.position.y + (26.0 if ultra_compact else 31.0)), "就绪" if skill_ready else "冷却 %ds" % ceili(main_ref.active_skill_cooldown), 8 if ultra_compact else 9, TEXT_COLOR)
 	var skill_ratio := 1.0 if skill_ready else 1.0 - clampf(main_ref.active_skill_cooldown / maxf(0.1, main_ref.active_skill_base_cooldown), 0.0, 1.0)
 	_bar(Rect2(skill_rect.position.x + 8.0, skill_rect.position.y + (31.0 if ultra_compact else 36.0), skill_rect.size.x - 16.0, 2.5 if ultra_compact else 4.0), skill_ratio, Color("#d1a84e"))
-	_text(Vector2(skill_rect.position.x + 8.0, skill_rect.position.y + (43.0 if ultra_compact else 52.0)), "治疗 %d/2 · 伤害%d" % [main_ref.heal_charges, roundi(player.damage)], 8 if ultra_compact else 9, MUTED_COLOR)
+	_text(Vector2(skill_rect.position.x + 8.0, skill_rect.position.y + (43.0 if ultra_compact else 52.0)), "治疗 %d/2 · 伤害%d" % [main_ref.heal_charges, COMBAT_DISPLAY.amount(player.damage)], 8 if ultra_compact else 9, MUTED_COLOR)
 
 	if main_ref.state != "game_over" and main_ref.state != "victory":
 		_draw_ornate_panel(objective_rect, Color("#c9a65b") if main_ref.boss_spawned else Color("#8fba9b"))
