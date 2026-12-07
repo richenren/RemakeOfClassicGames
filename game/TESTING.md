@@ -471,3 +471,4 @@ GitHub Actions 工作流：`.github/workflows/godot-prototype-tests.yml`
 
 ### 主兼修法器说明消歧
 - Godot 4.7.2 本地2077项通过、0失败（新增41项）；六主修标签及30种已习得兼修法器组合的描述、旧非法获取/升级/刷新回归保持。CI新增 `artifact-eligibility/` 复现实机四术法金主修、水兼修的卡片真实视口。法坛视觉仅提案，未改实现。[46号记录](../docs/46-主兼修法器提示与净化法坛视觉提案.md)。
+- Godot 4.5.1 [CI 47794189481](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47794189481) 全部通过；复核实际卡片文字和标签完整。见[真实视口](../docs/previews/artifact-eligibility-render.jpg)。
