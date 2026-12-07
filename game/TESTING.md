@@ -462,3 +462,4 @@ GitHub Actions 工作流：`.github/workflows/godot-prototype-tests.yml`
 ### 阶段精华法坛、尸潮、精英、尸王防御与伤害显示
 - Godot 4.7.2 本地2023项通过、0失败；新增50项，更新2项已明确改变的尸潮预算断言。覆盖启动、衰减/重试、暂停、完成/死亡/尸王结算边界、稀有奖励幂等、材料、精英配额/词条/掉落、Boss防御含灼烧、伤害实际值/合并/过量截断及库存。
 - CI新增 `altar-elites/` 六张真实视口，保留所有历史截图。见 [44号实施记录](../docs/44-阶段精华法坛精英尸潮与伤害反馈.md)。
+- Godot 4.5.1 [CI 47787073037](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47787073037) 全部通过；实际6张新视口人工复核，普通怪不显示血条、精英和尸王血条、实际伤害浮字、净化环及奖励正常。无图形逻辑压力抽样78只敌人平均3.534ms、峰值9.086ms，飘字池上限96；不等于移动端整局帧率。[阶段挑战真实视口](../docs/previews/altar-challenge-runtime.jpg)。
