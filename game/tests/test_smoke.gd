@@ -169,22 +169,29 @@ func _test_area_depth_runtime() -> void:
 	var layers: Variant=main.area_depth_vfx_layer
 	main._spawn_fire_zone(open,5,true)
 	layers.sync()
-	_check(layers.used==16 and layers.slots[0].material==map.elevated_mask_material,"进阶火海原画及金色火浪各8条深度切片")
-	_check(layers.slots[0].z_index<layers.slots[14].z_index,"火焰切片按地面深度从后至前排序")
-	_check(layers.slots[0].region_rect.size.y==32 and layers.slots[0].region_rect.end.y==layers.slots[2].region_rect.position.y,"火焰切片源区域连续不缺失")
-	var fire_aligned := true
-	for i in range(8):
-		var base: Sprite2D=layers.slots[i*2]
-		var flow: Sprite2D=layers.slots[i*2+1]
-		fire_aligned=fire_aligned and base.z_index==flow.z_index and flow.position.y>=base.position.y-0.02 and flow.position.y+flow.region_rect.size.y*flow.scale.y<=base.position.y+base.region_rect.size.y*base.scale.y+0.02
-		if i>0:
-			var previous: Sprite2D=layers.slots[i*2-1]
-			fire_aligned=fire_aligned and absf(previous.position.y+previous.region_rect.size.y*previous.scale.y-flow.position.y)<0.02
-	_check(fire_aligned,"进阶火浪与基底共用世界深度条带，无错位覆盖和缝隙")
+	_check(layers.used==2 and layers.slots[0].material==map.ground_mask_material and layers.slots[1].material==map.ground_mask_material,"进阶火海和金色火浪使用真实地表遮罩")
+	var base: Sprite2D=layers.slots[0]
+	var flow: Sprite2D=layers.slots[1]
+	_check(base.z_index==flow.z_index and base.z_index<map.depth(0),"完整火海和金色火浪始终位于所有演员和建筑深度以下")
+	_check(base.region_rect.size==Vector2(256,256) and flow.region_rect.size==Vector2(256,256),"火海两层保持完整图集帧，无横向切片缺失")
+	var fire: Dictionary=main.fire_zones[0]
+	var base_rect:=Rect2(base.position,base.region_rect.size*base.scale)
+	var flow_rect:=Rect2(flow.position,flow.region_rect.size*flow.scale)
+	_check(base_rect.has_point(open) and base_rect.encloses(flow_rect) and base_rect.get_center().is_equal_approx(flow_rect.get_center()) and is_equal_approx(base_rect.size.x,float(fire["radius"])*2.44),"进阶火浪与基底尺寸、中心和绘制顺序一致")
+	_check(base.get_index()<flow.get_index() and base.flip_h==flow.flip_h,"金色火浪在同一地表层绘于基底之上并共享方向")
+	var all_below := true
+	for y in [30.0,open.y-100.0,open.y,open.y+100.0,1570.0]:
+		all_below=all_below and base.z_index<map.depth(y+30) and flow.z_index<map.depth(y+30)+1
+	for prop in map.sprites:
+		all_below=all_below and base.z_index<prop.z_index and flow.z_index<prop.z_index
+	_check(all_below,"玩家、普通怪、跳尸、尸王及实体建筑在任意脚底深度均不受地表火海遮挡")
 	_check(int(map.prop_material.get_shader_parameter("field_count"))>=1,"屋檐局部淡化仅跟随有效技能区域")
 	var slots_count: int=layers.slots.size()
 	layers.sync()
 	_check(layers.slots.size()==slots_count,"持续特效复用精灵而非每帧新建")
+	main._spawn_fire_zone(open+Vector2(20,0),1,false)
+	layers.sync()
+	_check(layers.used==3 and layers.slots[2].z_index==base.z_index and layers.slots[2].material==map.ground_mask_material,"普通和进阶重叠火海均保持地面层，不抬高遮挡演员")
 	main.fire_zones.clear()
 	main.skill_effects.clear()
 	main._spawn_skill_effect("earth_spike",open,100,0.5)

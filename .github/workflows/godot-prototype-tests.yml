@@ -77,6 +77,7 @@ jobs:
           test "$(find "$RUNNER_TEMP/ink-ui/boss-warning" -name '*.jpg' | wc -l)" -eq 26
           test "$(find "$RUNNER_TEMP/ink-ui/blink" -name '*.jpg' | wc -l)" -eq 14
           test "$(find "$RUNNER_TEMP/ink-ui/supplement-depth" -name '*.png' | wc -l)" -eq 9
+          test "$(find "$RUNNER_TEMP/ink-ui/fire-actors" -name '*.png' | wc -l)" -eq 3
 
       - name: Upload actual UI viewport captures
         if: success()

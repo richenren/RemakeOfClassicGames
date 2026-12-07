@@ -1,6 +1,7 @@
 extends SceneTree
 # Deterministic graphic-runtime fixture, not a live gameplay run.
 const SCENE = preload("res://scenes/main.tscn")
+const ENEMY = preload("res://scripts/enemy.gd")
 var out_dir := ""
 var main: Variant
 
@@ -62,6 +63,7 @@ func _capture() -> void:
 	await _capture_refinements()
 	await _capture_lingfu_cards()
 	await _capture_supplement_and_depth()
+	await _capture_fire_actor_visibility()
 	await _capture_kill_pulse()
 	await _capture_health_pulse()
 	main.kills = 126
@@ -443,6 +445,73 @@ func _capture_supplement_and_depth() -> void:
 		main.enemies.append(boss)
 		boss.show()
 	print("Saved 9 supplement and depth viewport captures")
+
+
+func _capture_fire_actor_visibility() -> void:
+	# Actual viewport: compare the same actors with no fire, basic fire, and
+	# evolved/overlapping fire. Their poses and positions stay unchanged.
+	var folder := out_dir.path_join("fire-actors")
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder))!=OK:
+		quit(1)
+		return
+	var saved_pos: Vector2=main.player.position
+	var saved_camera: Vector2=main.gameplay_camera.position
+	var saved_fields: Array[Dictionary]=main.fire_zones.duplicate(true)
+	var saved_effects: Array[Dictionary]=main.skill_effects.duplicate(true)
+	var saved_wood: Array[Dictionary]=main.wood_vines.duplicate(true)
+	var saved_enemies: Array=main.enemies.duplicate()
+	for enemy in saved_enemies:
+		enemy.hide()
+	var center := Vector2(1200,800)
+	main.player.position=center+Vector2(75,30)
+	main.player.z_index=main.manor.depth(main.player.position.y+30)
+	main.player.queue_redraw()
+	main.gameplay_camera.position=center
+	main.gameplay_camera.force_update_scroll()
+	main.fire_zones.clear()
+	main.skill_effects.clear()
+	main.wood_vines.clear()
+	main._queue_element_vfx_redraw()
+	main._queue_wood_redraw()
+	var actors: Array[Node2D]=[]
+	for i in range(4):
+		var actor: Node2D=ENEMY.new()
+		actor.setup(["walker","armored","jumper","boss"][i])
+		actor.position=center+[Vector2(-52,-47),Vector2(-55,36),Vector2(6,3),Vector2(55,-68)][i]
+		actor.z_as_relative=false
+		actor.z_index=main.manor.depth(actor.position.y+30)+(1 if i==3 else 0)
+		if i==2:
+			actor.hop_height=15.0
+		main.add_child(actor)
+		actors.append(actor)
+	main.area_depth_vfx_layer.sync()
+	await _shot("fire-actors/01-control")
+	main._spawn_fire_zone(center,5,false)
+	main.skill_effects.clear()
+	main.area_depth_vfx_layer.sync()
+	await _shot("fire-actors/02-normal")
+	main.fire_zones.clear()
+	main._spawn_fire_zone(center,5,true)
+	main._spawn_fire_zone(center+Vector2(-40,18),4,false)
+	main.skill_effects.clear()
+	main.area_depth_vfx_layer.sync()
+	await _shot("fire-actors/03-evolved-overlap")
+	for actor in actors:
+		actor.queue_free()
+	for enemy in saved_enemies:
+		enemy.show()
+	main.player.position=saved_pos
+	main.player.z_index=main.manor.depth(saved_pos.y+30)
+	main.player.queue_redraw()
+	main.gameplay_camera.position=saved_camera
+	main.gameplay_camera.force_update_scroll()
+	main.fire_zones=saved_fields
+	main.skill_effects=saved_effects
+	main.wood_vines=saved_wood
+	main._queue_element_vfx_redraw()
+	main._queue_wood_redraw()
+	main.area_depth_vfx_layer.sync()
+	print("Saved 3 actual ground-fire actor visibility viewport captures")
 
 
 func _capture_kill_pulse() -> void:

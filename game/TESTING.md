@@ -447,3 +447,8 @@ GitHub Actions 工作流：`.github/workflows/godot-prototype-tests.yml`
 - [实施与回滚基线](../docs/41-补充图标与实体遮挡闪身随机突破.md)。
 
 - Godot 4.5.1 [CI 47774184008](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47774184008)：导入、回归、启动、Mesa真实渲染通过；火海双层断纹实机复核消除。
+
+### 火海地表层与演员可见性修复
+- 本地 Godot 4.7.2：1844 项通过、0 失败；保留地表实体遮罩、池化、木枝前后景与岩刺深度验证。
+- 针对普通/进阶/重叠火海验证完整原画、统一 Z=14 地表层、演员和实体建筑深度均在其上。
+- CI 新增 `fire-actors/` 三张对照实际 viewport 截图。见 [实施与回滚基线](../docs/42-火海地表层与演员可见性修复.md)。
