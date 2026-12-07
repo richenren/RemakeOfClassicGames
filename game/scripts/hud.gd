@@ -1552,7 +1552,7 @@ func _card_tag(card: Dictionary) -> String:
 		"skill_branch": return "关键分支"
 		"branch_required_info": return "分支提示"
 		"element_cultivation": return "元素修炼"
-		"artifact_acquire", "artifact_level": return "被动法器"
+		"artifact_acquire", "artifact_level": return str(card.get("category", "被动法器"))
 		"general_upgrade": return "通用强化"
 		"active_skill_upgrade": return "主动道术"
 		"altar_reward": return "稀有奖励"
@@ -1868,8 +1868,8 @@ func _card_effect_line(card: Dictionary) -> String:
 			if main_ref.primary_element.is_empty():
 				return "被动法器 · 不锁定主修"
 			if main_ref._element_for_artifact(artifact_id) == main_ref.primary_element:
-				return "主修法宝 · 满足进化条件"
-			return "辅助法器 · 不解锁主修进化"
+				return "主修法器 · 进化所需法器"
+			return "兼修法器 · 强化已习得术法"
 		"artifact_level":
 			return "法器效果进一步强化"
 		"active_skill_upgrade":
@@ -2523,7 +2523,7 @@ func _ledger_detail(key: String) -> Dictionary:
 		return {"name":item["name"],"level":"Lv%d"%main_ref.general_upgrade_levels.get(id,0),"detail":item["desc"],"stat":""}
 	if key.begins_with("artifact:"):
 		var item: Dictionary = main_ref.ARTIFACT_DEFS[id]
-		return {"name":item["name"],"level":"Lv%d"%main_ref.artifacts[id].get("level",1),"detail":item["desc"],"stat":""}
+		return {"name":item["name"],"level":"Lv%d"%main_ref.artifacts[id].get("level",1),"detail":main_ref._artifact_description(id),"stat":main_ref._artifact_category(id)}
 	if key.begins_with("element:"):
 		var item: Dictionary = main_ref.ELEMENT_DEFS[id]
 		return {"name":item["cultivation_name"],"level":"Lv%d"%main_ref.element_cultivation_levels[id],"detail":item["cultivation_desc"],"stat":"主修" if main_ref.primary_element==id else ""}

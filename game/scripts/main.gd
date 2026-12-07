@@ -97,12 +97,12 @@ const AUTO_SKILL_DEFS := {
 }
 
 const ARTIFACT_DEFS := {
-	"cold_relic": {"name": "寒魄法器", "desc": "强化水/冰控制；水阵主修 Lv5 时解锁冰魄阵", "icon": "cold_relic"},
-	"thunder_seal": {"name": "天雷法印", "desc": "强化雷系伤害；雷符主修 Lv5 时解锁五雷敕令", "icon": "thunder_seal"},
-	"talisman_scroll": {"name": "符箓秘卷", "desc": "强化火符；火符主修 Lv5 时解锁焚天符阵", "icon": "talisman_scroll"},
-	"sword_manual": {"name": "御剑诀", "desc": "强化金系剑意；铜钱剑主修 Lv5 时解锁金锋剑阵", "icon": "sword_manual"},
-	"formation_manual": {"name": "镇岳真解", "desc": "强化土系地刺；地刺主修 Lv5 时解锁镇岳神印", "icon": "formation_manual"},
-	"body_jade": {"name": "护身玉", "desc": "受到的接触伤害降低 8%；青藤缚邪主修 Lv5 时解锁万藤锁魂", "icon": "body_jade"}
+	"cold_relic": {"name": "寒魄法器", "desc": "每级寒潮阵伤害与减速时长各 +12%", "icon": "cold_relic"},
+	"thunder_seal": {"name": "天雷法印", "desc": "每级雷符伤害 +15%", "icon": "thunder_seal"},
+	"talisman_scroll": {"name": "符箓秘卷", "desc": "每级火符伤害 +12%", "icon": "talisman_scroll"},
+	"sword_manual": {"name": "御剑诀", "desc": "每级铜钱剑伤害 +12%", "icon": "sword_manual"},
+	"formation_manual": {"name": "镇岳真解", "desc": "每级地刺伤害 +12%", "icon": "formation_manual"},
+	"body_jade": {"name": "护身玉", "desc": "每级受到的接触伤害降低 8%", "icon": "body_jade"}
 }
 
 const GENERAL_UPGRADE_DEFS := {
@@ -1290,25 +1290,37 @@ func _branch_card(skill_id: String, branch_data: Dictionary) -> Dictionary:
 	}
 
 
+func _artifact_category(artifact_id: String) -> String:
+	if primary_element.is_empty():
+		return "被动法器"
+	return "主修法器" if _element_for_artifact(artifact_id) == primary_element else "兼修法器"
+
+
+func _artifact_description(artifact_id: String) -> String:
+	var description := str(ARTIFACT_DEFS[artifact_id]["desc"])
+	var artifact_element := _element_for_artifact(artifact_id)
+	# Only the matching primary relic has an evolution function; other relics
+	# are valid passive upgrades, not locked evolution choices.
+	if not primary_element.is_empty() and artifact_element == primary_element:
+		var element: Dictionary = ELEMENT_DEFS[artifact_element]
+		var skill_data: Dictionary = skills.get(str(element["skill_id"]), {})
+		if str(skill_data.get("evolved", "")).is_empty():
+			description += "；主修 Lv5 后可进化为%s" % str(element["evolution_name"])
+	return description
+
+
 func _artifact_card(artifact_id: String, card_kind: String) -> Dictionary:
 	var definition: Dictionary = ARTIFACT_DEFS[artifact_id]
 	var card_name := str(definition["name"])
-	var description := str(definition["desc"])
+	var description := _artifact_description(artifact_id)
 	var card_id := "acquire_" + artifact_id
 	if card_kind == "artifact_level":
 		var current_data: Dictionary = artifacts[artifact_id]
 		card_id = "upgrade_" + artifact_id
 		card_name += " · Lv%d" % (int(current_data.get("level", 1)) + 1)
-		description = "法器效果提升一级"
-	elif card_kind == "artifact_acquire":
-		var artifact_element := _element_for_artifact(artifact_id)
-		if primary_element.is_empty():
-			description = "提供被动效果；不会锁定主修方向。"
-		elif artifact_element == primary_element:
-			description += "；匹配当前主修，可作为最终进化条件"
-		else:
-			description += "；不满足当前主修的最终进化条件"
-	return {"id": card_id, "kind": card_kind, "artifact_id": artifact_id, "name": card_name, "desc": description, "category": "被动法器", "icon": str(definition["icon"])}
+		# Its level only changes the passive effect; no new evolution unlock.
+		description = str(definition["desc"])
+	return {"id": card_id, "kind": card_kind, "artifact_id": artifact_id, "name": card_name, "desc": description, "category": _artifact_category(artifact_id), "icon": str(definition["icon"])}
 
 
 func _general_card(upgrade_id: String) -> Dictionary:

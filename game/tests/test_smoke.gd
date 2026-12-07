@@ -1464,6 +1464,8 @@ func _test_artifact_skill_gate() -> void:
 			main.artifacts.erase(other_relic)
 			main.skills[other_skill]={"level":1,"branch":"","evolved":""}
 			_check(main._can_acquire_artifact(other_relic),"获取%s兼修后开启对应法器" % other)
+			var compatible: Dictionary=main._artifact_card(other_relic,"artifact_acquire")
+			_check(compatible["category"]=="兼修法器" and main.hud._card_tag(compatible)=="兼修法器" and not compatible["desc"].contains("进化") and not compatible["desc"].contains("不满足"),"兼修%s卡显示实际被动增益，不误报进化条件" % other)
 			main._apply_upgrade(main._artifact_card(other_relic,"artifact_acquire"))
 			_check(main._artifact_level(other_relic)==1 and main._can_level_artifact(other_relic),"有对应术法的兼修法器可以正常获取和升级")
 			main.artifacts.clear()
@@ -1478,6 +1480,8 @@ func _test_artifact_skill_gate() -> void:
 			main._reroll_level_cards()
 		_check(valid_choices,"主修%s的正常升级和刷新均不会出现未学习系法器" % element)
 		_check(main._can_acquire_artifact(relic),"主修核心法器仍可获取")
+		var core: Dictionary=main._artifact_card(relic,"artifact_acquire")
+		_check(core["category"]=="主修法器" and main.hud._card_tag(core)=="主修法器" and core["desc"].contains("Lv5") and core["desc"].contains(def["evolution_name"]),"主修%s卡准确显示进化所需条件" % element)
 		main._apply_upgrade(main._artifact_card(relic,"artifact_acquire"))
 		main._apply_upgrade(main._artifact_card(relic,"artifact_level"))
 		_check(main._artifact_level(relic)==2,"主修核心法器可正常升级")

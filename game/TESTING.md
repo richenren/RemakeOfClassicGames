@@ -468,3 +468,6 @@ GitHub Actions 工作流：`.github/workflows/godot-prototype-tests.yml`
 - Godot 4.7.2 本地2036项通过、0失败（新增13项）；伤害/生命统一10倍显示而实际结算保持原值；丹瓶满库存及空位状态、触屏热区、整数伤害和红色字体大小专项检查。
 - CI新增 `feedback-refine/` 4张视口，保留既有全套。见 [45号实施记录](../docs/45-净化法坛面板回春丹与整数伤害反馈.md)。
 - Godot 4.5.1 [CI 47790405570](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47790405570) 全部通过，四张新增实际视口人工核对。[整数伤害与净化面板](../docs/previews/combat-feedback-refined-render.jpg)、[回春丹三状态](../docs/previews/purification-potion-refined-render.jpg)。
+
+### 主兼修法器说明消歧
+- Godot 4.7.2 本地2072项通过、0失败（新增36项）；六主修标签及30种已习得兼修法器组合的描述、旧非法获取/升级/刷新回归保持。CI新增 `artifact-eligibility/` 复现实机四术法金主修、水兼修的卡片真实视口。法坛视觉仅提案，未改实现。[46号记录](../docs/46-主兼修法器提示与净化法坛视觉提案.md)。

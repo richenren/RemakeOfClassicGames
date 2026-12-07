@@ -61,6 +61,7 @@ func _capture() -> void:
 	await _capture_blink()
 	await _capture_manor()
 	await _capture_refinements()
+	await _capture_artifact_eligibility()
 	await _capture_lingfu_cards()
 	await _capture_supplement_and_depth()
 	await _capture_fire_actor_visibility()
@@ -403,6 +404,35 @@ func _capture_refinements() -> void:
 	main.elapsed_seconds=elapsed
 	main.level_cards=saved
 	main.state=old_state
+
+
+func _capture_artifact_eligibility() -> void:
+	var folder := out_dir.path_join("artifact-eligibility")
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder)) != OK:
+		push_error("Cannot create artifact eligibility capture folder")
+		quit(1)
+		return
+	var saved_skills: Dictionary = main.skills.duplicate(true)
+	var saved_artifacts: Dictionary = main.artifacts.duplicate(true)
+	var saved_cards: Array[Dictionary] = main.level_cards.duplicate(true)
+	var saved_primary: String = main.primary_element
+	var saved_state: String = main.state
+	main.primary_element = "metal"
+	main.skills = {
+		"fire_talisman":{"level":3,"branch":"flame","evolved":""},
+		"thunder_talisman":{"level":3,"branch":"chain","evolved":""},
+		"copper_coin_sword":{"level":5,"branch":"pierce","evolved":"golden_sword_array"},
+		"water_array":{"level":3,"branch":"cold","evolved":""}
+	}
+	main.artifacts = {"sword_manual":{"level":1}}
+	main.level_cards.assign([main._artifact_card("cold_relic","artifact_acquire"),main._artifact_card("sword_manual","artifact_level"),main._general_card("vitality")])
+	main.state = "level_up"
+	await _shot("artifact-eligibility/01-owned-secondary")
+	main.skills = saved_skills
+	main.artifacts = saved_artifacts
+	main.level_cards = saved_cards
+	main.primary_element = saved_primary
+	main.state = saved_state
 
 
 func _capture_manor() -> void:
