@@ -16,3 +16,5 @@
 - 本地 Godot 4.7.2：导入、主场景启动、1778 项回归通过、0失败。较1569新增209项。
 - 新增六系逐一组合、未拥有术法时获取/升级拒绝、兼修获取、刷新合法性、核心法器保底与升级；右侧棺材八个可见轮廓样本、普通移动与闪身扫掠、任务点通行；六种分辨率的面板/刷新按钮和HUD避让、倒计时颜色。
 - CI 新增升级界面（Boss现身前）、末段血色倒计时和东侧斜棺碰撞接触的真实视口截图。
+
+- [Godot 4.5.1 CI 47768160547](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47768160547)：导入、1778项回归（0失败）、启动、Mesa 真实图形渲染与 Artifact 上传均成功。已从产物提取并目视检查：[升级卡和血色倒计时](previews/refined-choice-countdown.jpg)、[最后30秒](previews/refined-final-countdown.jpg)、[棺材接触位置](previews/refined-coffin-contact.jpg)；均为确定性测试场景的引擎实际视口，不是完整实战录像。
