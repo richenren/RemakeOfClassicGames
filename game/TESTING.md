@@ -401,3 +401,7 @@ GitHub Actions 工作流：`.github/workflows/godot-prototype-tests.yml`
 - 图形截图 fixture：`res://tests/capture_ink_ui.gd`，在具备显示服务的环境中捕获实际 viewport；本地无显示服务，Godot 4.5.1 CI 与图形捕获须以实际结果为准。
 - 详细记录：[墨玉朱砂 B+ 界面重构](../docs/31-墨玉朱砂Bplus界面重构.md)。
 - 首轮 Godot 4.5.1 [CI](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47735837055) 通过 1160 项，五页 capture 成功；实际截图发现 CI 图形机不含中文系统字体，因而增加随项目分发的 OFL 宋体子集与中文字形断言，第二轮本地 1161 项通过、0 失败。
+
+## 2026-12-07：实机反馈 HUD 精简
+- 本地 Godot 4.7.2 smoke 1248 项通过、0 项失败。检查 0~4 项自动技能、真实四技能上限、缩略图尺寸、右侧击杀信息避让、普通/连续/50 倍数击杀反馈与暂停、重开清理。
+- Godot 4.5.1 CI 新增实际三项技能 HUD 截图及右侧击杀反馈 21 帧 viewport 捕获；不修改战斗数值与玩法。

@@ -46,6 +46,14 @@ func _capture() -> void:
 	boss.boss_phase = 2
 	main.gameplay_camera.global_position = main.player.global_position
 	await _shot("01-hud")
+	var saved: Dictionary = main.skills.duplicate(true)
+	main.skills.erase("water_array")
+	await _shot("06-hud-three-skills")
+	main.skills = saved
+	await _capture_kill_pulse()
+	main.kills = 126
+	main.hud.kill_last_count = -1
+	main.hud._advance_kill_feedback(0.0)
 	var cards: Array[Dictionary] = [main._skill_card("earth_formation","skill_acquire"),main._general_card("spirit_gain"),main._active_skill_card()]
 	main.level_cards = cards
 	main.state = "level_up"
@@ -73,3 +81,32 @@ func _shot(name: String) -> void:
 		quit(1)
 		return
 	print("Saved graphic viewport: "+name)
+
+func _capture_kill_pulse() -> void:
+	# Record the actual viewport clipped to the right-side feedback area.
+	# Advance the UI clock deterministically rather than relying on Xvfb frame rate.
+	var folder := out_dir.path_join("kill-pulse")
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder)) != OK:
+		push_error("Cannot create kill pulse capture directory")
+		quit(1)
+		return
+	main.hud.set_process(false)
+	main.hud.kill_last_count = -1
+	main.kills = 49
+	main.hud._advance_kill_feedback(0.0)
+	for i in range(21):
+		if i==2:
+			main.kills=50
+		if i==6:
+			main.kills=53
+		main.hud._advance_kill_feedback(0.045)
+		main.hud.queue_redraw()
+		await RenderingServer.frame_post_draw
+		var image := root.get_texture().get_image()
+		var crop := image.get_region(Rect2i(980,0,300,230))
+		if crop.save_png(folder.path_join("%02d.png"%i)) != OK:
+			push_error("Failed to save kill feedback frame")
+			quit(1)
+			return
+	main.hud.set_process(true)
+	print("Saved 21 kill feedback viewport frames")

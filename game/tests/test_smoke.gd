@@ -943,6 +943,12 @@ func _test_reference_hud_layout() -> void:
 		_check(layout["status"].end.x < layout["boss"].position.x and layout["boss"].end.x < layout["objective"].position.x,"顶部信息区不交叠")
 		_check(layout["time"].get_center().x == view.x*0.5,"生存时间常驻居中")
 		_check(layout["slots"].end.y < layout["xp"].position.y,"技能区与经验栏分离")
+		_check(layout["slots"].size.y <= 46.1*layout["scale"] and layout["slots"].size.x <= 202.1*layout["scale"],"四个技能缩略图仅占紧凑空间")
+		_check(layout["kills"].position.y > layout["objective"].end.y and layout["kills"].position.x > layout["boss"].end.x and not layout["kills"].intersects(layout["status"]),"右侧击杀计数避开目标、Boss及头像")
+		for count in range(5):
+			var compact: Dictionary = hud._reference_hud_layout(view,count)
+			_check(compact["slot_cells"].size()==count,"仅为已习得的%d项自动技能分配区域"%count)
+			_check(is_equal_approx(compact["slots"].get_center().x,view.x*0.5),"实际技能条始终水平居中")
 		var cells: Array = layout["slot_cells"]
 		_check(cells.size()==4,"四个自动技能槽完整")
 		for i in range(4):
@@ -2094,6 +2100,51 @@ func _test_ink_ui_runtime() -> void:
 	for i in range(4):
 		var cell: Rect2 = hud._reference_hud_layout(view)["slot_cells"][i]
 		_check(hud.reference_tooltip_at(cell.get_center())=="skill:"+ids[i],"实际第%d槽数值与说明热区一致"%(i+1))
+	_check(main.MAX_AUTO_SKILL_SLOTS==4,"玩法真实最多四个自动技能")
+	var candidates: Array = main._collect_core_candidates()
+	var new_auto := false
+	for card in candidates:
+		new_auto = new_auto or card.get("kind","")=="skill_acquire"
+	_check(not new_auto,"四技能满槽时不再生成新自动技能候选")
+	main._apply_upgrade({"kind":"skill_acquire","skill_id":"earth_formation"})
+	_check(main.skills.size()==4 and not main.skills.has("earth_formation"),"第五个自动技能不能通过升级逻辑绕过上限")
+	var saved_skills: Dictionary = main.skills.duplicate(true)
+	main.skills.erase("water_array")
+	_check(hud._reference_hud_layout(view)["slot_cells"].size()==3,"三个已习得技能不绘制第四空槽")
+	var three_ids: Array = hud._equipped_skill_ids()
+	for i in range(3):
+		var rect: Rect2 = hud._reference_hud_layout(view)["slot_cells"][i]
+		_check(hud.reference_tooltip_at(rect.get_center())=="skill:"+three_ids[i],"紧凑技能栏点击热区跟随实际图标")
+	main.skills.clear()
+	_check(hud._reference_hud_layout(view)["slot_cells"].is_empty(),"未习得技能时只显示经验栏")
+	main.skills = saved_skills
+	hud.kill_last_count = -1
+	main.kills = 49
+	hud._advance_kill_feedback(0.0)
+	_check(hud.kill_feedback_delta==0 and hud.kill_feedback_age==hud.KILL_FEEDBACK_DURATION,"首次同步击杀数不虚构动效")
+	main.kills = 50
+	hud._advance_kill_feedback(0.0)
+	_check(hud.kill_feedback_delta==1 and hud.kill_feedback_milestone and hud.kill_feedback_age==0.0,"跨越50击杀真实触发里程碑反馈")
+	hud._advance_kill_feedback(0.1)
+	main.kills = 53
+	hud._advance_kill_feedback(0.0)
+	_check(hud.kill_feedback_delta==4 and hud.kill_feedback_milestone,"短时间连续击杀合并增量")
+	hud._advance_kill_feedback(hud.KILL_FEEDBACK_DURATION)
+	_check(hud.kill_feedback_delta==0 and not hud.kill_feedback_milestone,"反馈自然结束，不持续闪烁")
+	main.kills = 54
+	hud._advance_kill_feedback(0.0)
+	_check(hud.kill_feedback_delta==1 and not hud.kill_feedback_milestone,"普通单次击杀不触发里程碑")
+	main.state = "paused"
+	main.kills = 80
+	hud._advance_kill_feedback(0.0)
+	_check(hud.kill_feedback_delta==0 and hud.kill_last_count==80,"暂停及快照增量不触发战斗动效")
+	main.state = "playing"
+	main.kills = 0
+	hud._advance_kill_feedback(0.0)
+	_check(hud.kill_feedback_delta==0 and hud.kill_last_count==0,"重开计数不会错误显示负增量")
+	main.kills = 126
+	hud.kill_last_count = -1
+	hud._advance_kill_feedback(0.0)
 	_check(hud._shown_skill("copper_coin_sword",main.skills["copper_coin_sword"])=="copper_coin_sword_pierce","底栏分支图使用真实ID")
 	_check(hud._shown_skill("water_array",main.skills["water_array"])=="ice_array","底栏终极进化图使用真实ID")
 	_check(hud.tooltip_details("skill:water_array")["name"]=="冰魄阵","进化说明显示实际进化名称")

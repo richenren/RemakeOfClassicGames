@@ -43,6 +43,13 @@ var ui_clock := 0.0
 var state_age := 0.0
 var previous_state := ""
 var summary_selected := ""
+const KILL_FEEDBACK_DURATION := 0.64
+const KILL_BURST_WINDOW := 0.36
+const KILL_MILESTONE_STEP := 50
+var kill_last_count := -1
+var kill_feedback_age := KILL_FEEDBACK_DURATION
+var kill_feedback_delta := 0
+var kill_feedback_milestone := false
 var main_ref
 const MOUSE_TOOLTIP_DELAY := 0.40
 const TOUCH_TOOLTIP_DELAY := 0.52
@@ -69,6 +76,7 @@ func _process(delta: float) -> void:
 			summary_selected = ""
 		else:
 			state_age += delta
+	_advance_kill_feedback(delta)
 	_advance_tooltips(delta)
 	queue_redraw()
 
@@ -92,17 +100,22 @@ func _draw() -> void:
 # The approved 1672x941 reference defines the full ornamental gameplay HUD.
 # Only layout and presentation change: all combat, upgrade and fire effects remain intact.
 
-func _reference_hud_layout(view: Vector2) -> Dictionary:
+func _reference_hud_layout(view: Vector2, owned_count: int = -1) -> Dictionary:
 	var u := minf(view.x / 1280.0, view.y / 720.0)
 	var edge := 18.0 * u
-	var slots := Rect2(view.x * 0.5 - 163 * u, view.y - 120 * u, 326 * u, 80 * u)
+	var cap := 4 if main_ref == null else int(main_ref.MAX_AUTO_SKILL_SLOTS)
+	var count := clampi(owned_count if owned_count >= 0 else (cap if main_ref == null else _equipped_skill_ids().size()), 0, cap)
+	var size := 46.0
+	var gap := 6.0
+	var width := count * size + maxi(0, count-1) * gap
+	var slots := Rect2(view.x * 0.5 - width * u * 0.5, view.y - 86 * u, width * u, size * u)
 	var cells: Array[Rect2] = []
-	for i in range(4):
-		cells.append(Rect2(slots.position + Vector2(i * 83, 0) * u, Vector2(77, 80) * u))
+	for i in range(count):
+		cells.append(Rect2(slots.position + Vector2(i * (size+gap), 0) * u, Vector2.ONE * size * u))
 	return {
 		"scale":u, "offset":Vector2.ZERO,
 		"status":Rect2(edge, edge, 252*u, 78*u),
-		"kills":Rect2(edge+78*u, edge+53*u, 174*u, 25*u),
+		"kills":Rect2(view.x-edge-176*u, edge+78*u, 176*u, 108*u),
 		"time":Rect2(view.x*0.5-70*u, edge, 140*u, 36*u),
 		"boss":Rect2(view.x*0.5-245*u, edge+44*u, 490*u, 44*u),
 		"objective":Rect2(view.x-edge-244*u, edge, 194*u, 62*u),
@@ -384,7 +397,7 @@ func _draw_reference_hud(view: Vector2) -> void:
 	var health := Rect2(r.position+Vector2(78,29)*u, Vector2(166,18)*u)
 	_ink_bar(health,player.hp/maxf(1,player.max_hp),INK_RED,u)
 	_center_text_outline(health,"%d / %d" % [ceili(player.hp),ceili(player.max_hp)],maxi(9,roundi(12*u)),INK_BONE,1)
-	_center_text(l["kills"], "斩邪  "+_format_kill_count(main_ref.kills), maxi(9,roundi(13*u)), INK_BONE)
+	_draw_kill_feedback(l["kills"],u)
 	var time_rect: Rect2 = l["time"]
 	for x in [time_rect.position.x,time_rect.end.x]:
 		draw_line(Vector2(x, time_rect.position.y+8*u),Vector2(x,time_rect.end.y-8*u),INK_RED,2*u,true)
@@ -407,22 +420,90 @@ func _draw_reference_hud(view: Vector2) -> void:
 	for x in [-5,5]:
 		draw_rect(Rect2(pause+Vector2(x-2,-9)*u,Vector2(4,18)*u),INK_BONE)
 	var ids := _equipped_skill_ids()
-	var slots: Rect2 = l["slots"]
-	_center_text_outline(Rect2(slots.position+Vector2(0,-25)*u,Vector2(slots.size.x,21*u)),"自 动 术 法",maxi(9,roundi(15*u)),INK_BONE,1)
-	for i in range(4):
-		var cell: Rect2 = l["slot_cells"][i]
-		if i < ids.size():
-			var sid: String = ids[i]
-			var data: Dictionary = main_ref.skills[sid]
-			_ink_slot(cell,_shown_skill(sid,data),"Lv%d"%data.get("level",1),not str(data.get("evolved","")).is_empty(),u)
-		else:
-			_ink_slot(cell,"","未习",false,u)
+	var cells: Array = l["slot_cells"]
+	for i in range(cells.size()):
+		var sid: String = ids[i]
+		var data: Dictionary = main_ref.skills[sid]
+		_draw_compact_skill_cell(cells[i],_shown_skill(sid,data),int(data.get("level",1)),not str(data.get("evolved","")).is_empty(),u)
 	var xp: Rect2 = l["xp"]
 	draw_rect(xp,Color("#091210",0.72))
 	_center_text(Rect2(xp.position,Vector2(61,24)*u),"Lv%d"%player.level,maxi(9,roundi(15*u)),INK_BONE)
 	_ink_bar(Rect2(xp.position+Vector2(64,6)*u,Vector2(210,12)*u),float(player.xp)/maxf(1,player.xp_to_next),INK_JADE,u)
 	_center_text(Rect2(xp.position+Vector2(275,0)*u,Vector2(69,24)*u),"%d/%d"%[player.xp,player.xp_to_next],maxi(8,roundi(11*u)),INK_BONE)
 	_draw_reference_controls(view,u)
+
+
+func _draw_compact_skill_cell(rect: Rect2, id: String, level: int, evolved: bool, u: float) -> void:
+	# The HUD is a thumbnail strip, not a second build ledger.
+	draw_rect(rect,Color("#101a18",0.82))
+	var region := _skill_selection_art_region(id)
+	var art := rect.grow(-2*u)
+	if region.has_area():
+		region = Rect2(region.get_center()-Vector2.ONE*104,Vector2.ONE*208)
+		draw_texture_rect_region(SKILL_SELECTION_PAINTED_ATLAS,art,region,Color.WHITE,false,true)
+	else:
+		_draw_card_art(art.get_center(),id,INK_JADE,art.size.x*0.45)
+	var accent := INK_RED if evolved else INK_JADE
+	draw_rect(rect,Color(accent,0.85),false,maxf(0.65,u))
+	var badge := Rect2(rect.end-Vector2(23,14)*u,Vector2(23,14)*u)
+	draw_rect(badge,Color("#091210",0.86))
+	_center_text_outline(badge,"Lv%d"%level,maxi(8,roundi(10*u)),INK_BONE,1)
+	if evolved:
+		var seal := Rect2(rect.position+Vector2(1,1)*u,Vector2.ONE*14*u)
+		draw_rect(seal,INK_RED)
+		_center_text(seal,"化",maxi(8,roundi(10*u)),INK_BONE)
+
+
+func _advance_kill_feedback(delta: float) -> void:
+	if main_ref == null:
+		return
+	var count := maxi(0,int(main_ref.kills))
+	# Initial snapshots, paused/overlay states and restarts are not kills.
+	if kill_last_count < 0 or main_ref.state != "playing" or count < kill_last_count:
+		kill_last_count = count
+		kill_feedback_age = KILL_FEEDBACK_DURATION
+		kill_feedback_delta = 0
+		kill_feedback_milestone = false
+		return
+	if count > kill_last_count:
+		var chained := kill_feedback_age < KILL_BURST_WINDOW
+		kill_feedback_delta = (kill_feedback_delta if chained else 0) + count - kill_last_count
+		kill_feedback_milestone = (kill_feedback_milestone and chained) or floori(float(count)/KILL_MILESTONE_STEP) > floori(float(kill_last_count)/KILL_MILESTONE_STEP)
+		kill_last_count = count
+		kill_feedback_age = 0.0
+	else:
+		kill_feedback_age = minf(KILL_FEEDBACK_DURATION,kill_feedback_age+maxf(0.0,delta))
+		if kill_feedback_age >= KILL_FEEDBACK_DURATION:
+			kill_feedback_delta = 0
+			kill_feedback_milestone = false
+
+
+func _draw_kill_feedback(rect: Rect2, u: float) -> void:
+	var playing: bool = main_ref.state == "playing"
+	var t := clampf(kill_feedback_age/KILL_FEEDBACK_DURATION,0.0,1.0) if playing else 1.0
+	var pulse := sin(PI*minf(1.0,t*2.4)) if t < 1.0 else 0.0
+	var fade := 1.0-t
+	var center := rect.get_center()
+	var label := Rect2(rect.position+Vector2(0,2)*u,Vector2(rect.size.x,23*u))
+	_center_text_outline(label,"斩 邪",maxi(10,roundi(16*u)),INK_BONE,1)
+	var number := _format_kill_count(main_ref.kills)
+	var number_rect := Rect2(rect.position+Vector2(0,25)*u,Vector2(rect.size.x,52*u))
+	var size := _fit_font_size(number,rect.size.x-8*u,maxi(15,roundi((40.0+7.0*pulse)*u)),8)
+	var tint := INK_BONE.lerp(Color("#ffd5b1"),pulse)
+	_center_text_outline(number_rect,number,size,tint,maxi(1,roundi(2*u)))
+	# Dry vermilion brush underline; no frame or permanent pulsing glow.
+	var y := rect.position.y+80*u
+	var half := (34.0+12.0*pulse)*u
+	draw_colored_polygon(PackedVector2Array([Vector2(center.x-half,y+2*u),Vector2(center.x-half+9*u,y-1*u),Vector2(center.x+half,y-2*u),Vector2(center.x+half-6*u,y+1*u),Vector2(center.x-9*u,y+4*u)]),Color(INK_RED,0.86))
+	if t < 1.0 and kill_feedback_delta>0:
+		var plus := Rect2(rect.position+Vector2(0,87-5*t)*u,Vector2(rect.size.x,20*u))
+		_center_text_outline(plus,"+"+_format_kill_count(kill_feedback_delta),maxi(9,roundi(17*u)),Color("#f8b08a",fade),1)
+		var strength := 1.0 if kill_feedback_milestone else 0.55
+		for side: float in [-1.0,1.0]:
+			var origin := Vector2(center.x+side*(44+19*t)*u,y-23*u)
+			draw_line(origin+Vector2(-side*12,-12)*u,origin+Vector2(side*10,7)*u,Color(INK_RED,fade*strength),maxf(0.7,2.2*u),true)
+			if kill_feedback_milestone:
+				draw_line(origin+Vector2(-side*4,-20)*u,origin+Vector2(side*15,-4)*u,Color("#f8b08a",fade*0.85),maxf(0.7,u),true)
 
 
 func _draw_reference_controls(view: Vector2, unit: float) -> void:
@@ -486,7 +567,7 @@ func reference_tooltip_at(position: Vector2) -> String:
 		return "active"
 	var cells: Array = _reference_hud_layout(get_viewport_rect().size)["slot_cells"]
 	var ids := _equipped_skill_ids()
-	for i in range(mini(4,ids.size())):
+	for i in range(mini(cells.size(),ids.size())):
 		if cells[i].has_point(position):
 			return "skill:"+ids[i]
 	return ""
