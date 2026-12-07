@@ -4,6 +4,11 @@ extends Node2D
 const ART_PATH := "res://assets/sprites/ultimate/ultimate_vfx.webp"
 const CELL := 256
 const IDS := ["metal","wood","water","fire","earth","thunder"]
+# Eight lesser suns surround one high central sun, with intentionally uneven
+# footprints. Visual only: the controller owns the circular damage region.
+const SUN_OFFSETS := [Vector2(0,-18),Vector2(-142,-82),Vector2(-42,-137),Vector2(99,-112),Vector2(178,-25),Vector2(125,103),Vector2(15,139),Vector2(-116,105),Vector2(-180,26)]
+const SUN_HEIGHTS := [184.0,110.0,128.0,120.0,103.0,126.0,90.0,98.0,115.0]
+const SUN_SIZES := [112.0,64.0,51.0,70.0,57.0,73.0,50.0,63.0,54.0]
 var controller
 var ground: Node2D
 var aerial: Node2D
@@ -132,10 +137,7 @@ func _draw_ground() -> void:
 					_art(ground,"thunder",strike["position"],Vector2.ONE*float(strike["radius"])*1.5,1-p,0,true)
 
 func _sun_point(i: int) -> Vector2:
-	# 3x3 distinct heated footprints in world space; exactly nine solar cores.
-	var x:=float(i%3-1)
-	var y:=float(i/3-1)
-	return controller.center+Vector2(x*130.0,y*105.0)
+	return controller.center+SUN_OFFSETS[i]
 
 func _draw_aerial() -> void:
 	if not controller.active:
@@ -153,9 +155,10 @@ func _draw_aerial() -> void:
 				var p:=clampf((t-launch)/0.33,0,1)
 				var at:=origin+dir*(-65+390*p)+dir.orthogonal()*offset*(1-0.55*p)-Vector2(0,34*(1-p))
 				var alpha:=smoothstep(0.02,0.30,t)*(1-smoothstep(0.75,1.0,p))
-				_art(aerial,"metal",at,Vector2.ONE*(85+group*7),alpha,dir.angle())
+				var heading:= (dir*390-dir.orthogonal()*offset*0.55+Vector2(0,34)).normalized()
+				_art(aerial,"metal",at,Vector2.ONE*(85+group*7),alpha,heading.angle())
 				if p>0 and p<1:
-					aerial.draw_line(at-dir*55,at-dir*14,Color(color,alpha*0.55),2.0,true)
+					aerial.draw_line(at-heading*55,at-heading*14,Color(color,alpha*0.55),2.0,true)
 			if t>1.42:
 				var p:=smoothstep(1.42,1.95,t)
 				_art(aerial,"metal",origin+dir*(105+190*p)-Vector2(0,16),Vector2(225,180),1-p,dir.angle(),true)
@@ -170,17 +173,19 @@ func _draw_aerial() -> void:
 			var fade:=1-smoothstep(3.12,3.8,t)
 			for i in range(9):
 				var p:=_sun_point(i)
-				var at:=p-Vector2(0,116*rise+7*sin(t*2.0+i))
+				var at:=p-Vector2(0,float(SUN_HEIGHTS[i])*rise+5*sin(t*2.0+i))
 				var pulse:=0.5+0.5*sin(t*8.0+float(i)*0.65)
 				var intensity:=rise*fade
-				# Fine radiating rays; not bolts and never a falling projectile.
-				for ray in range(4):
-					var end:=p+Vector2.from_angle(float(ray)*PI/2+float(i))*30
-					aerial.draw_line(at,end,Color(1.0,0.67,0.22,intensity*(0.035+pulse*0.08)),1.5,true)
-				_art(aerial,"fire",at,Vector2.ONE*(67+12*pulse+22*smoothstep(2.65,3.0,t)),intensity,0)
+				# Soft translucent cones of golden sunlight, never a falling projectile.
+				var size: float=SUN_SIZES[i]+10*pulse+18*smoothstep(2.65,3.0,t)
+				for ray in range(3):
+					var end:=p+Vector2.from_angle(float(ray)*TAU/3+float(i))*42
+					var side:=(end-at).orthogonal().normalized()
+					aerial.draw_colored_polygon(PackedVector2Array([at-side*size*0.10,at+side*size*0.10,end+side*12,end-side*12]),Color(1.0,0.75,0.32,intensity*(0.025+pulse*0.035)))
+				_art(aerial,"fire",at,Vector2.ONE*size,intensity,0)
 				if t>=3.0:
 					var flare:=clampf((t-3.0)/0.65,0,1)
-					_art(aerial,"fire",at,Vector2(110+100*flare,95+75*flare),sin(flare*PI)*0.75,0,true)
+					_art(aerial,"fire",at,Vector2(1.0,0.85)*(size+100*flare),sin(flare*PI)*0.67,0,true)
 		"thunder":
 			for strike in controller.strikes:
 				var p: float=(t-float(strike["time"]))/0.37
