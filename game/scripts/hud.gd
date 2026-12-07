@@ -95,6 +95,9 @@ func _draw() -> void:
 	if main_ref == null:
 		return
 	var view := get_viewport_rect().size
+	# Dim the world, not the status HUD: owned skills and health remain readable.
+	if main_ref.state == "level_up":
+		draw_rect(Rect2(Vector2.ZERO, view), Color(0.006, 0.009, 0.014, 0.42))
 	_draw_reference_hud(view)
 	if main_ref.state == "playing":
 		_draw_reference_tooltip(view)
@@ -415,6 +418,10 @@ func _draw_auto_skill_rail(rect: Rect2, unit: float) -> void:
 		draw_rect(level_rect, Color("#d2a45c", 0.88), false, maxf(0.9, 1.0 * unit))
 		_center_text_outline(level_rect, "Lv%d" % int(data.get("level", 1)), maxi(11, roundi(15.0 * unit)), Color("#fff0c7"), 1)
 
+func _boss_countdown_color(remaining: int) -> Color:
+	return Color("#ff8470") if remaining <= 60 else Color("#e87062")
+
+
 func _draw_reference_hud(view: Vector2) -> void:
 	var player = main_ref.player
 	if player == null:
@@ -427,15 +434,15 @@ func _draw_reference_hud(view: Vector2) -> void:
 	_draw_player_level_seal(level,player.level,u)
 	_center_text_outline(health,"%d/%d" % [ceili(player.hp),ceili(player.max_hp)],maxi(10,roundi(19*u)),Color("#fff5e3"),maxi(1,roundi(1.5*u)))
 	_draw_kill_feedback(l["kills"],u)
-	var time_rect: Rect2 = l["time"]
-	for x in [time_rect.position.x,time_rect.end.x]:
-		draw_line(Vector2(x, time_rect.position.y+8*u),Vector2(x,time_rect.end.y-8*u),INK_RED,2*u,true)
 	_center_text_outline(l["time"], _format_time(main_ref.elapsed_seconds), maxi(12,roundi(25*u)), INK_BONE,2)
 	var goal: Dictionary = objective_data()
 	var objective: Rect2 = l["objective"]
-	draw_rect(Rect2(objective.position+Vector2(0,7)*u,Vector2(3,43)*u),INK_RED)
 	_center_text(Rect2(objective.position,Vector2(objective.size.x,28*u)),str(goal["title"]).replace("当前目标 · ",""),maxi(9,roundi(16*u)),INK_BONE)
-	_center_text(Rect2(objective.position+Vector2(0,29*u),Vector2(objective.size.x,25*u)),str(goal["detail"]).replace("尸王现身倒计时","尸王现身"),maxi(8,roundi(12*u)),INK_JADE)
+	var detail_rect := Rect2(objective.position+Vector2(0,28*u),Vector2(objective.size.x,27*u))
+	if str(goal["kind"]) == "survival":
+		_center_text_outline(detail_rect,str(goal["detail"]).replace("尸王现身倒计时","尸王现身"),maxi(9,roundi(15*u)),_boss_countdown_color(int(goal["remaining_seconds"])),1)
+	else:
+		_center_text(detail_rect,str(goal["detail"]),maxi(8,roundi(12*u)),INK_JADE)
 	var boss = main_ref.get_boss()
 	if boss != null:
 		var b: Rect2 = l["boss"]
@@ -446,7 +453,6 @@ func _draw_reference_hud(view: Vector2) -> void:
 		draw_line(midpoint,midpoint+Vector2(0,boss_rail.size.y),Color(INK_BONE,0.58),maxf(0.7,u))
 
 	var pause: Vector2 = l["pause_center"]
-	draw_line(pause+Vector2(-18,-12)*u,pause+Vector2(-18,12)*u,INK_JADE,u,true)
 	for x in [-5,5]:
 		draw_rect(Rect2(pause+Vector2(x-2,-9)*u,Vector2(4,18)*u),INK_BONE)
 	var ids := _equipped_skill_ids()
@@ -1227,13 +1233,11 @@ func _draw_level_up(view: Vector2) -> void:
 	var panel_rect: Rect2 = layout["panel"]
 	var card_rects: Array = layout["cards"]
 	var scale: float = layout["scale"]
-	var header_title_size := maxi(16, roundi(28.0 * scale))
-	var subtitle_size := maxi(9, roundi(14.0 * scale))
+	var header_title_size := maxi(13, roundi(24.0 * scale))
+	var subtitle_size := maxi(8, roundi(12.0 * scale))
 
-	# Dim the live battle without hiding the cemetery scene and player silhouette.
-	draw_rect(Rect2(Vector2.ZERO, view), Color(0.006, 0.009, 0.014, 0.48))
-	_center_text(Rect2(panel_rect.position.x + 24.0 * scale, panel_rect.position.y + 17.0 * scale, panel_rect.size.x - 48.0 * scale, 42.0 * scale), "修为精进 · 选择一项", header_title_size, Color(INK_BONE,clampf(state_age*6,0.35,1.0)))
-	_center_text(Rect2(panel_rect.position.x + 20.0 * scale, panel_rect.position.y + 59.0 * scale, panel_rect.size.x - 40.0 * scale, 25.0 * scale), "择一道法，改变本局构筑方向  ·  选择期间战斗与计时暂停", subtitle_size, Color("#a5b8b0"))
+	_center_text(Rect2(panel_rect.position.x + 24.0 * scale, panel_rect.position.y + 6.0 * scale, panel_rect.size.x - 48.0 * scale, 36.0 * scale), "修为精进 · 选择一项", header_title_size, Color(INK_BONE,clampf(state_age*6,0.35,1.0)))
+	_center_text(Rect2(panel_rect.position.x + 20.0 * scale, panel_rect.position.y + 43.0 * scale, panel_rect.size.x - 40.0 * scale, 24.0 * scale), "择一道法，改变本局构筑方向  ·  选择期间战斗与计时暂停", subtitle_size, Color("#a5b8b0"))
 	# Keep the refresh button below the existing panel, outside the card artwork.
 	var reroll_rect: Rect2 = layout["reroll"]
 	var can_reroll: bool = main_ref.can_reroll_level_cards()
@@ -1243,7 +1247,6 @@ func _draw_level_up(view: Vector2) -> void:
 	draw_rect(reroll_rect, reroll_tint, false, 1.7 * scale if reroll_hovered else 1.05 * scale)
 	var reroll_label := "刷新选项  %d/%d  ·  F" % [main_ref.rerolls_remaining, main_ref.REROLLS_PER_STAGE] if can_reroll else "刷新不可用  ·  剩余 %d" % main_ref.rerolls_remaining
 	_center_text(reroll_rect, reroll_label, maxi(9, roundi(13.0 * scale)), reroll_tint)
-	var divider_y := panel_rect.position.y + float(layout["header_height"]) - 8.0 * scale
 
 	for i in range(mini(3, main_ref.level_cards.size())):
 		var card: Dictionary = main_ref.level_cards[i]
@@ -1293,10 +1296,10 @@ func _draw_level_up(view: Vector2) -> void:
 		_center_text(Rect2(rect.position.x + 12.0 * scale, title_y + 22.0 * scale, rect.size.x - 24.0 * scale, 17.0 * scale), str(card.get("category", _upgrade_category(card_id))), maxi(8, roundi(11.0 * scale)), accent)
 
 		var footer_y := rect.end.y - 14.0 * scale
-		var divider_y_card := rect.end.y - 58.0 * scale
-		var desc_y := title_y + 42.0 * scale
+		var divider_y_card := rect.end.y - 47.0 * scale
+		var desc_y := title_y + 39.0 * scale
 		var desc_height := maxf(20.0 * scale, divider_y_card - desc_y - 8.0 * scale)
-		_draw_wrapped_text(Rect2(rect.position.x + 15.0 * scale, desc_y, rect.size.x - 30.0 * scale, desc_height), str(card.get("desc", "")), maxi(9, roundi(12.0 * scale)), MUTED_COLOR if locked_info else TEXT_COLOR, 2)
+		_draw_wrapped_text(Rect2(rect.position.x + 15.0 * scale, desc_y, rect.size.x - 30.0 * scale, desc_height), str(card.get("desc", "")), maxi(8, roundi(12.0 * scale)), MUTED_COLOR if locked_info else TEXT_COLOR, 3)
 		draw_line(Vector2(rect.position.x + 14.0 * scale, divider_y_card), Vector2(rect.end.x - 14.0 * scale, divider_y_card), Color("#53776a", 0.75), 1.0 * scale)
 		draw_colored_polygon(PackedVector2Array([
 			Vector2(rect.position.x + 18.0 * scale, divider_y_card + 17.0 * scale),
@@ -1453,23 +1456,29 @@ func _hud_layout(view: Vector2) -> Dictionary:
 	return {"scale": scale, "compact": false, "status": status_rect, "objective": objective_rect, "time": time_rect, "skill": skill_rect, "build": build_rect, "controls": controls_rect, "boss": boss_rect}
 
 func _level_up_layout(view: Vector2) -> Dictionary:
-	var margin := maxf(8.0, minf(18.0, view.x * 0.018))
-	var panel_width := maxf(120.0, minf(1080.0, minf(view.x * 0.82, view.x - margin * 2.0)))
-	var panel_height := maxf(160.0, minf(520.0, minf(view.y * 0.78, view.y - margin * 2.0)))
-	var scale := minf(view.x / 1280.0, view.y / 720.0)
-	var panel_rect := Rect2((view.x - panel_width) * 0.5, (view.y - panel_height) * 0.5, panel_width, panel_height)
-	var header_height := minf(122.0 * scale, panel_height * 0.24)
-	var inner_margin := clampf(panel_width * 0.032, 12.0, 30.0)
-	var gap := clampf(panel_width * 0.022, 10.0, 24.0)
-	var card_width := maxf(40.0, (panel_width - inner_margin * 2.0 - gap * 2.0) / 3.0)
-	var card_y := panel_rect.position.y + header_height
-	var card_height := maxf(90.0, panel_rect.end.y - card_y - 22.0 * scale)
+	var hud_scale := minf(view.x / 1280.0, view.y / 720.0)
+	# 1280x720: 840x406 panel with 256x311 cards. Leave the bottom HUD and
+	# action controls clear, including the refresh button and its hit region.
+	var hud := _reference_hud_layout(view)
+	var top: float = hud["boss_health"].end.y + 18.0 * hud_scale
+	var bottom: float = hud["skill_row"].position.y - 22.0 * hud_scale
+	var scale := minf(hud_scale, minf((bottom-top)/442.0, view.x*0.70/840.0))
+	var panel_width := 840.0 * scale
+	var panel_height := 406.0 * scale
+	var total_height := 442.0 * scale
+	var panel_rect := Rect2((view.x-panel_width)*0.5, top+maxf(0.0,(bottom-top-total_height)*0.5), panel_width, panel_height)
+	var header_height := 86.0 * scale
+	var inner_margin := 20.0 * scale
+	var gap := 16.0 * scale
+	var card_width := (panel_width-inner_margin*2.0-gap*2.0)/3.0
+	var card_y := panel_rect.position.y+header_height
+	var card_height := panel_rect.end.y-card_y-9.0*scale
 	var cards: Array = []
 	for i in range(3):
-		cards.append(Rect2(panel_rect.position.x + inner_margin + float(i) * (card_width + gap), card_y, card_width, card_height))
-	var reroll_size := Vector2(minf(235.0 * scale, panel_width * 0.48), 31.0 * scale)
-	var reroll_rect := Rect2(Vector2(panel_rect.get_center().x - reroll_size.x * 0.5, panel_rect.end.y + 7.0 * scale), reroll_size)
-	return {"panel": panel_rect, "cards": cards, "reroll": reroll_rect, "header_height": header_height, "scale": scale}
+		cards.append(Rect2(panel_rect.position.x+inner_margin+float(i)*(card_width+gap),card_y,card_width,card_height))
+	var reroll_size := Vector2(188.0,28.0)*scale
+	var reroll_rect := Rect2(Vector2(panel_rect.get_center().x-reroll_size.x*0.5,panel_rect.end.y+8.0*scale),reroll_size)
+	return {"panel":panel_rect,"cards":cards,"reroll":reroll_rect,"header_height":header_height,"scale":scale}
 
 
 func _draw_cloud_motif(origin: Vector2, scale: float, color: Color) -> void:

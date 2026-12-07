@@ -59,6 +59,7 @@ func _capture() -> void:
 	await _capture_hud_edges()
 	await _capture_blink()
 	await _capture_manor()
+	await _capture_refinements()
 	await _capture_kill_pulse()
 	await _capture_health_pulse()
 	main.kills = 126
@@ -91,6 +92,50 @@ func _shot(name: String) -> void:
 		quit(1)
 		return
 	print("Saved graphic viewport: "+name)
+
+func _capture_refinements() -> void:
+	var folder := out_dir.path_join("refinements")
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder)) != OK:
+		push_error("Cannot create refinement capture folder")
+		quit(1)
+		return
+	var boss = main.get_boss()
+	var elapsed: float = main.elapsed_seconds
+	var saved: Array[Dictionary] = main.level_cards.duplicate(true)
+	var old_state: String = main.state
+	var p = main.player
+	var old_pos: Vector2 = p.position
+	var old_cam: Vector2 = main.gameplay_camera.position
+	main.enemies.erase(boss)
+	boss.hide()
+	main.boss_spawned=false
+	main.elapsed_seconds=147.0
+	main.level_cards.assign([main._artifact_card("sword_manual","artifact_acquire"),main._skill_card("peachwood_sword","skill_level"),main._general_card("vitality")])
+	main.state="level_up"
+	await _shot("refinements/01-choice-countdown")
+	main.state="playing"
+	main.elapsed_seconds=450.0
+	await _shot("refinements/02-final-countdown")
+	# Place the actor at the exact physical stop in front of the diagonal coffin.
+	var start: Vector2 = Vector2(1135,443)*main.manor.SCALE
+	p.position=main.manor.clip_segment(start,Vector2(1179,443)*main.manor.SCALE,13.0)
+	p.z_index=main.manor.depth(p.position.y+30.0)
+	main.gameplay_camera.position=p.position
+	main.gameplay_camera.force_update_scroll()
+	p.queue_redraw()
+	await _shot("refinements/03-coffin-contact")
+	p.position=old_pos
+	p.z_index=main.manor.depth(p.position.y+30.0)
+	main.gameplay_camera.position=old_cam
+	main.gameplay_camera.force_update_scroll()
+	p.queue_redraw()
+	main.enemies.append(boss)
+	boss.show()
+	main.boss_spawned=true
+	main.elapsed_seconds=elapsed
+	main.level_cards=saved
+	main.state=old_state
+
 
 func _capture_manor() -> void:
 	var folder := out_dir.path_join("manor")

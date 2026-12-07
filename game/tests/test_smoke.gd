@@ -40,6 +40,7 @@ func _run_tests() -> void:
 	_test_sprite_assets(main)
 	_test_upgrade_rerolls(main)
 	_test_skill_build_system(main)
+	await _test_artifact_skill_gate()
 
 	if main.player != null and not main.enemies.is_empty():
 		_test_combat_and_progression(main)
@@ -83,6 +84,23 @@ func _test_manor_runtime() -> void:
 		var at: Vector2 = map.spawn_point(goal,visible,16.0)
 		_check(at.is_finite() and map.is_free(at,16.0) and not visible.grow(40).has_point(at),"入口随机刷新始终在屏幕外合法位置")
 	_check(not map.spawn_point(goal,Rect2(Vector2.ZERO,map.WORLD_SIZE),16.0).is_finite(),"全图可见时推迟普通刷新而非贴脸凭空出现")
+	# Verify visible coffin bodies, rather than just the stone table's center.
+	for local in [Vector2(1170,438),Vector2(1194,411),Vector2(1219,389),Vector2(1270,384),Vector2(1280,416),Vector2(1396,435),Vector2(1429,484),Vector2(1270,466)]:
+		var blocked_point: Vector2 = local*map.SCALE
+		_check(not map.is_free(blocked_point,0.0), "东侧斜棺、叠棺、独立棺与石台实体覆盖 %s" % local)
+	var coffin_start: Vector2 = Vector2(1135,443)*map.SCALE
+	var coffin_target: Vector2 = Vector2(1179,443)*map.SCALE
+	var coffin_stop: Vector2 = map.clip_segment(coffin_start,coffin_target,13.0)
+	_check(map.is_free(coffin_start,13.0) and map.is_free(coffin_stop,13.0) and coffin_stop.x<coffin_target.x, "东侧斜放棺材从左侧连续碰撞阻挡")
+	p.position=coffin_start
+	p.mobile_move=Vector2.RIGHT
+	p.velocity=Vector2.RIGHT*215.0
+	p.tick(0.5)
+	_check(p.position.x<=coffin_stop.x+1.0 and map.is_free(p.position,13.0),"人物低帧率移动无法进入东侧棺材")
+	p.position=coffin_start
+	p.blink_cooldown=0.0
+	_check(main.cast_blink() and p.position.x<=coffin_stop.x+1.0 and map.is_free(p.position,13.0),"人物闪身无法穿过东侧斜棺")
+	_check(map.is_free(Vector2(1280,535)*map.SCALE,39.0),"东侧净化任务预留位置仍具备通行空间")
 	var start := Vector2(1200,580)
 	var wall := Vector2(1200,250)
 	var stopped: Vector2 = map.clip_segment(start,wall,13.0)
@@ -1063,10 +1081,69 @@ func _test_skill_build_system(main: Variant) -> void:
 	main.player.level = original_player_level
 
 
+func _test_artifact_skill_gate() -> void:
+	var main: Variant = MAIN_SCENE.instantiate()
+	root.add_child(main)
+	main.set_process(false)
+	main.player.level=8
+	for element in main.ELEMENT_DEFS.keys():
+		main.primary_element=element
+		main.skills.clear()
+		main.artifacts.clear()
+		var def: Dictionary=main.ELEMENT_DEFS[element]
+		var skill: String=def["skill_id"]
+		var relic: String=def["artifact_id"]
+		main.skills[skill]={"level":4,"branch":str(main.SKILL_BRANCHES[skill][0]["id"]),"evolved":""}
+		var legal: Array[String]=[]
+		for card in main._collect_core_candidates():
+			if card["kind"]=="artifact_acquire":
+				legal.append(card["artifact_id"])
+		_check(legal==[relic],"仅拥有%s系时法器候选只允许本系" % element)
+		for other in main.ELEMENT_DEFS.keys():
+			if other==element:
+				continue
+			var other_def: Dictionary=main.ELEMENT_DEFS[other]
+			var other_relic: String=other_def["artifact_id"]
+			var other_skill: String=other_def["skill_id"]
+			var invalid: Dictionary=main._artifact_card(other_relic,"artifact_acquire")
+			main._apply_upgrade(invalid)
+			_check(not main.artifacts.has(other_relic),"未习得%s术法时拒绝直接获取专属法器" % other)
+			main.level_cards.assign([invalid])
+			main.state="level_up"
+			main._select_upgrade(0)
+			_check(main.state=="level_up" and not main.artifacts.has(other_relic),"过期法器卡不能消费本次升级")
+			main.artifacts[other_relic]={"level":1}
+			var invalid_level: Dictionary=main._artifact_card(other_relic,"artifact_level")
+			main._apply_upgrade(invalid_level)
+			_check(main._artifact_level(other_relic)==1 and not main._can_level_artifact(other_relic),"没有对应术法不允许遗留法器精进")
+			main.artifacts.erase(other_relic)
+			main.skills[other_skill]={"level":1,"branch":"","evolved":""}
+			_check(main._can_acquire_artifact(other_relic),"获取%s兼修后开启对应法器" % other)
+			main._apply_upgrade(main._artifact_card(other_relic,"artifact_acquire"))
+			_check(main._artifact_level(other_relic)==1 and main._can_level_artifact(other_relic),"有对应术法的兼修法器可以正常获取和升级")
+			main.artifacts.clear()
+			main.skills.erase(other_skill)
+		main._open_upgrade_choices()
+		main.rerolls_remaining=main.REROLLS_PER_STAGE
+		var valid_choices := true
+		for i in range(4):
+			for card in main.level_cards:
+				if card["kind"] in ["artifact_acquire","artifact_level"] and card["artifact_id"]!=relic:
+					valid_choices=false
+			main._reroll_level_cards()
+		_check(valid_choices,"主修%s的正常升级和刷新均不会出现未学习系法器" % element)
+		_check(main._can_acquire_artifact(relic),"主修核心法器仍可获取")
+		main._apply_upgrade(main._artifact_card(relic,"artifact_acquire"))
+		main._apply_upgrade(main._artifact_card(relic,"artifact_level"))
+		_check(main._artifact_level(relic)==2,"主修核心法器可正常升级")
+	main.queue_free()
+	await process_frame
+
+
 func _test_responsive_layout() -> void:
 	var hud: Variant = HUD_SCRIPT.new()
 	root.add_child(hud)
-	var view_sizes: Array[Vector2] = [Vector2(1280.0, 720.0), Vector2(1067.0, 744.0), Vector2(800.0, 600.0), Vector2(640.0, 360.0)]
+	var view_sizes: Array[Vector2] = [Vector2(1280.0, 720.0), Vector2(1067.0, 744.0), Vector2(800.0, 600.0), Vector2(640.0, 360.0), Vector2(720,1280), Vector2(1920,1080)]
 	for view in view_sizes:
 		var layout: Dictionary = hud._level_up_layout(view)
 		var panel: Rect2 = layout["panel"]
@@ -1087,6 +1164,10 @@ func _test_responsive_layout() -> void:
 					no_overlap = false
 		_check(all_inside, "三张升级卡均位于面板内")
 		_check(no_overlap, "三张升级卡之间不重叠")
+		var battle: Dictionary=hud._reference_hud_layout(view,4,4)
+		_check(reroll_rect.end.y<battle["skill_row"].position.y and panel.position.y>battle["boss_health"].end.y,"升级面板及刷新按钮避让顶部Boss和底部技能区")
+		_check(panel.size.x<=view.x*0.70+0.1,"升级区域不超过视口宽度70%")
+	_check(hud._boss_countdown_color(333).r>hud._boss_countdown_color(333).g and hud._boss_countdown_color(60).r>hud._boss_countdown_color(333).r,"尸王倒计时使用血红色且末一分钟加强亮度")
 	hud.queue_free()
 
 func _test_reference_hud_layout() -> void:

@@ -848,7 +848,7 @@ func _open_upgrade_choices() -> void:
 	else:
 		# Once a mainline is chosen, guarantee its matching core relic before random relics.
 		var core_artifact_id := str(ELEMENT_DEFS[primary_element]["artifact_id"])
-		if not artifacts.has(core_artifact_id) and artifacts.size() < MAX_ARTIFACT_SLOTS:
+		if _can_acquire_artifact(core_artifact_id):
 			level_cards.append(_artifact_card(core_artifact_id, "artifact_acquire"))
 
 		var evolutions := _collect_evolution_candidates()
@@ -913,11 +913,9 @@ func _collect_core_candidates() -> Array[Dictionary]:
 
 	for artifact_variant in ARTIFACT_DEFS.keys():
 		var artifact_id := str(artifact_variant)
-		if artifacts.has(artifact_id):
-			var artifact_data: Dictionary = artifacts[artifact_id]
-			if int(artifact_data.get("level", 1)) < 3:
-				artifact_candidates.append(_artifact_card(artifact_id, "artifact_level"))
-		elif not primary_element.is_empty() and artifacts.size() < _artifact_slot_cap():
+		if _can_level_artifact(artifact_id):
+			artifact_candidates.append(_artifact_card(artifact_id, "artifact_level"))
+		elif _can_acquire_artifact(artifact_id):
 			artifact_candidates.append(_artifact_card(artifact_id, "artifact_acquire"))
 
 	var result: Array[Dictionary] = []
@@ -1005,6 +1003,20 @@ func _element_for_artifact(artifact_id: String) -> String:
 		if str(ELEMENT_DEFS[element_id].get("artifact_id", "")) == artifact_id:
 			return element_id
 	return ""
+
+
+# Every current relic is paired to one of the six equipped automatic arts.
+func _artifact_matches_owned_skill(artifact_id: String) -> bool:
+	var element_id := _element_for_artifact(artifact_id)
+	return ARTIFACT_DEFS.has(artifact_id) and not element_id.is_empty() and skills.has(str(ELEMENT_DEFS[element_id]["skill_id"]))
+
+
+func _can_acquire_artifact(artifact_id: String) -> bool:
+	return not primary_element.is_empty() and _artifact_matches_owned_skill(artifact_id) and not artifacts.has(artifact_id) and artifacts.size() < _artifact_slot_cap()
+
+
+func _can_level_artifact(artifact_id: String) -> bool:
+	return not primary_element.is_empty() and _artifact_matches_owned_skill(artifact_id) and artifacts.has(artifact_id) and _artifact_level(artifact_id) < 3
 
 
 func _can_commit_primary(skill_id: String) -> bool:
@@ -1263,7 +1275,13 @@ func _select_upgrade(index: int) -> void:
 	if state != "level_up" or index < 0 or index >= level_cards.size():
 		return
 	var upgrade: Dictionary = level_cards[index]
-	if str(upgrade.get("kind", "")) == "branch_required_info":
+	var kind := str(upgrade.get("kind", ""))
+	var artifact_id := str(upgrade.get("artifact_id", ""))
+	if kind == "branch_required_info":
+		return
+	if kind == "artifact_acquire" and not _can_acquire_artifact(artifact_id):
+		return
+	if kind == "artifact_level" and not _can_level_artifact(artifact_id):
 		return
 	_apply_upgrade(upgrade)
 	state = "playing"
@@ -1331,16 +1349,14 @@ func _apply_upgrade(upgrade: Dictionary) -> void:
 			var effect_kind := str(element_definition.get("effect", "lightning"))
 			_spawn_skill_effect(effect_kind, player.position, 115.0, 0.55)
 		"artifact_acquire":
-			if primary_element.is_empty() or not ARTIFACT_DEFS.has(artifact_id) or artifacts.has(artifact_id) or artifacts.size() >= _artifact_slot_cap():
+			if not _can_acquire_artifact(artifact_id):
 				return
 			artifacts[artifact_id] = {"level": 1}
 		"artifact_level":
-			if not artifacts.has(artifact_id):
+			if not _can_level_artifact(artifact_id):
 				return
 			var artifact_data: Dictionary = artifacts[artifact_id]
 			var current_artifact_level := int(artifact_data.get("level", 1))
-			if current_artifact_level >= 3:
-				return
 			artifact_data["level"] = current_artifact_level + 1
 			artifacts[artifact_id] = artifact_data
 		"element_cultivation":
