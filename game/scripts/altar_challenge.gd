@@ -106,6 +106,32 @@ func status_text() -> String:
 		return "法坛%d · %s"%[i+1,"可开启" if startable()==i else "前往"+("东" if i==1 else "西")+"侧"]
 	return "法坛%d · %s"%[i+1, "%02d:%02d"%[ceili(maxf(0,OPEN_TIMES[i]-main_ref.elapsed_seconds))/60,ceili(maxf(0,OPEN_TIMES[i]-main_ref.elapsed_seconds))%60]]
 
+# Geometry is decorative only; the outer ring always follows the authoritative radius.
+func _draw_ritual_ring(at: Vector2, radius: float, ratio: float, accent: Color, opacity: float) -> void:
+	var bronze:=Color("#b79a63",opacity*0.72)
+	draw_arc(at,radius,0,TAU,120,bronze,1.5,true)
+	draw_arc(at,radius-8,0,TAU,120,Color(bronze,opacity*0.42),1.0,true)
+	# Sparse engraved segments, eight compass graduations, no solid floor fill.
+	for j in range(32):
+		var angle:=j*TAU/32
+		draw_arc(at,radius-4.5,angle-0.015,angle+0.015,3,Color(bronze,opacity*0.55),2.0,true)
+	for j in range(8):
+		var d:=Vector2.from_angle(j*TAU/8-PI/2)
+		var side:=d.orthogonal()
+		var end:=at+d*(radius-1.0)
+		draw_line(end-d*13,end,Color(bronze,opacity*0.95),2.0,true)
+		if j%2==0:
+			var mid:=end-d*6.0
+			draw_polyline(PackedVector2Array([mid-side*4,mid+d*4,mid+side*4,mid-d*4,mid-side*4]),Color(bronze,opacity*0.9),1.3,true)
+	if ratio>0.0:
+		var end_angle:=-PI/2+TAU*clampf(ratio,0.0,1.0)
+		draw_arc(at,radius-2.5,-PI/2,end_angle,120,Color(accent,opacity*0.17),9.0,true)
+		draw_arc(at,radius-2.5,-PI/2,end_angle,120,Color(accent,opacity*0.95),3.2,true)
+		draw_arc(at,radius-4.5,-PI/2,end_angle,120,Color(accent.lightened(0.32),opacity*0.68),1.0,true)
+		var tip:=at+Vector2.from_angle(end_angle)*(radius-2.5)
+		draw_circle(tip,3.0,Color(accent.lightened(0.3),opacity*0.9))
+
+
 func _draw() -> void:
 	if main_ref==null:
 		return
@@ -117,19 +143,14 @@ func _draw() -> void:
 		if completed[i]: color=Color("#72bc9e")
 		if active==i:
 			var ratio: float=progress[i]/DURATIONS[i]
-			draw_circle(at,radius,Color("#8bd4a2",0.035))
-			draw_arc(at,radius,0,TAU,92,Color("#d4c38c",0.45),2,true)
-			if ratio>0:
-				draw_arc(at,radius,-PI/2,-PI/2+TAU*ratio,92,Color("#99e3bd",0.95),4,true)
-			for j in range(12):
-				var a:=j*TAU/12+clock*0.12
-				draw_line(at+Vector2.from_angle(a)*(radius-13),at+Vector2.from_angle(a)*(radius-5),Color("#e7d8a1",0.55),1.5,true)
+			var jade:=Color("#89dfba") if inside() else Color("#d1a060")
+			_draw_ritual_ring(at,radius,ratio,jade,1.0)
 		elif ready:
-			draw_arc(at,radius,0,TAU,80,Color(color,0.30),1.6,true)
-		# Existing stone prop above this ground seal, simple jade/bronze indicators.
-		draw_circle(at,22,Color(color,0.13))
-		draw_arc(at,24,0,TAU,32,Color(color,0.8),2,true)
+			_draw_ritual_ring(at,radius,0.0,color,0.48)
+		# Modest ground seal remains on the existing altar station.
+		draw_arc(at,24,0,TAU,40,Color(color,0.8),1.7,true)
+		draw_arc(at,18,0,TAU,40,Color(color,0.45),1.0,true)
 		for j in range(4):
 			var d:=Vector2.from_angle(j*PI/2+PI/4)
-			draw_line(at+d*12,at+d*21,Color(color,0.95),2,true)
+			draw_line(at+d*12,at+d*22,Color(color,0.95),1.8,true)
 		draw_circle(at,4+sin(clock*2.5)*1.2,Color(color,0.85))

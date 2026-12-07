@@ -79,6 +79,8 @@ func _test_altar_elites_and_damage() -> void:
 		var altar_rect: Rect2=main.hud._altar_rect(view)
 		var time_rect: Rect2=main.hud._reference_hud_layout(view)["time"]
 		_check(not altar_rect.intersects(time_rect) and Rect2(Vector2.ZERO,view).encloses(altar_rect),"净化面板不遮挡计时器且位于屏幕内 "+str(view))
+	var clock_image: Image=main.hud.BRONZE_HOURGLASS.get_image()
+	_check(clock_image.get_pixel(0,0).a<0.01 and clock_image.get_used_rect().has_area(),"刻漏正式图标保持透明背景")
 	_check(not altar.start() and not altar.available(0),"法坛开放前不可启动")
 	main.elapsed_seconds=120
 	_check(main._ordinary_enemy_cap()==52 and is_equal_approx(main._spawn_interval(),0.98),"中期提高尸潮频率与预算")
@@ -391,6 +393,17 @@ func _test_ultimate_runtime() -> void:
 		var radius: float=layout["ultimate_hit_radius"]
 		var skill_row: Rect2=main.hud._reference_hud_layout(view,4,4)["skill_row"]
 		_check(center.distance_to(layout["heal_center"])>radius+layout["heal_hit_radius"] and center.distance_to(layout["blink_center"])>radius+layout["blink_hit_radius"] and not Rect2(center-Vector2.ONE*radius,Vector2.ONE*2*radius).intersects(skill_row),"奥义热区避让其他操作及术法栏 "+str(view))
+		var future: Array[Vector2]=main.hud._ultimate_slot_layout(view)
+		var bounds:=Rect2(Vector2.ZERO,view)
+		var gap_ok:=future.size()==3 and future[0]==center
+		for i in range(future.size()):
+			var rect:=Rect2(future[i]-Vector2.ONE*radius,Vector2.ONE*2*radius)
+			gap_ok=gap_ok and bounds.encloses(rect) and not rect.intersects(skill_row) and not rect.intersects(main.hud._reference_hud_layout(view)["kills"])
+			for other_key in ["heal","skill","blink"]:
+				gap_ok=gap_ok and future[i].distance_to(layout[other_key+"_center"])>radius+float(layout[other_key+"_hit_radius"])
+			if i>0:
+				gap_ok=gap_ok and future[i].distance_to(future[i-1])>2*radius
+		_check(gap_ok,"预留三奥义固定位置并避让全部真实按钮及HUD "+str(view))
 	var atlas: Image=u.vfx.atlas.get_image()
 	_check(atlas.get_size()==Vector2i(768,1024),"六系12张原创奥义独立图集")
 	for id in u.DEFINITIONS:
@@ -415,6 +428,8 @@ func _test_ultimate_runtime() -> void:
 			glyphs=glyphs and main.hud.INK_FONT.has_char(ch.unicode_at(0))
 		_check(glyphs,"奥义中文字体子集完整 "+id)
 		_check(main.hud.reference_action_at(hud_pos)=="ultimate" and main.hud.reference_tooltip_at(hud_pos)=="ultimate","奥义鼠标与触屏热区/说明正确 "+id)
+		var unused: Array[Vector2]=main.hud._ultimate_slot_layout(root.get_visible_rect().size)
+		_check(main.hud.reference_action_at(unused[1])!="ultimate" and main.hud.reference_action_at(unused[2])!="ultimate","未实现兼修和融合位没有热区 "+id)
 		var targets: Array=[]
 		for j in range(6):
 			var enemy: Variant=ENEMY_SCRIPT.new()

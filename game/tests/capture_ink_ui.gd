@@ -87,7 +87,64 @@ func _capture() -> void:
 	await process_frame
 	await _capture_ultimates()
 	await _capture_altar_and_elites()
+	await _capture_clock_hud()
 	quit(0)
+
+
+func _capture_clock_hud() -> void:
+	var folder:=out_dir.path_join("clock-hud")
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder))!=OK:
+		quit(1)
+		return
+	main=SCENE.instantiate()
+	root.add_child(main)
+	main.set_process(false)
+	main.merit_save_path=""
+	for enemy in main.enemies:
+		enemy.queue_free()
+	main.enemies.clear()
+	main.elapsed_seconds=156
+	main.player.level=18
+	main.kills=545
+	main.player.position=main.manor.ALTAR_SITES[0]
+	main.player.z_index=main.manor.depth(main.player.position.y+30)
+	main.gameplay_camera.position=main.player.position
+	main.gameplay_camera.force_update_scroll()
+	main.primary_element="metal"
+	main.skills={"copper_coin_sword":{"level":5,"branch":"pierce","evolved":"golden_sword_array"},"fire_talisman":{"level":3,"branch":"flame","evolved":""},"water_array":{"level":3,"branch":"cold","evolved":""},"thunder_talisman":{"level":3,"branch":"chain","evolved":""}}
+	main.artifacts={"sword_manual":{"level":1}}
+	main.ultimate.sync_unlock()
+	main.altar.start()
+	main.altar.tick(18.0)
+	await _shot("clock-hud/01-altar-active")
+	main.player.position+=Vector2(180,0)
+	main.altar.tick(1.0)
+	await _shot("clock-hud/02-altar-decay")
+	main.player.position=main.manor.ALTAR_SITES[0]
+	main.altar.tick(0.0)
+	# This isolated graphic fixture uses source art for single-element slots;
+	# the third slot is intentionally a blank marked future placeholder.
+	main.ultimate.element=""
+	var hud: Node2D=main.hud
+	var preview: Callable=func():
+		var view:=root.get_visible_rect().size
+		var layout: Array[Vector2]=hud._ultimate_slot_layout(view)
+		var unit:=minf(view.x/1280.0,view.y/720.0)
+		hud._draw_ultimate_slot(layout[0],36*unit,unit,"metal",1.0,false,"1")
+		hud._draw_ultimate_slot(layout[1],36*unit,unit,"water",0.62,false,"2")
+		var c: Vector2=layout[2]
+		hud.draw_circle(c,36*unit,Color("#141d1b",0.90))
+		hud.draw_arc(c,36*unit,0,TAU,48,Color("#c9a872"),2*unit,true)
+		hud._center_text_outline(Rect2(c-Vector2(30,18)*unit,Vector2(60,36)*unit),"融合",maxi(10,roundi(17*unit)),Color("#e4c994"),1)
+		hud._center_text_outline(Rect2(c+Vector2(-43,39)*unit,Vector2(86,18)*unit),"图标待设计",maxi(9,roundi(11*unit)),Color("#cfbd9d"),1)
+		hud._center_text_outline(Rect2(c+Vector2(-36,-36)*unit,Vector2(18,18)*unit),"3",maxi(9,roundi(12*unit)),Color("#f4dfad"),1)
+		hud._center_text_outline(Rect2(layout[0]+Vector2(-38,-72)*unit,Vector2(256,23)*unit),"未来奥义排版 · 仅预览",maxi(10,roundi(13*unit)),Color("#f0d7a5"),1)
+	hud.draw.connect(preview)
+	hud.queue_redraw()
+	await _shot("clock-hud/03-future-layout-only")
+	hud.draw.disconnect(preview)
+	main.queue_free()
+	await process_frame
 
 
 func _capture_altar_and_elites() -> void:
