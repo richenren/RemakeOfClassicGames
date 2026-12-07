@@ -81,6 +81,8 @@ func _test_altar_elites_and_damage() -> void:
 		_check(not altar_rect.intersects(time_rect) and Rect2(Vector2.ZERO,view).encloses(altar_rect),"净化面板不遮挡计时器且位于屏幕内 "+str(view))
 	var clock_image: Image=main.hud.BRONZE_HOURGLASS.get_image()
 	_check(clock_image.get_pixel(0,0).a<0.01 and clock_image.get_used_rect().has_area(),"刻漏正式图标保持透明背景")
+	for character in "镇邪时长净化法坛离坛衰减镇压尸潮斩邪未来奥义排版仅预览融合图标待设计":
+		_check(main.hud.INK_FONT.has_char(character.unicode_at(0)),"刻漏HUD及未来奥义说明字形完整 "+character)
 	_check(not altar.start() and not altar.available(0),"法坛开放前不可启动")
 	main.elapsed_seconds=120
 	_check(main._ordinary_enemy_cap()==52 and is_equal_approx(main._spawn_interval(),0.98),"中期提高尸潮频率与预算")

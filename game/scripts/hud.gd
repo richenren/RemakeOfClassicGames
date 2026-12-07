@@ -588,10 +588,10 @@ func _draw_battle_clock(rect: Rect2, u: float) -> void:
 	var center:=rect.get_center()
 	var bronze:=Color("#bda171")
 	var title_rect:=Rect2(center+Vector2(-45,-23)*u,Vector2(110,18)*u)
-	_center_text_outline(title_rect,"镇 邪 时 长",maxi(9,roundi(14*u)),Color("#ebcea0"),1)
+	_center_text_outline(title_rect,"镇 邪 时 长",maxi(10,roundi(15*u)),Color("#f5deb3"),1)
 	var number_rect:=Rect2(center+Vector2(-45,-4)*u,Vector2(110,29)*u)
 	_center_text_outline(number_rect,_format_time(main_ref.elapsed_seconds),maxi(14,roundi(29*u)),Color("#fff0c9"),2)
-	var icon_rect:=Rect2(center+Vector2(-92,-22)*u,Vector2(42,44)*u)
+	var icon_rect:=Rect2(center+Vector2(-91,-23)*u,Vector2(44,46)*u)
 	_draw_clock_ornament(icon_rect,u)
 	for side: float in [-1.0,1.0]:
 		var at:=center+Vector2(104*side,0)*u
@@ -1056,8 +1056,8 @@ func _draw_ultimate_slot(center: Vector2, radius: float, u: float, element: Stri
 	var key_rect:=Rect2(center+Vector2(-radius+1*u,-radius+1*u),Vector2(18,18)*u)
 	_card_plate(key_rect,3*u,Color("#14241e",0.94),Color(color,0.90),u)
 	_center_text_outline(key_rect,key,maxi(9,roundi(12*u)),Color("#f4dfad"),1)
-	var name_rect:=Rect2(center.x-43*u,center.y+radius+3*u,86*u,18*u)
-	_center_text_outline(name_rect,str(definition["name"]),maxi(9,roundi(11*u)),color,1)
+	var name_rect:=Rect2(center.x-43*u,center.y+radius+2*u,86*u,19*u)
+	_center_text_outline(name_rect,str(definition["name"]),maxi(10,roundi(13*u)),Color("#f5e8c9").lerp(color,0.20),maxi(1,roundi(2*u)))
 
 
 func _ink_blink_action(center: Vector2, radius: float, cd: float, total: float, u: float) -> void:

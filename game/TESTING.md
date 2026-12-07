@@ -474,5 +474,6 @@ GitHub Actions 工作流：`.github/workflows/godot-prototype-tests.yml`
 - Godot 4.5.1 [CI 47794189481](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47794189481) 全部通过；复核实际卡片文字和标签完整。见[真实视口](../docs/previews/artifact-eligibility-render.jpg)。
 
 ### 古铜刻漏HUD与未来三奥义布局
-- Godot 4.7.2 本地2090通过、0失败（新增13项）；六种视口验证预留1/2/3位置与现有操作、技能栏避让；实际只首个R奥义有热区、刻漏素材透明度，挑战判定不变。
+- Godot 4.7.2 本地2124通过、0失败（新增47项）；六种视口验证预留1/2/3位置与现有操作、技能栏避让；实际只首个R奥义有热区、刻漏素材透明度，挑战判定不变。
 - CI新增 `clock-hud/` 三张视口，第三张为明确标注的未来布局夹具，非融合实现；[47号实施记录](../docs/47-古铜刻漏战斗HUD与奥义布局.md)。
+- 初次CI 47796872394 通过；实际截图发现字形/名称对比度/刻漏比例问题，已补齐字体并再制作正式刻漏，复测2124项通过。
