@@ -103,6 +103,15 @@ func _capture_clock_hud() -> void:
 	for enemy in main.enemies:
 		enemy.queue_free()
 	main.enemies.clear()
+	# Match the reported early-game upgrade modal, with the altar still locked.
+	main.elapsed_seconds=16
+	main.kills=6
+	main.player.level=2
+	main.state="level_up"
+	main.level_cards.assign([main._skill_card("earth_formation","skill_acquire"),main._general_card("swift_step"),main._skill_card("copper_coin_sword","skill_acquire")])
+	await _shot("clock-hud/04-early-choice")
+	main.state="playing"
+	main.level_cards.clear()
 	main.elapsed_seconds=156
 	main.player.level=18
 	main.kills=545

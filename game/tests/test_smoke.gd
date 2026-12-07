@@ -79,6 +79,11 @@ func _test_altar_elites_and_damage() -> void:
 		var altar_rect: Rect2=main.hud._altar_rect(view)
 		var time_rect: Rect2=main.hud._reference_hud_layout(view)["time"]
 		_check(not altar_rect.intersects(time_rect) and Rect2(Vector2.ZERO,view).encloses(altar_rect),"净化面板不遮挡计时器且位于屏幕内 "+str(view))
+		var parts: Dictionary=main.hud._altar_status_parts(view)
+		for key in parts:
+			_check(altar_rect.grow(0.1).encloses(parts[key]),"方案C法坛内容不越界 "+key+" "+str(view))
+		_check(not parts["badge"].intersects(parts["title"]) and not parts["title"].intersects(parts["count"]),"方案C净字徽记、标题、计数互不重叠")
+		_check(not parts["progress"].intersects(parts["percent"]) and not parts["progress"].intersects(parts["hint"]),"净化刻度槽、百分比及启动提示互不遮挡")
 	var clock_image: Image=main.hud.BRONZE_HOURGLASS.get_image()
 	_check(clock_image.get_pixel(0,0).a<0.01 and clock_image.get_used_rect().has_area(),"刻漏正式图标保持透明背景")
 	for character in "镇邪时长净化法坛离坛衰减镇压尸潮斩邪未来奥义排版仅预览融合图标待设计":
@@ -1618,7 +1623,7 @@ func _test_responsive_layout() -> void:
 		_check(panel.size.x<=view.x*0.56+0.1,"灵符卡区域不超过视口宽度56%")
 		var objective: Rect2=battle["objective"]
 		var u: float=battle["scale"]
-		var detail:=Rect2(objective.position+Vector2(0,25*u),Vector2(objective.size.x,36*u))
+		var detail:=Rect2(objective.position+Vector2(0,28*u),Vector2(objective.size.x,46*u))
 		var parts: Dictionary=hud._boss_countdown_parts(detail,480,u)
 		var label_rect: Rect2=parts["label_rect"]
 		var digit_rect: Rect2=parts["digit_rect"]

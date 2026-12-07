@@ -177,7 +177,7 @@ func _reference_hud_layout(view: Vector2, owned_count: int = -1, general_count: 
 		"time":Rect2(view.x*0.5-105*u, edge-6*u, 210*u, 48*u),
 		"boss":Rect2(view.x*0.5-245*u, edge+44*u, 490*u, 44*u),
 		"boss_health":Rect2(view.x*0.5-235*u,edge+70*u,470*u,16*u),
-		"objective":Rect2(view.x-edge-280*u, edge, 230*u, 62*u),
+		"objective":Rect2(view.x-edge-310*u, edge-6*u, 260*u, 76*u),
 		"pause_center":Vector2(view.x-edge-20*u, edge+20*u),
 		"slots":slots, "slot_cells":cells, "general_cells":passive_cells,
 		"skill_row":Rect2(origin,Vector2(width*row_scale,size*row_scale)),
@@ -209,7 +209,7 @@ func reference_action_at(screen_position: Vector2) -> String:
 
 func _altar_rect(view: Vector2) -> Rect2:
 	var u:=minf(view.x/1280.0,view.y/720.0)
-	return Rect2(Vector2(18,18)*u,Vector2(270,88)*u)
+	return Rect2(Vector2(18,18)*u,Vector2(294,100)*u)
 
 func _draw_hud_diamond(at: Vector2, size: float, color: Color, u: float) -> void:
 	var r:=size*u
@@ -220,18 +220,53 @@ func _draw_hud_diamond(at: Vector2, size: float, color: Color, u: float) -> void
 
 func _draw_altar_progress(rect: Rect2, ratio: float, active_color: Color, u: float) -> void:
 	var bronze:=Color("#b39860")
-	_card_plate(rect,3*u,Color("#182722",0.92),Color(bronze,0.85),u)
-	var inner:=rect.grow(-2*u)
+	_card_plate(rect.grow(u),4*u,Color("#171915",0.91),Color(bronze,0.92),u)
+	_card_plate(rect.grow(-u),2*u,Color("#182722",0.94),Color(bronze,0.48),u)
+	var inner:=rect.grow(-2.5*u)
 	var width:=inner.size.x*clampf(ratio,0.0,1.0)
 	if width>0.0:
 		var fill:=Rect2(inner.position,Vector2(width,inner.size.y))
-		_card_gradient(fill,active_color.lightened(0.20),active_color.darkened(0.32))
-		draw_line(fill.position+Vector2(0,u),Vector2(fill.end.x,fill.position.y+u),Color("#dcf0c6",0.55),maxf(0.7,u),true)
+		_card_gradient(fill,active_color.lightened(0.27),active_color.darkened(0.35))
+		draw_line(fill.position+Vector2(0,u),Vector2(fill.end.x,fill.position.y+u),Color("#dcf0c6",0.72),maxf(0.7,u),true)
 	for i in range(1,4):
 		var x:=inner.position.x+inner.size.x*i/4.0
 		draw_line(Vector2(x,rect.position.y-2*u),Vector2(x,rect.end.y+2*u),Color(bronze,0.83),maxf(0.6,u),true)
-	_draw_hud_diamond(Vector2(rect.position.x-5*u,rect.get_center().y),4,bronze,u)
-	_draw_hud_diamond(Vector2(rect.end.x+5*u,rect.get_center().y),4,bronze,u)
+	for side: float in [-1.0,1.0]:
+		var at:=rect.get_center()+Vector2(side*(rect.size.x*0.5+5*u),0)
+		_draw_hud_diamond(at,4,bronze,u)
+		_draw_hud_diamond(at+Vector2(side*6*u,0),2.5,Color(bronze,0.7),u)
+
+
+func _draw_altar_badge(emblem: Vector2, u: float) -> void:
+	var bronze:=Color("#c5a36b")
+	# An open, engraved medallion, not the corner of a rectangular panel.
+	draw_circle(emblem,25*u,Color("#111b18",0.91))
+	draw_arc(emblem,25*u,0,TAU,72,Color("#59472d"),2.5*u,true)
+	draw_arc(emblem,23*u,0,TAU,72,bronze,maxf(0.8,1.3*u),true)
+	draw_arc(emblem,20*u,0,TAU,64,Color(bronze,0.66),maxf(0.6,u),true)
+	for j in range(8):
+		var d:=Vector2.from_angle(PI*0.25*j)
+		var side:=d.orthogonal()
+		var at:=emblem+d*25*u
+		draw_polyline(PackedVector2Array([at-d*2*u+side*4*u,at+d*3*u,at-d*2*u-side*4*u]),bronze,maxf(0.6,u),true)
+		if j%2==0:
+			_draw_hud_diamond(at+d*3*u,3.4,bronze,u)
+	_center_text_outline(Rect2(emblem-Vector2.ONE*22*u,Vector2.ONE*44*u),"净",maxi(12,roundi(29*u)),Color("#f1d7a0"),maxi(1,roundi(u)))
+
+
+func _altar_status_parts(view: Vector2) -> Dictionary:
+	var u:=minf(view.x/1280.0,view.y/720.0)
+	var b:=_altar_rect(view).position
+	return {
+		"badge":Rect2(b,Vector2(60,60)*u),
+		"title":Rect2(b+Vector2(64,0)*u,Vector2(132,32)*u),
+		"count":Rect2(b+Vector2(236,6)*u,Vector2(51,22)*u),
+		"status":Rect2(b+Vector2(64,37)*u,Vector2(166,23)*u),
+		"detail":Rect2(b+Vector2(230,37)*u,Vector2(57,23)*u),
+		"progress":Rect2(b+Vector2(32,69)*u,Vector2(196,11)*u),
+		"percent":Rect2(b+Vector2(243,62)*u,Vector2(44,25)*u),
+		"hint":Rect2(b+Vector2(32,83)*u,Vector2(255,17)*u)
+	}
 
 
 func _draw_altar_status(view: Vector2) -> void:
@@ -239,53 +274,52 @@ func _draw_altar_status(view: Vector2) -> void:
 		return
 	var altar=main_ref.altar
 	var u:=minf(view.x/1280.0,view.y/720.0)
-	var r:=_altar_rect(view)
+	var parts:=_altar_status_parts(view)
 	var ready: bool=altar.startable()>=0
 	var active: int=altar.active
 	var count:=int(altar.completed[0])+int(altar.completed[1])
 	var inside: bool=active>=0 and altar.inside()
 	var bronze:=Color("#bfa16a")
-	var jade:=Color("#81c5a5") if inside else Color("#c18c57")
-	var base:=r.position
-	# Quiet translucent jade plate, with no heavy outer frame.
-	_card_plate(r,8*u,Color("#101d19",0.72),Color(bronze,0.25),u)
-	var emblem:=base+Vector2(23,25)*u
-	draw_circle(emblem,20*u,Color("#16251f",0.96))
-	draw_arc(emblem,20*u,0,TAU,48,bronze,maxf(0.8,u),true)
-	draw_arc(emblem,17*u,0,TAU,48,Color(bronze,0.66),maxf(0.6,u),true)
-	for j in range(4):
-		var d:=Vector2.from_angle(PI*0.5*j)
-		_draw_hud_diamond(emblem+d*20*u,3,bronze,u)
-	_center_text_outline(Rect2(emblem-Vector2.ONE*18*u,Vector2.ONE*36*u),"净",maxi(11,roundi(23*u)),Color("#f1d7a0"),1)
-	_text(base+Vector2(50,27)*u,"净化法坛",maxi(11,roundi(21*u)),Color("#f0d49c"))
-	var count_rect:=Rect2(base+Vector2(222,9)*u,Vector2(40,22)*u)
-	_card_plate(count_rect,5*u,Color("#14241e",0.9),Color(bronze,0.82),u)
-	_center_text(count_rect,"%d/2"%count,maxi(9,roundi(14*u)),Color("#eddcb4"))
-	draw_line(base+Vector2(50,36)*u,base+Vector2(262,36)*u,Color(bronze,0.50),maxf(0.6,u),true)
+	var jade:=Color("#81c5a5") if inside or active<0 else Color("#c18c57")
+	var outline:=maxi(1,roundi(2*u))
+	var title: Rect2=parts["title"]
+	var count_rect: Rect2=parts["count"]
+	var status_rect: Rect2=parts["status"]
+	var detail: Rect2=parts["detail"]
+	var badge: Rect2=parts["badge"]
+	_draw_altar_badge(badge.get_center(),u)
+	# No surrounding rectangular backplate: the artwork remains visible.
+	_center_text_outline(title,"净化法坛",maxi(12,roundi(24*u)),Color("#f1d7a0"),outline)
+	_card_plate(count_rect,6*u,Color("#14241e",0.84),bronze,u)
+	_center_text_outline(count_rect,"%d/2"%count,maxi(9,roundi(15*u)),Color("#f1dbb3"),1)
+	draw_line(Vector2(title.position.x,title.end.y+2*u),Vector2(count_rect.end.x,title.end.y+2*u),Color(bronze,0.72),maxf(0.6,u),true)
+	_draw_hud_diamond(Vector2(count_rect.end.x,title.end.y+2*u),2,bronze,u)
+	var ratio:=0.0
+	var hint:=""
+	var status: String=altar.status_text()
 	if active>=0:
-		var ratio:=clampf(float(altar.progress[active])/float(altar.DURATIONS[active]),0.0,1.0)
-		var status:="法坛%d · %s"%[active+1,"净化中" if inside else "离坛衰减"]
-		_text(base+Vector2(50,55)*u,status,maxi(9,roundi(15*u)),Color("#e9daba") if inside else Color("#e8b580"))
-		_center_text(Rect2(base+Vector2(212,39)*u,Vector2(50,22)*u),"%d秒"%ceili(maxf(0.0,float(altar.DURATIONS[active])-float(altar.progress[active]))),maxi(9,roundi(13*u)),Color("#e8dcb4"))
-		_draw_altar_progress(Rect2(base+Vector2(23,69)*u,Vector2(191,9)*u),ratio,jade,u)
-		_center_text_outline(Rect2(base+Vector2(225,63)*u,Vector2(39,20)*u),"%d%%"%floori(ratio*100.0),maxi(9,roundi(14*u)),Color("#ead9b0"),1)
+		ratio=clampf(float(altar.progress[active])/float(altar.DURATIONS[active]),0.0,1.0)
+		status="法坛%d · %s"%[active+1,"净化中" if inside else "离坛衰减"]
+		_center_text_outline(detail,"%d秒"%ceili(maxf(0.0,float(altar.DURATIONS[active])-float(altar.progress[active]))),maxi(9,roundi(16*u)),Color("#f5deb3"),outline)
+	elif count==2:
+		ratio=1.0
+	elif ready:
+		hint="按 T / 点击启动"
 	else:
-		_text(base+Vector2(50,55)*u,altar.status_text(),maxi(9,roundi(15*u)),INK_BONE)
-		if ready:
-			_center_text(Rect2(base+Vector2(20,64)*u,Vector2(230,17)*u),"按 T / 点击启动",maxi(8,roundi(13*u)),Color("#f6d99a"))
-		elif count<2:
-			var i:=1 if altar.completed[0] else 0
-			if altar.available(i):
-				var dir: Vector2=(main_ref.manor.ALTAR_SITES[i]-main_ref.player.position).normalized()
-				var at:=base+Vector2(247,50)*u
-				var side:=dir.orthogonal()
-				draw_colored_polygon(PackedVector2Array([at+dir*8*u,at-dir*5*u+side*5*u,at-dir*5*u-side*5*u]),Color("#e6c77e"))
-				_text(base+Vector2(50,77)*u,"距离 %d"%roundi(main_ref.player.position.distance_to(main_ref.manor.ALTAR_SITES[i])),maxi(8,roundi(12*u)),INK_JADE)
-			else:
-				_text(base+Vector2(50,77)*u,"守护净化 · 获取稀有材料",maxi(8,roundi(12*u)),Color("#b4c1a7"))
+		var i:=1 if altar.completed[0] else 0
+		if altar.available(i):
+			var dir: Vector2=(main_ref.manor.ALTAR_SITES[i]-main_ref.player.position).normalized()
+			var at:=detail.get_center()
+			var side:=dir.orthogonal()
+			draw_colored_polygon(PackedVector2Array([at+dir*8*u,at-dir*5*u+side*5*u,at-dir*5*u-side*5*u]),Color("#e6c77e"))
+			hint="距离 %d"%roundi(main_ref.player.position.distance_to(main_ref.manor.ALTAR_SITES[i]))
 		else:
-			_draw_altar_progress(Rect2(base+Vector2(23,69)*u,Vector2(191,9)*u),1.0,Color("#87caa4"),u)
-			_center_text(Rect2(base+Vector2(225,63)*u,Vector2(39,20)*u),"100%",maxi(9,roundi(13*u)),Color("#a6d6b6"))
+			hint="守护净化 · 获取稀有材料"
+	_center_text_outline(status_rect,status,_fit_font_size(status,status_rect.size.x,maxi(9,roundi(17*u)),8),Color("#e8b580") if active>=0 and not inside else Color("#eadfc6"),outline)
+	_draw_altar_progress(parts["progress"],ratio,jade,u)
+	_center_text_outline(parts["percent"],"%d%%"%floori(ratio*100.0),maxi(9,roundi(16*u)),Color("#f3dcb0"),outline)
+	if not hint.is_empty():
+		_center_text_outline(parts["hint"],hint,maxi(8,roundi(12*u)),Color("#f6d99a") if ready else Color("#d6d0bb"),1)
 
 
 func _reference_panel(rect: Rect2, accent: Color, unit: float) -> void:
@@ -564,11 +598,11 @@ func _draw_boss_arrival_warning(view: Vector2) -> void:
 func _boss_countdown_parts(rect: Rect2, remaining: int, u: float) -> Dictionary:
 	var label := "尸王现身"
 	var digits := "%02d:%02d" % [remaining/60,remaining%60]
-	var label_size := maxi(12,roundi(34*u))
-	var digit_size := maxi(16,roundi(31*u))
-	var label_width := 112*u
+	var label_size := maxi(12,roundi(42*u))
+	var digit_size := maxi(16,roundi(34*u))
+	var label_width := 150*u
 	var digit_width := INK_FONT.get_string_size(digits,HORIZONTAL_ALIGNMENT_LEFT,-1,digit_size).x
-	var gap := 7*u
+	var gap := 5*u
 	var start := rect.get_center().x-(label_width+digit_width+gap)*0.5
 	return {"label":label,"digits":digits,"label_size":label_size,"digit_size":digit_size,"label_rect":Rect2(start,rect.position.y,label_width,rect.size.y),"digit_rect":Rect2(start+label_width+gap,rect.position.y,digit_width,rect.size.y)}
 
@@ -621,14 +655,24 @@ func _draw_reference_hud(view: Vector2) -> void:
 	_draw_battle_clock(l["time"],u)
 	var goal: Dictionary = objective_data()
 	var objective: Rect2 = l["objective"]
-	var title_rect:=Rect2(objective.position,Vector2(objective.size.x,26*u))
-	_center_text_outline(title_rect,str(goal["title"]).replace("当前目标 · ",""),maxi(9,roundi(18*u)),Color("#ecd2a0"),1)
+	var title_rect:=Rect2(objective.position,Vector2(objective.size.x,28*u))
+	var goal_title:=str(goal["title"]).replace("当前目标 · ","")
 	var title_c:=title_rect.get_center()
-	for side: float in [-1.0,1.0]:
-		var at:=title_c+Vector2(side*75,0)*u
-		draw_line(at,at+Vector2(side*19,0)*u,Color("#b19a67",0.79),maxf(0.6,u),true)
-		_draw_hud_diamond(at,2.0,Color("#b19a67"),u)
-	var detail_rect := Rect2(objective.position+Vector2(0,25*u),Vector2(objective.size.x,36*u))
+	var survival:=str(goal["kind"])=="survival"
+	var title_size:=_fit_font_size(goal_title,(144 if survival else 250)*u,maxi(10,roundi(22*u)),8)
+	_center_text_outline(title_rect,goal_title,title_size,Color("#f0d7a5"),maxi(1,roundi(2*u)))
+	if survival:
+		var bronze:=Color("#b19a67")
+		var at:=title_c+Vector2(-78,0)*u
+		draw_line(at-Vector2(28,0)*u,at,Color(bronze,0.85),maxf(0.6,u),true)
+		_draw_hud_diamond(at,2.5,bronze,u)
+		# Small vermilion seal, beside (not over) the mission title.
+		var seal:=Rect2(title_c+Vector2(72,-11)*u,Vector2(13,23)*u)
+		draw_rect(seal,Color("#521816",0.87))
+		draw_rect(seal,Color("#d36b59"),false,maxf(0.7,u))
+		_center_text_outline(Rect2(seal.position,Vector2(seal.size.x,seal.size.y*0.5)),"镇",maxi(6,roundi(8*u)),Color("#e98572"),1)
+		_center_text_outline(Rect2(seal.position+Vector2(0,seal.size.y*0.5),Vector2(seal.size.x,seal.size.y*0.5)),"邪",maxi(6,roundi(8*u)),Color("#e98572"),1)
+	var detail_rect := Rect2(objective.position+Vector2(0,28*u),Vector2(objective.size.x,46*u))
 	if str(goal["kind"]) == "survival":
 		var parts := _boss_countdown_parts(detail_rect,int(goal["remaining_seconds"]),u)
 		var blood := _boss_countdown_color(int(goal["remaining_seconds"]))
@@ -986,18 +1030,18 @@ func _draw_kill_feedback(rect: Rect2, u: float) -> void:
 	var fade := 1.0-t
 	var center := rect.get_center()
 	var label := Rect2(rect.position+Vector2(0,2)*u,Vector2(rect.size.x,23*u))
-	_center_text_outline(label,"斩 邪",maxi(10,roundi(18*u)),Color("#e9cf98"),1)
+	_center_text_outline(label,"斩 邪",maxi(10,roundi(20*u)),Color("#f0d7a5"),1)
 	for side: float in [-1.0,1.0]:
-		_draw_hud_diamond(label.get_center()+Vector2(side*37,0)*u,3,Color("#bda171"),u)
+		_draw_hud_diamond(label.get_center()+Vector2(side*43,0)*u,3,Color("#bda171"),u)
 	var number := _format_kill_count(main_ref.kills)
 	var number_rect := Rect2(rect.position+Vector2(0,25)*u,Vector2(rect.size.x,52*u))
-	var size := _fit_font_size(number,rect.size.x-8*u,maxi(15,roundi((40.0+7.0*pulse)*u)),8)
+	var size := _fit_font_size(number,rect.size.x-8*u,maxi(15,roundi((47.0+7.0*pulse)*u)),8)
 	var tint := Color("#fff0c9").lerp(Color("#ffd5b1"),pulse)
 	_center_text_outline(number_rect,number,size,tint,maxi(1,roundi(2*u)))
 	# Dry vermilion brush underline; no frame or permanent pulsing glow.
 	var y := rect.position.y+80*u
-	var half := (34.0+12.0*pulse)*u
-	draw_colored_polygon(PackedVector2Array([Vector2(center.x-half,y+2*u),Vector2(center.x-half+9*u,y-1*u),Vector2(center.x+half,y-2*u),Vector2(center.x+half-6*u,y+1*u),Vector2(center.x-9*u,y+4*u)]),Color(INK_RED,0.86))
+	var half := (53.0+12.0*pulse)*u
+	draw_colored_polygon(PackedVector2Array([Vector2(center.x-half,y+6*u),Vector2(center.x-half+20*u,y+1*u),Vector2(center.x+half,y-6*u),Vector2(center.x+half-8*u,y-1*u),Vector2(center.x-9*u,y+4*u)]),Color("#cb5147",0.96))
 	if t < 1.0 and kill_feedback_delta>0:
 		var plus := Rect2(rect.position+Vector2(0,87-5*t)*u,Vector2(rect.size.x,20*u))
 		_center_text_outline(plus,"+"+_format_kill_count(kill_feedback_delta),maxi(9,roundi(17*u)),Color("#f8b08a",fade),1)

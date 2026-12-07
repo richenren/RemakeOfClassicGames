@@ -489,3 +489,7 @@ GitHub Actions 工作流：`.github/workflows/godot-prototype-tests.yml`
 - CI新增 `clock-hud/` 三张视口，第三张为明确标注的未来布局夹具，非融合实现；[47号实施记录](../docs/47-古铜刻漏战斗HUD与奥义布局.md)。
 - 初次CI 47796872394 通过；实际截图发现字形/名称对比度/刻漏比例问题，已补齐字体并再制作正式刻漏，复测2124项通过。
 - Godot 4.5.1 [CI 47797609459](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47797609459) 全部通过，实际三张视口复核。[净化与顶部HUD](../docs/previews/clock-hud-runtime.jpg)、[离坛衰减](../docs/previews/clock-hud-decay-render.jpg)、[未来布局夹具](../docs/previews/clock-hud-future-layout-preview.jpg)。
+
+### 方案 C 还原度复修
+- 本地Godot 4.7.2：2174项通过、0失败；新增50项法坛开放式布局断言。升级卡、战斗、奥义、输入与净化机制不变。
+- CI `clock-hud/` 从3张增加到4张，新增与反馈对应的00:16开局升级卡实际视口；原三张保留。见[47号文档复修记录](../docs/47-古铜刻漏战斗HUD与奥义布局.md)。
