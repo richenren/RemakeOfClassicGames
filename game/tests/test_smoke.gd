@@ -927,7 +927,7 @@ func _test_reference_hud_layout() -> void:
 	root.add_child(hud)
 	var center_rect := Rect2(17.0, 23.0, 241.0, 37.0)
 	var center_origin: Vector2 = hud._center_text_origin(center_rect, "居中测试 07:43", 16)
-	var font: Font = ThemeDB.fallback_font
+	var font: Font = hud.INK_FONT
 	var center_width: float = font.get_string_size("居中测试 07:43", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 16).x
 	var visual_center_x: float = center_origin.x + center_width * 0.5
 	var visual_center_y: float = center_origin.y + (font.get_descent(16) - font.get_ascent(16)) * 0.5
@@ -955,6 +955,7 @@ func _test_reference_hud_layout() -> void:
 		_check(layout["xp"].end.x < touch["heal_center"].x-touch["heal_hit_radius"],"经验栏避开操作区")
 		_check(bounds.encloses(touch["joystick_rect"]),"移动摇杆不越界")
 		_check(bounds.encloses(hud._ledger_layout(view)["panel"]) and hud._ledger_layout(view)["panel"].encloses(hud._ledger_layout(view)["button"]),"暂停及结算账册与操作按钮适配")
+	_check(hud.INK_FONT.has_char("镇".unicode_at(0)) and hud.INK_FONT.has_char("魔".unicode_at(0)), "墨玉字体内置中文，不依赖系统字体")
 	_check(load("res://assets/sprites/ui_ink/general_icons.webp").get_size()==Vector2(576,384),"六张通用及主动道具手绘图标图集正确")
 	for id in hud.INK_ICON_IDS:
 		_check(hud._ink_icon_region(id).size==Vector2(192,192),"通用图标独立源区域："+id)

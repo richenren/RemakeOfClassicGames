@@ -31,6 +31,7 @@ const HUD_SKILL_CLUSTER_FRAME: Texture2D = preload("res://assets/sprites/hud_ref
 const HUD_XP_FOOTER_FRAME: Texture2D = preload("res://assets/sprites/hud_reference/xp_footer.svg")
 const HUD_PAUSE_FRAME: Texture2D = preload("res://assets/sprites/hud_reference/pause_button.svg")
 
+const INK_FONT: Font = preload("res://assets/sprites/ui_ink/zhenmo_ink_ui.otf")
 const INK_ICONS: Texture2D = preload("res://assets/sprites/ui_ink/general_icons.webp")
 const INK_GRAIN: Texture2D = preload("res://assets/sprites/ui_ink/ink_grain.webp")
 const INK_JADE := Color("#82a99b")
@@ -193,14 +194,14 @@ func _draw_ornate_game_card(rect: Rect2, accent: Color, unit: float, red_trim: b
 		draw_arc(rect.position + Vector2(24.0, rect.size.y * 0.5) * unit, 72.0 * unit, PI * 0.72, PI * 1.20, 28, Color("#8f2928", 0.52), 1.4 * unit, true)
 
 func _center_text_outline(rect: Rect2, value: String, size: int, color: Color, outline_size: int = 1) -> void:
-	var font: Font = ThemeDB.fallback_font
+	var font: Font = INK_FONT
 	var origin := _center_text_origin(rect, value, size)
 	draw_string_outline(font, origin, value, HORIZONTAL_ALIGNMENT_LEFT, -1.0, size, outline_size, Color(0.015, 0.012, 0.01, 0.94))
 	draw_string(font, origin, value, HORIZONTAL_ALIGNMENT_LEFT, -1.0, size, color)
 
 
 func _fit_font_size(value: String, max_width: float, desired: int, minimum: int) -> int:
-	var font: Font = ThemeDB.fallback_font
+	var font: Font = INK_FONT
 	var size := maxi(minimum, desired)
 	while size > minimum and font.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1.0, size).x > max_width:
 		size -= 1
@@ -387,7 +388,7 @@ func _draw_reference_hud(view: Vector2) -> void:
 	var time_rect: Rect2 = l["time"]
 	for x in [time_rect.position.x,time_rect.end.x]:
 		draw_line(Vector2(x, time_rect.position.y+8*u),Vector2(x,time_rect.end.y-8*u),INK_RED,2*u,true)
-	_center_text(l["time"], _format_time(main_ref.elapsed_seconds), maxi(12,roundi(25*u)), INK_BONE)
+	_center_text_outline(l["time"], _format_time(main_ref.elapsed_seconds), maxi(12,roundi(25*u)), INK_BONE,2)
 	var goal: Dictionary = objective_data()
 	var objective: Rect2 = l["objective"]
 	draw_rect(Rect2(objective.position+Vector2(0,7)*u,Vector2(3,43)*u),INK_RED)
@@ -865,7 +866,7 @@ func _draw_level_up(view: Vector2) -> void:
 
 		var title_text := str(card.get("name", "未知术法"))
 		var title_size := maxi(11, roundi(18.0 * scale))
-		while title_size > 10 and ThemeDB.fallback_font.get_string_size(title_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, title_size).x > rect.size.x - 26.0 * scale:
+		while title_size > 10 and INK_FONT.get_string_size(title_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, title_size).x > rect.size.x - 26.0 * scale:
 			title_size -= 1
 		var title_y := art_rect.end.y + 6.0 * scale
 		_center_text(Rect2(rect.position.x + 12.0 * scale, title_y, rect.size.x - 24.0 * scale, 23.0 * scale), title_text, title_size, Color("#b8ad99") if locked_info else Color("#e6e2d5"))
@@ -1216,7 +1217,7 @@ func _uses_water_formation_card_art(icon_id: String) -> bool:
 	return icon_id in ["water_array", "ice_array", "cold_relic"]
 
 func _center_text_origin(rect: Rect2, value: String, size: int) -> Vector2:
-	var font: Font = ThemeDB.fallback_font
+	var font: Font = INK_FONT
 	var text_width := font.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1.0, size).x
 	var text_height := font.get_ascent(size) + font.get_descent(size)
 	var x := rect.position.x + maxf(0.0, (rect.size.x - text_width) * 0.5)
@@ -1226,7 +1227,7 @@ func _center_text_origin(rect: Rect2, value: String, size: int) -> Vector2:
 
 func _center_text(rect: Rect2, value: String, size: int, color: Color) -> void:
 	# draw_string() receives a baseline, not a top-left point. Center by actual font metrics.
-	draw_string(ThemeDB.fallback_font, _center_text_origin(rect, value, size), value, HORIZONTAL_ALIGNMENT_LEFT, -1.0, size, color)
+	draw_string(INK_FONT, _center_text_origin(rect, value, size), value, HORIZONTAL_ALIGNMENT_LEFT, -1.0, size, color)
 
 
 func _draw_wrapped_text(rect: Rect2, value: String, size: int, color: Color, max_lines: int = 2) -> void:
@@ -1234,7 +1235,7 @@ func _draw_wrapped_text(rect: Rect2, value: String, size: int, color: Color, max
 	var current := ""
 	for character in value:
 		var candidate := current + character
-		if not current.is_empty() and ThemeDB.fallback_font.get_string_size(candidate, HORIZONTAL_ALIGNMENT_LEFT, -1.0, size).x > rect.size.x:
+		if not current.is_empty() and INK_FONT.get_string_size(candidate, HORIZONTAL_ALIGNMENT_LEFT, -1.0, size).x > rect.size.x:
 			lines.append(current)
 			current = character
 			if lines.size() >= max_lines:
@@ -1244,7 +1245,7 @@ func _draw_wrapped_text(rect: Rect2, value: String, size: int, color: Color, max
 	if lines.size() < max_lines and not current.is_empty():
 		lines.append(current)
 	for i in range(lines.size()):
-		draw_string(ThemeDB.fallback_font, Vector2(rect.position.x, rect.position.y + size + float(i) * (size + 3)), lines[i], HORIZONTAL_ALIGNMENT_LEFT, rect.size.x, size, color)
+		draw_string(INK_FONT, Vector2(rect.position.x, rect.position.y + size + float(i) * (size + 3)), lines[i], HORIZONTAL_ALIGNMENT_LEFT, rect.size.x, size, color)
 
 
 func _draw_card_art(center: Vector2, icon_id: String, accent: Color, radius: float = 24.0) -> void:
@@ -1562,7 +1563,7 @@ func _draw_health_pill(rect: Rect2, ratio: float, fill_color: Color, outline: bo
 
 
 func _text(position: Vector2, value: String, size: int, color: Color) -> void:
-	draw_string(ThemeDB.fallback_font, position, value, HORIZONTAL_ALIGNMENT_LEFT, -1.0, size, color)
+	draw_string(INK_FONT, position, value, HORIZONTAL_ALIGNMENT_LEFT, -1.0, size, color)
 
 
 func _format_time(seconds: float) -> String:
@@ -1612,12 +1613,20 @@ func _ink_slot(rect: Rect2, id: String, label: String, evolved: bool, u: float) 
 	var art := Rect2(Vector2(rect.get_center().x-side/2,rect.position.y+3*u),Vector2.ONE*side)
 	var region := _skill_selection_art_region(id)
 	if region.has_area():
-		region = Rect2(region.get_center()-Vector2.ONE*104,Vector2.ONE*208)
+		if rect.size.x >= rect.size.y*1.30:
+			art = _skill_selection_fit_rect(Rect2(rect.position+Vector2(3,3)*u,rect.size-Vector2(6,22)*u))
+		else:
+			region = Rect2(region.get_center()-Vector2.ONE*104,Vector2.ONE*208)
 		draw_texture_rect_region(SKILL_SELECTION_PAINTED_ATLAS,art,region,Color.WHITE,false,true)
 	elif _ink_icon_region(id).has_area():
 		draw_texture_rect_region(INK_ICONS,art,_ink_icon_region(id))
 	elif not id.is_empty():
-		_draw_card_art(art.get_center(),id,INK_JADE,side*0.40)
+		var card_region := _skill_card_art_region(id)
+		if card_region.has_area():
+			card_region = Rect2(card_region.get_center()-Vector2.ONE*104,Vector2.ONE*208)
+			draw_texture_rect_region(SKILL_CARD_ART_ATLAS,art,card_region,Color.WHITE,false,true)
+		else:
+			_draw_card_art(art.get_center(),id,INK_JADE,side*0.40)
 	else:
 		_center_text(art,"·",maxi(12,roundi(22*u)),INK_JADE)
 	_center_text(Rect2(rect.position.x,rect.end.y-16*u,rect.size.x,16*u),label,maxi(8,roundi(11*u)),INK_BONE)
@@ -1667,7 +1676,7 @@ func _ledger_entries(view: Vector2) -> Array[Dictionary]:
 		var sid: String = ids[i] if i<ids.size() else ""
 		var key := "skill:"+sid if not sid.is_empty() else ""
 		var pos := Vector2(36+i*162,186) if result else Vector2(176+i*124,112)
-		var size := Vector2(148,108) if result else Vector2(106,82)
+		var size := Vector2(148,102) if result else Vector2(106,71)
 		entries.append({"rect":Rect2(p.position+pos*u,size*u),"icon":_shown_skill(sid,data),"label":"Lv%d"%data.get("level",0) if not sid.is_empty() else "未习","key":key,"evolved":not str(data.get("evolved","")).is_empty()})
 	var g := 0
 	for id in main_ref.GENERAL_UPGRADE_DEFS:

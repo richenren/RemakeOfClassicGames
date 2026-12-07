@@ -22,3 +22,6 @@ Godot 4.5.1 以 GitHub CI 为准。新增 `game/tests/capture_ink_ui.gd` 可在�
 ```bash
 godot --path game --rendering-method gl_compatibility --audio-driver Dummy --resolution 1280x720 --script res://tests/capture_ink_ui.gd -- /tmp/ink-ui
 ```
+
+### 图形验收补充：内置中文字体
+首轮 Godot 4.5.1 CI 通过 1160 项并成功捕获五页，但 Ubuntu 图形机缺中文系统字体，截图出现缺字方框。第二轮接入随工程分发的 `zhenmo_ink_ui.otf`：从 Noto Serif CJK SC Regular（SIL OFL 1.1）按当前 GDScript 文本及 ASCII 裁成 523 个字符的子集，重命名为 Zhenmo Ink UI，版权与授权见 `FONT-LICENSE.txt`。后续新增中文 UI 文案时，应以同一来源刷新字形子集、再做图形检查。调整结算术法横图与暂停首行的标签间距；本地 1161 项通过、0 失败。

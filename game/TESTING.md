@@ -400,3 +400,4 @@ GitHub Actions 工作流：`.github/workflows/godot-prototype-tests.yml`
 - 验证多分辨率、真实技能和进化图标 ID、暂停点击详情不继续、结果点击详情不重开、触屏短按与长按。六系 24 张原插画及战斗逻辑不变。
 - 图形截图 fixture：`res://tests/capture_ink_ui.gd`，在具备显示服务的环境中捕获实际 viewport；本地无显示服务，Godot 4.5.1 CI 与图形捕获须以实际结果为准。
 - 详细记录：[墨玉朱砂 B+ 界面重构](../docs/31-墨玉朱砂Bplus界面重构.md)。
+- 首轮 Godot 4.5.1 [CI](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47735837055) 通过 1160 项，五页 capture 成功；实际截图发现 CI 图形机不含中文系统字体，因而增加随项目分发的 OFL 宋体子集与中文字形断言，第二轮本地 1161 项通过、0 失败。
