@@ -478,6 +478,17 @@ func _boss_countdown_parts(rect: Rect2, remaining: int, u: float) -> Dictionary:
 	return {"label":label,"digits":digits,"label_size":label_size,"digit_size":digit_size,"label_rect":Rect2(start,rect.position.y,label_width,rect.size.y),"digit_rect":Rect2(start+label_width+gap,rect.position.y,digit_width,rect.size.y)}
 
 
+# The CJK ink font has very fine strokes; a one-pixel red inner
+# outline reinforces blood-red readability instead of a hollow dark outline.
+func _draw_boss_blood_text(rect: Rect2, value: String, size: int, blood: Color, u: float) -> void:
+	var origin := _center_text_origin(rect,value,size)
+	var edge := maxi(2,roundi(3*u))
+	var inner := maxi(1,roundi(u))
+	draw_string_outline(INK_FONT,origin,value,HORIZONTAL_ALIGNMENT_LEFT,-1,size,edge,Color("#350608",0.95))
+	draw_string_outline(INK_FONT,origin,value,HORIZONTAL_ALIGNMENT_LEFT,-1,size,inner,blood)
+	draw_string(INK_FONT,origin,value,HORIZONTAL_ALIGNMENT_LEFT,-1,size,blood.lightened(0.12))
+
+
 func _draw_reference_hud(view: Vector2) -> void:
 	var player = main_ref.player
 	if player == null:
@@ -498,8 +509,8 @@ func _draw_reference_hud(view: Vector2) -> void:
 	if str(goal["kind"]) == "survival":
 		var parts := _boss_countdown_parts(detail_rect,int(goal["remaining_seconds"]),u)
 		var blood := _boss_countdown_color(int(goal["remaining_seconds"]))
-		_center_text_outline(parts["label_rect"],parts["label"],parts["label_size"],blood,maxi(1,roundi(2*u)))
-		_center_text_outline(parts["digit_rect"],parts["digits"],parts["digit_size"],blood,maxi(1,roundi(2*u)))
+		_draw_boss_blood_text(parts["label_rect"],parts["label"],parts["label_size"],blood,u)
+		_draw_boss_blood_text(parts["digit_rect"],parts["digits"],parts["digit_size"],blood,u)
 	else:
 		_center_text(detail_rect,str(goal["detail"]),maxi(8,roundi(12*u)),INK_JADE)
 	var boss = main_ref.get_boss()
