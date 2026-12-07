@@ -136,12 +136,12 @@ func _reference_hud_layout(view: Vector2, owned_count: int = -1, general_count: 
 	var passive_cells: Array[Rect2] = []
 	for i in range(passive_count):
 		passive_cells.append(Rect2(passive_origin+Vector2(i*(passive_size+passive_gap),0)*row_scale,Vector2.ONE*passive_size*row_scale))
-	var health_width := 500.0*u
-	var status := Rect2(view.x*0.5-health_width*0.5,view.y-63*u,health_width,30*u)
+	var health := Rect2(view.x*0.5-200*u,view.y-61*u,400*u,24*u)
+	var level := Rect2(health.position.x-47*u,health.position.y-2*u,40*u,28*u)
+	var status := level.merge(health)
 	return {
 		"scale":u, "offset":Vector2.ZERO, "row_scale":row_scale,
-		"status":status, "level":Rect2(status.position,Vector2(48,30)*u),
-		"health":Rect2(status.position+Vector2(52,1)*u,Vector2(448,28)*u),
+		"status":status, "level":level, "health":health,
 		"kills":Rect2(view.x-edge-176*u, edge+78*u, 176*u, 108*u),
 		"time":Rect2(view.x*0.5-70*u, edge, 140*u, 36*u),
 		"boss":Rect2(view.x*0.5-245*u, edge+44*u, 490*u, 44*u),
@@ -422,9 +422,8 @@ func _draw_reference_hud(view: Vector2) -> void:
 	var health: Rect2 = l["health"]
 	var level: Rect2 = l["level"]
 	_draw_blood_rail(health,player.hp/maxf(1,player.max_hp),player_health_fx,u,true)
-	_draw_ornate_game_card(level,Color("#a48b60"),u,false)
-	_center_text_outline(level,"Lv%d"%player.level,maxi(9,roundi(16*u)),INK_BONE,1)
-	_center_text_outline(health,"%d/%d" % [ceili(player.hp),ceili(player.max_hp)],maxi(11,roundi(21*u)),INK_BONE,2)
+	_draw_player_level_seal(level,player.level,u)
+	_center_text_outline(health,"%d/%d" % [ceili(player.hp),ceili(player.max_hp)],maxi(10,roundi(19*u)),Color("#fff5e3"),maxi(1,roundi(1.5*u)))
 	_draw_kill_feedback(l["kills"],u)
 	var time_rect: Rect2 = l["time"]
 	for x in [time_rect.position.x,time_rect.end.x]:
@@ -478,12 +477,16 @@ func _draw_reference_hud(view: Vector2) -> void:
 		draw_rect(fill,Color("#5954b8"))
 		draw_rect(Rect2(fill.position,Vector2(fill.size.x,fill.size.y*0.40)),Color("#a4a1ff"))
 		draw_line(Vector2(fill.end.x,fill.position.y),fill.end,Color("#d5d0ff"),maxf(1.0,u))
-	_center_text_outline(l["xp_label"],"%d%%"%floori(ratio*100.0),maxi(9,roundi(13*u)),INK_BONE,1)
+	_center_text_outline(l["xp_label"],"%d%%"%floori(ratio*100.0),maxi(9,roundi(14*u)),INK_BONE,1)
+
+
+func _compact_skill_badge_rect(rect: Rect2, u: float) -> Rect2:
+	# Badge stays entirely inside the image frame, including at compact resolutions.
+	return Rect2(rect.end-Vector2(29,17)*u,Vector2(26,14)*u)
 
 
 func _draw_compact_skill_cell(rect: Rect2, id: String, level: int, evolved: bool, u: float, flash: float = 0.0) -> void:
-	# The HUD is a thumbnail strip, not a second build ledger.
-	draw_rect(rect,Color("#101a18",0.82))
+	draw_rect(rect,Color("#101a18",0.94))
 	var region := _skill_selection_art_region(id)
 	var art := rect.grow(-2*u)
 	if region.has_area():
@@ -491,15 +494,42 @@ func _draw_compact_skill_cell(rect: Rect2, id: String, level: int, evolved: bool
 		draw_texture_rect_region(SKILL_SELECTION_PAINTED_ATLAS,art,region,Color.WHITE,false,true)
 	else:
 		_draw_card_art(art.get_center(),id,INK_JADE,art.size.x*0.45)
-	var accent := INK_RED if evolved else INK_JADE
-	draw_rect(rect,Color(accent,0.85),false,maxf(0.65,u))
-	var badge := Rect2(rect.end-Vector2(23,14)*u,Vector2(23,14)*u)
-	draw_rect(badge,Color("#091210",0.86))
-	_center_text_outline(badge,"Lv%d"%level,maxi(8,roundi((10+2*clampf(flash/0.65,0,1))*u)),INK_BONE,1)
+	var accent := Color("#d3aa70") if evolved else INK_JADE
+	var badge := _compact_skill_badge_rect(rect,u)
+	# A restrained dark fade behind the number instead of a box over the frame.
+	draw_rect(badge,Color("#080e0d",0.80))
+	var label := "Lv%d"%level
+	var font_size := _fit_font_size(label,badge.size.x-2*u,maxi(7,roundi((12+clampf(flash/0.65,0,1))*u)),6)
+	_center_text_outline(badge,label,font_size,Color("#fff4de"),1)
 	if evolved:
-		var seal := Rect2(rect.position+Vector2(1,1)*u,Vector2.ONE*14*u)
-		draw_rect(seal,INK_RED)
-		_center_text(seal,"化",maxi(8,roundi(10*u)),INK_BONE)
+		var seal := Rect2(rect.position+Vector2(3,3)*u,Vector2.ONE*13*u)
+		draw_rect(seal,Color("#874237",0.95))
+		_center_text_outline(seal,"化",maxi(7,roundi(10*u)),Color("#fff4de"),1)
+	# Always draw the complete border last. Small jade corner highlights echo the original concept.
+	draw_rect(rect,Color("#182321"),false,maxf(0.65,2*u))
+	draw_rect(rect.grow(-0.8*u),Color(accent,0.92),false,maxf(0.6,u))
+	for corner in [Vector2(1,1),Vector2(-1,1),Vector2(1,-1),Vector2(-1,-1)]:
+		var p := Vector2(rect.position.x+1.4*u if corner.x>0 else rect.end.x-1.4*u,rect.position.y+1.4*u if corner.y>0 else rect.end.y-1.4*u)
+		var c := accent.lightened(0.25)
+		draw_line(p,p+Vector2(corner.x*5*u,0),c,maxf(0.7,1.2*u),true)
+		draw_line(p,p+Vector2(0,corner.y*5*u),c,maxf(0.7,1.2*u),true)
+
+
+func _draw_player_level_seal(rect: Rect2, level: int, u: float) -> void:
+	# A single clean ink-jade plaque, with a slim bronze rim and restrained inner bevel.
+	var corners := PackedVector2Array([
+		rect.position+Vector2(4,0)*u,Vector2(rect.end.x-4*u,rect.position.y),
+		Vector2(rect.end.x,rect.position.y+4*u),Vector2(rect.end.x,rect.end.y-4*u),
+		rect.end-Vector2(4,0)*u,Vector2(rect.position.x+4*u,rect.end.y),
+		Vector2(rect.position.x,rect.end.y-4*u),Vector2(rect.position.x,rect.position.y+4*u)])
+	draw_colored_polygon(corners,Color("#172522"))
+	var outline := corners.duplicate()
+	outline.append(corners[0])
+	draw_polyline(outline,Color("#b69a70"),maxf(0.8,1.35*u),true)
+	draw_line(rect.position+Vector2(5,3)*u,Vector2(rect.end.x-5*u,rect.position.y+3*u),Color("#738d77",0.62),maxf(0.6,u),true)
+	var label := "Lv%d"%level
+	var size := _fit_font_size(label,rect.size.x-6*u,maxi(9,roundi(15*u)),7)
+	_center_text_outline(rect,label,size,Color("#fff0d5"),1)
 
 
 func _track_health(track: Dictionary, ratio: float, delta: float, reset: bool) -> Dictionary:
@@ -571,11 +601,14 @@ func _advance_vital_feedback(delta: float) -> void:
 func _draw_skill_flash(rect: Rect2, key: String, u: float) -> void:
 	var strength := clampf(float(hud_skill_flashes.get(key,0.0))/0.65,0.0,1.0)
 	if strength > 0:
-		draw_rect(rect.grow(u),Color("#ffdc94",strength),false,maxf(1.0,2*u))
+		draw_rect(rect.grow(-0.6*u),Color("#ffdc94",strength),false,maxf(0.8,1.5*u))
 
 
 func _draw_blood_rail(rect: Rect2, ratio: float, track: Dictionary, u: float, is_player: bool) -> void:
-	# Original aged-bronze frame plus clipped flowing cinnabar filaments.
+	if is_player:
+		_draw_player_blood_pill(rect,ratio,track,u)
+		return
+	# Preserve the approved boss bar placement and geometry.
 	ratio = clampf(ratio,0.0,1.0)
 	var frame := rect.grow(3*u)
 	var bronze := Color("#a78b60")
@@ -594,7 +627,7 @@ func _draw_blood_rail(rect: Rect2, ratio: float, track: Dictionary, u: float, is
 	var width := rect.size.x*display
 	if width <= 0.0:
 		return
-	var pulse := (0.08+0.06*sin(ui_clock*5.0)) if is_player and ratio <= 0.25 and main_ref.state=="playing" else 0.0
+	var pulse := 0.0
 	var hit := float(track.get("hit",0.0))*0.18
 	var tint := Color("#ff6750")
 	for i in range(8):
@@ -613,9 +646,108 @@ func _draw_blood_rail(rect: Rect2, ratio: float, track: Dictionary, u: float, is
 		draw_polyline(points,Color("#ff694c",0.20+hit),maxf(0.6,u*0.8),true)
 	draw_line(rect.position,rect.position+Vector2(width,0),Color("#f7775b",0.7),maxf(0.65,u),true)
 	draw_line(rect.position+Vector2(width,0),rect.position+Vector2(width,rect.size.y),Color("#ffb18a",0.92),maxf(1.0,1.3*u),true)
+
+
+func _hud_capsule(rect: Rect2) -> PackedVector2Array:
+	var r := rect.size.y*0.5
+	var points := PackedVector2Array()
+	var right := Vector2(rect.end.x-r,rect.get_center().y)
+	var left := Vector2(rect.position.x+r,rect.get_center().y)
+	for i in range(17):
+		var angle := -PI*0.5+PI*float(i)/16.0
+		points.append(right+Vector2(cos(angle),sin(angle))*r)
+	for i in range(17):
+		var angle := PI*0.5+PI*float(i)/16.0
+		points.append(left+Vector2(cos(angle),sin(angle))*r)
+	return points
+
+
+func _hud_clip_axis(points: PackedVector2Array, axis: int, limit: float, greater: bool) -> PackedVector2Array:
+	# Sutherland-Hodgman half-plane clip: no fake minimum fill or spill outside round ends.
+	var result := PackedVector2Array()
+	if points.is_empty():
+		return result
+	var previous := points[-1]
+	var prev_inside := previous[axis]>=limit if greater else previous[axis]<=limit
+	for point in points:
+		var inside := point[axis]>=limit if greater else point[axis]<=limit
+		if inside != prev_inside:
+			var t := (limit-previous[axis])/(point[axis]-previous[axis])
+			var crossing := previous.lerp(point,t)
+			crossing[axis] = limit
+			if result.is_empty() or result[-1].distance_squared_to(crossing)>0.00000001:
+				result.append(crossing)
+		if inside and (result.is_empty() or result[-1].distance_squared_to(point)>0.00000001):
+			result.append(point)
+		previous = point
+		prev_inside = inside
+	if result.size()>1 and result[0].distance_squared_to(result[-1])<=0.00000001:
+		result.resize(result.size()-1)
+	return result
+
+
+func _hud_capsule_fill(rect: Rect2, from_ratio: float, to_ratio: float) -> PackedVector2Array:
+	if to_ratio<=from_ratio:
+		return PackedVector2Array()
+	var shape := _hud_capsule(rect)
+	shape = _hud_clip_axis(shape,0,rect.position.x+rect.size.x*clampf(from_ratio,0,1),true)
+	return _hud_clip_axis(shape,0,rect.position.x+rect.size.x*clampf(to_ratio,0,1),false)
+
+
+func _hud_capsule_y_range(rect: Rect2, x: float) -> Vector2:
+	var r := rect.size.y*0.5
+	var dx := maxf(0.0,absf(x-rect.get_center().x)-(rect.size.x*0.5-r))
+	var dy := sqrt(maxf(0.0,r*r-dx*dx))
+	return Vector2(rect.get_center().y-dy,rect.get_center().y+dy)
+
+
+func _draw_player_blood_pill(rect: Rect2, ratio: float, track: Dictionary, u: float) -> void:
+	ratio = clampf(ratio,0.0,1.0)
+	var outer := _hud_capsule(rect.grow(2.5*u))
+	draw_colored_polygon(outer,Color("#40352a"))
+	var outline := outer.duplicate()
+	outline.append(outer[0])
+	draw_polyline(outline,Color("#b39a70"),maxf(0.8,1.1*u),true)
+	draw_colored_polygon(_hud_capsule(rect.grow(1.0*u)),Color("#0b100e"))
+	draw_colored_polygon(_hud_capsule(rect),Color("#190f10"))
+	var trail := maxf(ratio,clampf(float(track.get("trail",ratio)),0,1))
+	var residue := _hud_capsule_fill(rect,ratio,trail)
+	if residue.size()>=3:
+		draw_colored_polygon(residue,Color("#d67c6b",0.85))
+	var display := clampf(float(track.get("display",ratio)),0.0,ratio) if is_equal_approx(float(track.get("value",ratio)),ratio) else ratio
+	var fill := _hud_capsule_fill(rect,0.0,display)
+	if fill.size()<3:
+		return
+	var pulse := (0.06+0.05*sin(ui_clock*5.0)) if ratio<=0.25 and main_ref.state=="playing" else 0.0
+	var hit := float(track.get("hit",0.0))*0.18
+	# Continuous gradient made of clipped bands; all health layers obey the same rounded mask.
+	for i in range(8):
+		var t := float(i)/7.0
+		var color := Color("#74131c").lerp(Color("#d23932"),sin(t*PI)*0.82+0.15)
+		color = color.lerp(Color("#ff6750"),clampf(pulse+hit,0,1))
+		var band := _hud_clip_axis(fill,1,rect.position.y+rect.size.y*i/8.0,true)
+		band = _hud_clip_axis(band,1,rect.position.y+rect.size.y*(i+1)/8.0+0.12,false)
+		if band.size()>=3:
+			draw_colored_polygon(band,color)
+	var width := rect.size.x*display
+	if width>3*u:
+		for i in range(3):
+			var points := PackedVector2Array()
+			var samples := clampi(ceili(width/maxf(1.0,8*u)),2,64)
+			for j in range(samples+1):
+				var x := lerpf(rect.position.x+minf(2*u,width*0.5),rect.position.x+width-minf(1*u,width*0.25),float(j)/samples)
+				var y := rect.position.y+rect.size.y*(0.30+0.18*i+0.09*sin((x-rect.position.x)/maxf(u,0.001)*0.055+ui_clock*(0.8+i*0.25)+i*2.2))
+				var bounds := _hud_capsule_y_range(rect.grow(-0.8*u),x)
+				points.append(Vector2(x,clampf(y,bounds.x,bounds.y)))
+			draw_polyline(points,Color("#ff7656",0.18+hit),maxf(0.5,0.65*u),true)
+	if display<0.999:
+		var tip_x := rect.position.x+width
+		var tip := _hud_capsule_y_range(rect,tip_x)
+		if tip.y-tip.x>2*u:
+			draw_line(Vector2(tip_x,tip.x+0.65*u),Vector2(tip_x,tip.y-0.65*u),Color("#ffbd9a",0.82),maxf(0.7,u),true)
 	var heal := float(track.get("heal",0.0))
-	if is_player and heal>0:
-		draw_rect(Rect2(rect.position,Vector2(width,rect.size.y)),Color("#83e5ab",heal*0.18))
+	if heal>0:
+		draw_colored_polygon(fill,Color("#83e5ab",heal*0.18))
 
 
 func _advance_kill_feedback(delta: float) -> void:

@@ -56,6 +56,7 @@ func _capture() -> void:
 	main.skills.erase("water_array")
 	await _shot("06-hud-three-skills")
 	main.skills = saved
+	await _capture_hud_edges()
 	await _capture_kill_pulse()
 	await _capture_health_pulse()
 	main.kills = 126
@@ -150,3 +151,35 @@ func _capture_health_pulse() -> void:
 	main.player.xp = 16
 	main.hud.set_process(true)
 	print("Saved 24 health feedback viewport frames")
+
+# Snapshot real HUD at low/full/zero HP and a two-skill build, then restore the original fixture.
+func _capture_hud_edges() -> void:
+	var folder := out_dir.path_join("hud-edges")
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder)) != OK:
+		push_error("Cannot create HUD edge capture directory")
+		quit(1)
+		return
+	var saved_skills: Dictionary = main.skills.duplicate(true)
+	var saved_general: Dictionary = main.general_upgrade_levels.duplicate(true)
+	var saved_hp: float = main.player.hp
+	var saved_level: int = main.player.level
+	main.skills = {"fire_talisman":{"level":3,"branch":"","evolved":""},"thunder_talisman":{"level":1,"branch":"","evolved":""}}
+	main.general_upgrade_levels = {"swift_step":0,"spirit_gain":0,"spirit_sense":0,"vitality":0}
+	main.player.level = 5
+	for entry in [["full",1.0],["low",0.01],["zero",0.0]]:
+		main.player.hp = main.player.max_hp*float(entry[1])
+		main.hud.player_health_fx.clear()
+		main.hud._advance_vital_feedback(0.0)
+		main.hud.queue_redraw()
+		await RenderingServer.frame_post_draw
+		var image := root.get_texture().get_image()
+		if image.save_png(folder.path_join(str(entry[0])+".png")) != OK:
+			push_error("Failed to save HUD edge capture")
+			quit(1)
+			return
+	main.skills = saved_skills
+	main.general_upgrade_levels = saved_general
+	main.player.hp = saved_hp
+	main.player.level = saved_level
+	main.hud.player_health_fx.clear()
+	main.hud._advance_vital_feedback(0.0)

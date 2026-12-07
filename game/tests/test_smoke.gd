@@ -943,7 +943,23 @@ func _test_reference_hud_layout() -> void:
 		_check(layout["status"].position.y > layout["boss"].end.y and layout["boss"].end.x < layout["objective"].position.x,"底部生命与顶部Boss及目标不交叠")
 		_check(layout["time"].get_center().x == view.x*0.5,"生存时间常驻居中")
 		_check(layout["slots"].end.y < layout["health"].position.y and layout["health"].end.y < layout["xp_label"].position.y,"技能在生命上方且经验独立贴底")
-		_check(bounds.encloses(layout["health"]) and layout["health"].size.y >= 27*layout["scale"] and layout["health"].size.x >= 440*layout["scale"],"玩家长血条清晰且不越界")
+		_check(bounds.encloses(layout["health"]) and is_equal_approx(layout["health"].size.y,24*layout["scale"]) and is_equal_approx(layout["health"].size.x,400*layout["scale"]),"人物血条缩至400×24，不越界")
+		_check(is_equal_approx(layout["health"].get_center().x,view.x*0.5),"人物血量文字与技能区、经验百分比中轴对齐")
+		_check(layout["level"].end.x+4*layout["scale"] < layout["health"].position.x and is_equal_approx(layout["level"].get_center().y, layout["health"].get_center().y),"等级牌独立，不交叠圆形血条")
+		var rail: Rect2 = layout["health"]
+		_check(hud._hud_capsule_fill(rail,0.0,0.0).is_empty(),"零生命不绘制填充")
+		for ratio in [0.01,0.10,0.38,0.82,0.99,1.0]:
+			var poly: PackedVector2Array = hud._hud_capsule_fill(rail,0.0,ratio)
+			_check(poly.size()>=3 and not Geometry2D.triangulate_polygon(poly).is_empty(),"圆角生命%.0f%%填充可三角化"%[ratio*100])
+			var limit: float = rail.position.x+rail.size.x*ratio
+			var max_x := -INF
+			for point in poly:
+				max_x = maxf(max_x,point.x)
+			_check(is_equal_approx(max_x,limit),"圆角血条不虚增低血量")
+		var full: PackedVector2Array = hud._hud_capsule_fill(rail,0.0,1.0)
+		_check(not Geometry2D.is_point_in_polygon(rail.position+Vector2.ONE*0.5*layout["scale"],full),"圆形端头四角不会被填充")
+		var residue: PackedVector2Array = hud._hud_capsule_fill(rail,0.82,1.0)
+		_check(residue.size()>=3 and not Geometry2D.triangulate_polygon(residue).is_empty(),"满血受伤残影裁切可渲染")
 		_check(layout["boss_health"].size.y >= 16*layout["scale"]-0.01 and layout["boss"].grow(0.1).encloses(layout["boss_health"]),"Boss血条加粗且保留原位置")
 		_check(layout["slots"].size.y <= 46.1*layout["scale"] and layout["slots"].size.x <= 202.1*layout["scale"],"四个技能缩略图仅占紧凑空间")
 		_check(layout["kills"].position.y > layout["objective"].end.y and layout["kills"].position.x > layout["boss"].end.x and not layout["kills"].intersects(layout["status"]),"右侧击杀计数避开目标、Boss及头像")
@@ -955,6 +971,8 @@ func _test_reference_hud_layout() -> void:
 		_check(cells.size()==4,"四个自动技能槽完整")
 		for i in range(4):
 			_check(layout["slots"].grow(0.1).encloses(cells[i]),"自动技能槽在底部栏内")
+			var badge: Rect2 = hud._compact_skill_badge_rect(cells[i],layout["row_scale"])
+			_check(cells[i].grow(-1.8*layout["row_scale"]).encloses(badge),"等级徽记完整位于内边框，不遮挡外框")
 			if i>0:
 				_check(not cells[i].intersects(cells[i-1]),"技能槽无热区重叠")
 		var touch: Dictionary = hud._touch_layout(view)
