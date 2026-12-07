@@ -97,7 +97,7 @@ const AUTO_SKILL_DEFS := {
 }
 
 const ARTIFACT_DEFS := {
-	"cold_relic": {"name": "寒魄法器", "desc": "每级寒潮阵伤害与减速时长各 +12%", "icon": "cold_relic"},
+	"cold_relic": {"name": "寒魄法器", "desc": "寒潮阵每级伤害/减速时长+12%", "icon": "cold_relic"},
 	"thunder_seal": {"name": "天雷法印", "desc": "每级雷符伤害 +15%", "icon": "thunder_seal"},
 	"talisman_scroll": {"name": "符箓秘卷", "desc": "每级火符伤害 +12%", "icon": "talisman_scroll"},
 	"sword_manual": {"name": "御剑诀", "desc": "每级铜钱剑伤害 +12%", "icon": "sword_manual"},

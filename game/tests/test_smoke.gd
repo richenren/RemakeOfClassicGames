@@ -1466,6 +1466,8 @@ func _test_artifact_skill_gate() -> void:
 			_check(main._can_acquire_artifact(other_relic),"获取%s兼修后开启对应法器" % other)
 			var compatible: Dictionary=main._artifact_card(other_relic,"artifact_acquire")
 			_check(compatible["category"]=="兼修法器" and main.hud._card_tag(compatible)=="兼修法器" and not compatible["desc"].contains("进化") and not compatible["desc"].contains("不满足"),"兼修%s卡显示实际被动增益，不误报进化条件" % other)
+			if other_relic=="cold_relic":
+				_check(main.hud._card_description_lines(compatible["desc"],186.0,12).size()==1,"寒魄法器实际效果在基准卡片宽度完整显示")
 			main._apply_upgrade(main._artifact_card(other_relic,"artifact_acquire"))
 			_check(main._artifact_level(other_relic)==1 and main._can_level_artifact(other_relic),"有对应术法的兼修法器可以正常获取和升级")
 			main.artifacts.clear()
