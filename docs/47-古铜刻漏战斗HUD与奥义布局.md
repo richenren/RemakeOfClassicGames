@@ -20,3 +20,5 @@
 - CI 新增 clock-hud 三张实际视口，分别为当前真实净化和奥义、离坛衰减，以及仅展示未来排版的图形夹具；保留既有全部截图。
 
 - Godot 4.5.1 [CI 47796872394](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47796872394) 首次导入/回归/启动/实际视口通过；人工检视发现未来排版预览新字形缺失、名称颜色过暗、初版刻漏偏窄，已重新生成宽矮轮廓的透明刻漏，奥义名称13px暖白元素淡色，并以同源Noto Serif CJK SC扩充字体子集（保留592旧字形、新增8字形至600，保持OFL授权及改名）。本地复测2124通过，0失败。
+- Godot 4.5.1 [CI 47797609459](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47797609459) 导入、回归、启动、实际Mesa视口再验证均通过；人工复核新刻漏、600字形子集、金色目标/计时、玉绿净化和暖赭衰减及三槽名称完整。
+- [当前实际战斗HUD](previews/clock-hud-runtime.jpg)，[离坛衰减真实视口](previews/clock-hud-decay-render.jpg)，[未来三奥义排版测试夹具](previews/clock-hud-future-layout-preview.jpg)（由真实引擎使用正式资源绘制，图中第2/3位及1/2/3键帽仅为排版预览，并非真实战斗可用）。
