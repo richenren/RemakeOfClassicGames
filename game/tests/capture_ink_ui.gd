@@ -190,6 +190,23 @@ func _capture_lingfu_cards() -> void:
 	print("Saved 30 lingfu animation frames and hovered real viewport")
 
 
+func _capture_boss_warning() -> void:
+	var folder:=out_dir.path_join("boss-warning")
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder))!=OK:
+		quit(1)
+		return
+	# Same viewport, two complete slow cycles at 100 ms intervals.
+	for i in range(26):
+		main.elapsed_seconds=450.0+float(i)*0.1
+		main.hud.queue_redraw()
+		await process_frame
+		await RenderingServer.frame_post_draw
+		if root.get_texture().get_image().save_jpg(folder.path_join("pulse-%02d.jpg"%i),0.91)!=OK:
+			push_error("Failed to capture boss warning")
+			quit(1)
+	print("Saved 26 blood warning pulse frames")
+
+
 func _capture_refinements() -> void:
 	var folder := out_dir.path_join("refinements")
 	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder)) != OK:
@@ -211,8 +228,10 @@ func _capture_refinements() -> void:
 	main.state="level_up"
 	await _shot("refinements/01-choice-countdown")
 	main.state="playing"
-	main.elapsed_seconds=450.0
+	main.elapsed_seconds=450.625
 	await _shot("refinements/02-final-countdown")
+	await _capture_boss_warning()
+	main.elapsed_seconds=451.25
 	# Place the actor at the exact physical stop in front of the diagonal coffin.
 	var start: Vector2 = Vector2(1135,443)*main.manor.SCALE
 	p.position=main.manor.clip_segment(start,Vector2(1179,443)*main.manor.SCALE,13.0)

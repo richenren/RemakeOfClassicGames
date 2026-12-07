@@ -1252,7 +1252,21 @@ func _test_responsive_layout() -> void:
 		var battle: Dictionary=hud._reference_hud_layout(view,4,4)
 		_check(reroll_rect.end.y<battle["skill_row"].position.y and panel.position.y>battle["boss_health"].end.y,"升级面板及刷新按钮避让顶部Boss和底部技能区")
 		_check(panel.size.x<=view.x*0.56+0.1,"灵符卡区域不超过视口宽度56%")
+		var objective: Rect2=battle["objective"]
+		var u: float=battle["scale"]
+		var detail:=Rect2(objective.position+Vector2(0,25*u),Vector2(objective.size.x,36*u))
+		var parts: Dictionary=hud._boss_countdown_parts(detail,480,u)
+		var label_rect: Rect2=parts["label_rect"]
+		var digit_rect: Rect2=parts["digit_rect"]
+		_check(objective.encloses(label_rect) and objective.encloses(digit_rect) and label_rect.end.x<digit_rect.position.x,"血色倒计时放大且标签与数字不重叠")
+
 	_check(hud._boss_countdown_color(333).r>hud._boss_countdown_color(333).g and hud._boss_countdown_color(60).r>hud._boss_countdown_color(333).r,"尸王倒计时使用血红色且末一分钟加强亮度")
+	_check(hud._boss_warning_alpha(30.01,"playing",false)==0.0 and hud._boss_warning_alpha(30.0,"playing",false)==0.0,"仅最后30秒开始平滑红色警报")
+	_check(is_equal_approx(hud._boss_warning_alpha(29.375,"playing",false),0.15),"单次警报峰值可见且限制遮挡")
+	_check(is_equal_approx(hud._boss_warning_alpha(28.125,"playing",false),0.15) and is_zero_approx(hud._boss_warning_alpha(28.75,"playing",false)),"警报按1.25秒规律循环")
+	_check(hud._boss_warning_alpha(29.375,"paused",false)==0.0 and hud._boss_warning_alpha(29.375,"level_up",false)==0.0,"暂停和技能选择时停止全屏警报")
+	_check(hud._boss_warning_alpha(0.0,"playing",false)==0.0 and hud._boss_warning_alpha(29.375,"playing",true)==0.0 and hud._boss_warning_alpha(29.375,"game_over",false)==0.0,"尸王登场或本局结束立即清除警报")
+
 	hud.queue_free()
 
 func _test_reference_hud_layout() -> void:

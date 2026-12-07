@@ -36,6 +36,9 @@ const INK_ICONS: Texture2D = preload("res://assets/sprites/ui_ink/general_icons.
 const INK_GRAIN: Texture2D = preload("res://assets/sprites/ui_ink/ink_grain.webp")
 const INK_JADE := Color("#82a99b")
 const INK_RED := Color("#c35d4f")
+const BOSS_WARNING_SECONDS := 30.0
+const BOSS_WARNING_PERIOD := 1.25
+const BOSS_WARNING_MAX_ALPHA := 0.15
 const INK_BONE := Color("#e6e2d5")
 const INK_ICON_IDS := ["swift_step", "spirit_gain", "spirit_sense", "vitality", "control_art", "heal"]
 var touch_mode := false
@@ -112,6 +115,7 @@ func _draw() -> void:
 	# Dim the world, not the status HUD: owned skills and health remain readable.
 	if main_ref.state == "level_up":
 		draw_rect(Rect2(Vector2.ZERO, view), Color(0.006, 0.009, 0.014, 0.42))
+	_draw_boss_arrival_warning(view)
 	_draw_reference_hud(view)
 	if main_ref.state == "playing":
 		_draw_reference_tooltip(view)
@@ -433,7 +437,45 @@ func _draw_auto_skill_rail(rect: Rect2, unit: float) -> void:
 		_center_text_outline(level_rect, "Lv%d" % int(data.get("level", 1)), maxi(11, roundi(15.0 * unit)), Color("#fff0c7"), 1)
 
 func _boss_countdown_color(remaining: int) -> Color:
-	return Color("#ff8470") if remaining <= 60 else Color("#e87062")
+	return Color("#ff4047") if remaining <= 60 else Color("#f52c38")
+
+
+# Uses gameplay time, not the UI clock: a pause or card selection never advances the pulse.
+static func _boss_warning_alpha(remaining: float, state: String, spawned: bool) -> float:
+	if state != "playing" or spawned or remaining <= 0.0 or remaining > BOSS_WARNING_SECONDS:
+		return 0.0
+	var phase := fposmod(BOSS_WARNING_SECONDS-remaining,BOSS_WARNING_PERIOD)/BOSS_WARNING_PERIOD
+	return BOSS_WARNING_MAX_ALPHA*(0.5-0.5*cos(TAU*phase))
+
+
+func _draw_boss_arrival_warning(view: Vector2) -> void:
+	var profile: Dictionary = main_ref.get_boss_ui_profile()
+	var remaining := float(profile.get("spawn_time",480.0))-float(main_ref.elapsed_seconds)
+	var alpha := _boss_warning_alpha(remaining,main_ref.state,main_ref.boss_spawned)
+	if alpha <= 0.001:
+		return
+	# Full-screen translucent blood tint, with a soft perimeter; HUD is drawn above it.
+	draw_rect(Rect2(Vector2.ZERO,view),Color("#df001a",alpha))
+	var inset := minf(view.x,view.y)*0.15
+	var outer := PackedVector2Array([Vector2.ZERO,Vector2(view.x,0),view,Vector2(0,view.y)])
+	var inner := PackedVector2Array([Vector2(inset,inset),Vector2(view.x-inset,inset),view-Vector2.ONE*inset,Vector2(inset,view.y-inset)])
+	var edge := Color("#b80018",alpha*1.25)
+	var clear := Color("#b80018",0.0)
+	for i in range(4):
+		var j := (i+1)%4
+		draw_polygon(PackedVector2Array([outer[i],outer[j],inner[j],inner[i]]),PackedColorArray([edge,edge,clear,clear]))
+
+
+func _boss_countdown_parts(rect: Rect2, remaining: int, u: float) -> Dictionary:
+	var label := "尸王现身"
+	var digits := "%02d:%02d" % [remaining/60,remaining%60]
+	var label_size := maxi(9,roundi(19*u))
+	var digit_size := maxi(13,roundi(26*u))
+	var label_width := INK_FONT.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,label_size).x
+	var digit_width := INK_FONT.get_string_size(digits,HORIZONTAL_ALIGNMENT_LEFT,-1,digit_size).x
+	var gap := 7*u
+	var start := rect.get_center().x-(label_width+digit_width+gap)*0.5
+	return {"label":label,"digits":digits,"label_size":label_size,"digit_size":digit_size,"label_rect":Rect2(start,rect.position.y,label_width,rect.size.y),"digit_rect":Rect2(start+label_width+gap,rect.position.y,digit_width,rect.size.y)}
 
 
 func _draw_reference_hud(view: Vector2) -> void:
@@ -452,9 +494,12 @@ func _draw_reference_hud(view: Vector2) -> void:
 	var goal: Dictionary = objective_data()
 	var objective: Rect2 = l["objective"]
 	_center_text(Rect2(objective.position,Vector2(objective.size.x,28*u)),str(goal["title"]).replace("当前目标 · ",""),maxi(9,roundi(16*u)),INK_BONE)
-	var detail_rect := Rect2(objective.position+Vector2(0,28*u),Vector2(objective.size.x,27*u))
+	var detail_rect := Rect2(objective.position+Vector2(0,25*u),Vector2(objective.size.x,36*u))
 	if str(goal["kind"]) == "survival":
-		_center_text_outline(detail_rect,str(goal["detail"]).replace("尸王现身倒计时","尸王现身"),maxi(9,roundi(15*u)),_boss_countdown_color(int(goal["remaining_seconds"])),1)
+		var parts := _boss_countdown_parts(detail_rect,int(goal["remaining_seconds"]),u)
+		var blood := _boss_countdown_color(int(goal["remaining_seconds"]))
+		_center_text_outline(parts["label_rect"],parts["label"],parts["label_size"],blood,maxi(1,roundi(2*u)))
+		_center_text_outline(parts["digit_rect"],parts["digits"],parts["digit_size"],blood,maxi(1,roundi(2*u)))
 	else:
 		_center_text(detail_rect,str(goal["detail"]),maxi(8,roundi(12*u)),INK_JADE)
 	var boss = main_ref.get_boss()
