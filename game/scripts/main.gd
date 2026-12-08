@@ -1628,7 +1628,7 @@ func fusion_eligible_id() -> String:
 	var id:=FUSION_RECIPES.pair_id(primary_element,secondary_element)
 	if id.is_empty() or not _has_complete_evolution(primary_element) or not _has_complete_evolution(secondary_element):
 		return ""
-	if ultimate.element!=primary_element or secondary_ultimate.element!=secondary_element or not fusion_ultimate.available(id):
+	if ultimate.element!=primary_element or secondary_ultimate.element!=secondary_element or not fusion_ultimate.ensure_production_runtime(id):
 		return ""
 	return id
 

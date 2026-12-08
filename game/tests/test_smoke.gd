@@ -58,6 +58,7 @@ func _run_tests() -> void:
 	await _test_altar_navigation_and_results()
 	await _test_dual_specialization()
 	await _test_fusion_framework()
+	await _test_production_fusions()
 
 	main.queue_free()
 	await process_frame
@@ -66,6 +67,74 @@ func _run_tests() -> void:
 	await _test_ink_ui_runtime()
 	print("=== 测试汇总：%d 通过，%d 失败 ===" % [passed, failed])
 	quit(1 if failed > 0 else 0)
+
+func _test_production_fusions() -> void:
+	var fixture=preload("res://tests/fusion_fixture.gd")
+	for pair in [["metal","thunder"],["water","thunder"],["fire","earth"],["thunder","metal"],["thunder","water"],["earth","fire"]]:
+		var main: Variant=MAIN_SCENE.instantiate()
+		root.add_child(main)
+		main.set_process(false)
+		main.merit_save_path=""
+		for enemy in main.enemies: enemy.queue_free()
+		main.enemies.clear()
+		main.player.position=Vector2(1100,800)
+		main.player.facing=Vector2.RIGHT
+		main.player.xp=0
+		main.player.xp_to_next=10000
+		fixture.build(main,pair[0],pair[1])
+		var ctl: Variant=main.fusion_ultimate
+		var id: String=main.FUSION_RECIPES.pair_id(pair[0],pair[1])
+		main.altar.completed=[true,false]
+		main.altar.materials={main.FUSION_MATERIAL:1}
+		_check(main.fusion_eligible_id()=="" and not ctl.available(id) and ctl.get_child_count()==0,"正式融合延迟加载 "+id)
+		main.altar.completed=[true,true]
+		_check(main._maybe_offer_fusion() and main.fusion_confirmation_id==id,"正式融合双进化合道 "+id)
+		_check(main._confirm_fusion(main.fusion_confirmation_token) and ctl.icon() is Texture2D and ctl.get_child_count()==0,"正式图标及解锁无预先特效池 "+id)
+		_check(ctl.cast() and ctl.active and ctl.energy==0,"真实反应通过释放契约 "+id)
+		if not ctl.active:
+			main.queue_free()
+			await process_frame
+			continue
+		var edges: Array=ctl.context["edges"]
+		var anchors: Array=ctl.context["anchors"]
+		_check(edges.size()<=24 and edges.size()>0 and anchors.size()<=5,"有界合法反应几何 "+id)
+		var geometry_ok:=true
+		for edge in edges:
+			geometry_ok=geometry_ok and main.manor.clear_path(edge["a"],edge["b"],0)
+		_check(geometry_ok,"反应路径不穿实体 "+id)
+		var target_pos: Vector2=anchors[0] if id=="fire_earth" else (edges[0]["a"]+edges[0]["b"])*0.5
+		for at in [target_pos,main.player.position-Vector2(130,0)]:
+			var enemy=ENEMY_SCRIPT.new()
+			enemy.setup("walker")
+			enemy.manor=main.manor
+			enemy.position=at
+			enemy.max_hp=2000
+			enemy.hp=2000
+			main.add_child(enemy)
+			main.enemies.append(enemy)
+		var near: Variant=main.enemies[0]
+		var dry: Variant=main.enemies[1]
+		ctl.tick(0.5)
+		_check(near.hp==2000 and dry.hp==2000,"初始铺设阶段不提前扣血 "+id)
+		main.state="paused"
+		ctl.tick(10)
+		_check(ctl.age==0.5 and near.hp==2000,"正式效果暂停时间轴 "+id)
+		main.state="playing"
+		ctl.tick(1.2)
+		_check(near.hp<2000 and dry.hp==2000,"反应沿实际几何命中且不伤后方干区 "+id)
+		var visual: Node=ctl.get_child(0)
+		_check(visual.get_child_count()<=ctl.MAX_VISUAL_SLOTS,"实际池受限 "+id)
+		ctl.tick(10)
+		_check(not ctl.active and ctl.context.is_empty() and dry.hp==2000,"正式反应清理 "+id)
+		var hidden:=true
+		for child in visual.get_children():
+			if child is Sprite2D: hidden=hidden and not child.visible
+		_check(hidden,"正式池全部隐藏 "+id)
+		ctl.energy=90
+		_check(ctl.cast() and ctl.get_child_count()==1 and ctl.get_child(0)==visual,"重复释放复用同池 "+id)
+		ctl.cancel()
+		main.queue_free()
+		await process_frame
 
 func _test_fusion_framework() -> void:
 	var fixture_script=preload("res://tests/fusion_fixture.gd")
@@ -81,7 +150,7 @@ func _test_fusion_framework() -> void:
 	var registry=main.FUSION_RECIPES
 	var slots: Array[Vector2]=hud._ultimate_slot_layout(root.get_visible_rect().size)
 	var seen: Dictionary={}
-	fixture_script.build(main,"metal","thunder")
+	fixture_script.build(main,"metal","wood")
 	main.altar.completed=[true,true]
 	main.altar.materials={main.FUSION_MATERIAL:1}
 	_check(main.fusion_eligible_id()=="" and not main._maybe_offer_fusion() and not ctl.cast() and hud.reference_action_at(slots[2])=="" and main.altar.materials.get(main.FUSION_MATERIAL)==1,"正式未完成配方即使双进化及材料齐全仍不曝光、不消费")

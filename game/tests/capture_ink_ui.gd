@@ -92,6 +92,7 @@ func _capture() -> void:
 	await _capture_b3_navigation()
 	await _capture_dual_specialization()
 	await _capture_fusion_framework()
+	await _capture_production_fusions()
 	quit(0)
 
 
@@ -207,10 +208,11 @@ func _capture_fusion_framework() -> void:
 	main.player.level=20
 	main.player.xp=0
 	main.player.xp_to_next=10000
-	fixture_script.build(main,"metal","thunder")
+	fixture_script.build(main,"metal","wood")
 	main.altar.completed=[true,true]
 	main.altar.materials={main.FUSION_MATERIAL:1}
 	await _shot("fusion-framework-fixture/01-locked-production")
+	fixture_script.build(main,"metal","thunder")
 	if not main.fusion_ultimate.register_runtime("metal_thunder",fixture.runtime()) or not main._maybe_offer_fusion():
 		push_error("Fusion fixture registration or confirmation failed")
 		quit(1)
@@ -241,6 +243,62 @@ func _capture_fusion_framework() -> void:
 	await process_frame
 
 
+
+func _capture_production_fusions() -> void:
+	var folder:=out_dir.path_join("fusion-production")
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder))!=OK:
+		quit(1)
+		return
+	var fixture=preload("res://tests/fusion_fixture.gd")
+	var phases: Dictionary={"metal_thunder":[0.30,0.73,1.18,3.25],"water_thunder":[0.54,1.08,1.55,3.25],"fire_earth":[0.48,0.96,2.06,3.42]}
+	for pair in [["metal","thunder"],["water","thunder"],["fire","earth"]]:
+		main=SCENE.instantiate()
+		root.add_child(main)
+		main.set_process(false)
+		main.merit_save_path=""
+		for enemy in main.enemies: enemy.queue_free()
+		main.enemies.clear()
+		main.player.position=Vector2(1100,800)
+		main.player.facing=Vector2.RIGHT
+		main.player.z_index=main.manor.depth(830)
+		main.gameplay_camera.position=Vector2(1200,800)
+		main.gameplay_camera.force_update_scroll()
+		main.elapsed_seconds=400
+		main.player.level=22
+		main.player.xp=0
+		main.player.xp_to_next=10000
+		fixture.build(main,pair[0],pair[1])
+		main.altar.completed=[true,true]
+		main.altar.materials={main.FUSION_MATERIAL:1}
+		var id: String=main.FUSION_RECIPES.pair_id(pair[0],pair[1])
+		if not main._maybe_offer_fusion():
+			push_error("Production fusion not eligible "+id)
+			quit(1)
+			return
+		await _shot("fusion-production/"+id+"-confirm")
+		if not main._confirm_fusion(main.fusion_confirmation_token) or not main.fusion_ultimate.cast():
+			push_error("Production fusion failed "+id)
+			quit(1)
+			return
+		var ctl: Variant=main.fusion_ultimate
+		for i in range(7):
+			var enemy: Node2D=ENEMY.new()
+			enemy.setup(["walker","armored","jumper"][i%3])
+			enemy.manor=main.manor
+			enemy.position=main.player.position+Vector2(90+float(i%3)*95,float(i/3-1)*80+float(i%2)*17)
+			enemy.z_as_relative=false
+			enemy.z_index=main.manor.depth(enemy.position.y+30)
+			enemy.max_hp=2000
+			enemy.hp=2000
+			main.add_child(enemy)
+			main.enemies.append(enemy)
+		for i in range(4):
+			ctl.tick(float(phases[id][i])-ctl.age)
+			await _shot("fusion-production/%s-%d"%[id,i+1])
+		ctl.tick(10)
+		main.queue_free()
+		await process_frame
+	print("Saved 15 real production fusion viewport captures")
 
 func _capture_b3_navigation() -> void:
 	var folder:=out_dir.path_join("altar-b3")

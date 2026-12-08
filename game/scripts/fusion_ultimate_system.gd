@@ -1,5 +1,6 @@
 extends Node2D
-## Stage A: execution contract only. No production runtime registered yet.
+## Bounded execution contract with lazily registered production reactions.
+const PRODUCTION = preload("res://scripts/fusion_reactions.gd")
 const RECIPES = preload("res://scripts/fusion_recipes.gd")
 const RECHARGE := 90.0
 const KILL_ENERGY := 0.2
@@ -23,9 +24,15 @@ var damage_paid: Dictionary = {}
 var reaction_nodes: Dictionary = {}
 var _runtime: Dictionary = {}
 var _strategies: Dictionary = {}
+var _production: RefCounted
 
-# Future formal assets must explicitly register a complete, finite strategy.
-# No registration is performed by the playable scene until approved art is integrated.
+func ensure_production_runtime(id: String) -> bool:
+	if available(id): return true
+	if not id in PRODUCTION.IDS: return false
+	_production=PRODUCTION.new(id)
+	return register_runtime(id,_production.runtime())
+
+# Formal assets must explicitly register a complete, finite strategy.
 func register_runtime(id: String, runtime: Dictionary) -> bool:
 	if not RECIPES.RECIPES.has(id) or _strategies.has(id) or not recipe_id.is_empty():
 		return false
@@ -102,6 +109,7 @@ func cast() -> bool:
 	age=0.0
 	event_index=0
 	main_ref.player.trigger_cast(direction,0.65,"metal")
+	if _runtime.has("sync"): _runtime["sync"].call(self)
 	return true
 
 func tick(delta: float) -> void:
@@ -124,6 +132,7 @@ func tick(delta: float) -> void:
 		var index:=event_index
 		event_index+=1
 		_runtime["execute"].call(self,index)
+	if active and _runtime.has("sync"): _runtime["sync"].call(self)
 	if active and age>=float(_runtime["duration"]):
 		cancel()
 

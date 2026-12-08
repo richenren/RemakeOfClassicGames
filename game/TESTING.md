@@ -517,3 +517,8 @@ GitHub Actions 工作流：`.github/workflows/godot-prototype-tests.yml`
 - 正式运行没有注册任何配方策略，双进化及材料齐全亦不会显示第三槽/扣材料。测试替代策略位于 tests/fusion_fixture.gd，不在正式游戏引用链。
 - 新增CI七张 fusion-framework-fixture 真实视口捕获（中性测试纹理，不代表正式美术或真实融合战斗效果）；[Godot 4.5.1 CI #47998744924](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47998744924)：导入、3325项回归、主场景启动、真实Mesa视口捕获及上传通过，七张逐张目视验收。详见[52号实施](../docs/52-融合奥义公共框架实施.md)。
 - P0 Windows/Android长时间、防卡死及实战平衡未验收。
+
+### 2026-12-08 三种正式融合奥义（阶段B）
+- 本地 Godot 4.7.2：3403通过、0失败，原3325项保留；新增78项覆盖三配方/逆序、资格延迟加载、正式图标、真实路径命中、初期与干区不扣血、暂停、实体裁剪、池上限、清理与重复释放。
+- CI新增15张真实正式配方视口（fusion-production），保留7张公共框架测试视口及其余既有测试；4.5.1结果待实跑。
+- [正式实施与差异化设计](../docs/53-三种正式融合奥义实施.md)。P0性能、防卡死专项仍待执行。
