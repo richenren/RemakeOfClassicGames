@@ -515,5 +515,5 @@ GitHub Actions 工作流：`.github/workflows/godot-prototype-tests.yml`
 - 本地Godot 4.7.2：导入、主场景启动、3325项通过/0失败（保留原3058项，新增267项）。
 - 30种主辅有序组合归一15个配方、两种自然条件达成顺序、实际第二坛奖励与升级、材料及过期令牌、暂缓/暂停账册、三槽互斥及独立充能、3键/触控、Boss实际15%上限、有限时间轴/节点/清理、旧字形及新增配方文字。
 - 正式运行没有注册任何配方策略，双进化及材料齐全亦不会显示第三槽/扣材料。测试替代策略位于 tests/fusion_fixture.gd，不在正式游戏引用链。
-- 新增CI七张 fusion-framework-fixture 真实视口捕获（中性测试纹理，不代表正式美术或真实融合战斗效果）；Godot 4.5.1最终验证待CI。详见[52号实施](../docs/52-融合奥义公共框架实施.md)。
+- 新增CI七张 fusion-framework-fixture 真实视口捕获（中性测试纹理，不代表正式美术或真实融合战斗效果）；[Godot 4.5.1 CI #47998744924](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47998744924)：导入、3325项回归、主场景启动、真实Mesa视口捕获及上传通过，七张逐张目视验收。详见[52号实施](../docs/52-融合奥义公共框架实施.md)。
 - P0 Windows/Android长时间、防卡死及实战平衡未验收。
