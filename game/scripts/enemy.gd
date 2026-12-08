@@ -144,7 +144,7 @@ func _navigation_target(delta: float, player_position: Vector2) -> Vector2:
 	return nav_waypoint
 
 
-func tick(delta: float, player_position: Vector2, separation: Vector2) -> void:
+func tick(delta: float, player_position: Vector2, separation: Vector2, fire_pull: Vector2=Vector2.INF) -> void:
 	animation_time += delta
 	spawn_grace=maxf(0.0,spawn_grace-delta)
 	hit_flash = maxf(0.0, hit_flash - delta)
@@ -181,6 +181,10 @@ func tick(delta: float, player_position: Vector2, separation: Vector2) -> void:
 		direction = (direction + separation * 0.75).normalized()
 
 	var desired_velocity := Vector2.ZERO if freeze_timer > 0.0 or wood_bind_timer > 0.0 else direction * move_speed * slow_multiplier
+	if fire_pull.is_finite() and freeze_timer<=0.0 and wood_bind_timer<=0.0:
+		# Pull replaces chase for this tick; separation remains bounded. Existing
+		# acceleration and manor.slide enforce collision and no teleport.
+		desired_velocity=fire_pull+separation.limit_length(1.0)*minf(38.0,fire_pull.length()*0.85)
 	var acceleration := 300.0 if kind == "armored" else (1050.0 if kind == "jumper" else 560.0)
 	velocity = velocity.move_toward(desired_velocity, acceleration * delta)
 	if velocity.length_squared() < 1.0 and direction == Vector2.ZERO:

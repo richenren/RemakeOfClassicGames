@@ -14,11 +14,18 @@ const WATER_GATHER_END := 0.18
 const WATER_FULL_TIME := 1.2
 const WATER_CONTACT_END := 1.25
 const WATER_SHATTER_LIMIT := 32
+const FIRE_DURATION := 6.0
+const FIRE_DAMAGE_RADIUS := 150.0
+const FIRE_PULL_RADIUS := 280.0
+const FIRE_BURST_TIME := 5.35
+const FIRE_TOTAL_DAMAGE := 161.0
+const FIRE_TICKS := 17
+const FIRE_CORE_RADIUS := 44.0
 const DEFINITIONS := {
 	"metal":{"name":"万剑归宗","detail":"万剑聚合，沿前方贯穿斩击。","duration":2.1,"radius":300.0,"events":[0.72,1.05,1.42],"color":Color("#e4bf70")},
 	"wood":{"name":"万木镇邪","detail":"古木破土，根系囚禁邪祟。","duration":3.6,"radius":245.0,"events":[0.65,1.65,2.65],"color":Color("#8fb77a")},
 	"water":{"name":"沧海冰封","detail":"寒潮推进，冻结后碎冰爆发。","duration":3.1,"radius":260.0,"events":[0.72,1.25,2.1],"color":Color("#91cde2")},
-	"fire":{"name":"九阳焚天","detail":"九阳凌空，炙烤并释放耀斑。","duration":3.8,"radius":260.0,"events":[0.9,1.6,2.3,3.0],"color":Color("#f5b354")},
+	"fire":{"name":"离火天旋","detail":"烈火回旋，聚邪灼烧，终结爆燃。","duration":FIRE_DURATION,"radius":FIRE_DAMAGE_RADIUS,"events":[0.3,0.6,0.9,1.2,1.5,1.8,2.1,2.4,2.7,3.0,3.3,3.6,3.9,4.2,4.5,4.8,5.1,FIRE_BURST_TIME],"color":Color("#f5b354")},
 	"earth":{"name":"山河崩裂","detail":"岩层依次隆起，地脉震荡。","duration":2.9,"radius":285.0,"events":[0.7,1.35,2.0],"color":Color("#bd9b6b")},
 	"thunder":{"name":"九霄天劫","detail":"天雷接连直击，巨雷终结。","duration":3.5,"radius":275.0,"events":[0.6,1.15,1.7,2.25,2.9],"color":Color("#d9e6ff")}
 }
@@ -66,6 +73,8 @@ func sync_unlock() -> void:
 	energy=0.0 if id.is_empty() else RECHARGE
 	if not id.is_empty():
 		_ensure_vfx()
+	if is_instance_valid(vfx):
+		vfx.prepare_fire(id=="fire")
 
 func ready_to_cast() -> bool:
 	return not element.is_empty() and energy>=RECHARGE and not active and not main_ref.ultimate_coordinator.blocked(self) and main_ref.state=="playing" and main_ref.player.hp>0.0
@@ -89,7 +98,7 @@ func cast() -> bool:
 	affected.clear()
 	water_shatters.clear()
 	origin=main_ref.player.position
-	var target=main_ref._find_combat_target(origin,definition()["radius"])
+	var target=main_ref._find_combat_target(origin,FIRE_PULL_RADIUS if element=="fire" else definition()["radius"])
 	direction=main_ref.player.facing.normalized()
 	if target!=null and origin.distance_squared_to(target.position)>1.0:
 		direction=(target.position-origin).normalized()
@@ -146,10 +155,10 @@ func tick(delta: float) -> void:
 	if element=="water" and event_index<2:
 		_water_contact(minf(age,WATER_CONTACT_END))
 	var events: Array=definition()["events"]
-	while event_index<events.size() and age>=float(events[event_index]):
+	while event_index<events.size() and age+0.000001>=float(events[event_index]):
 		_hit_event(event_index)
 		event_index+=1
-	if age>=float(definition()["duration"]):
+	if age+0.000001>=float(definition()["duration"]):
 		cancel()
 	else:
 		vfx.sync()
@@ -214,6 +223,28 @@ func _water_contact(t: float) -> void:
 		enemy.apply_freeze(1.8)
 		_hurt(enemy,55.0)
 
+# Stateless pull: evaluated during the existing bounded enemy movement pass.
+# INF means no pull. No target retention, no physics nodes, no per-frame sort.
+func fire_pull_velocity(enemy) -> Vector2:
+	if not active or element!="fire" or age>=FIRE_BURST_TIME or enemy.is_boss or enemy.hp<=0.0:
+		return Vector2.INF
+	var offset: Vector2=center-enemy.position
+	var d2:=offset.length_squared()
+	if d2>FIRE_PULL_RADIUS*FIRE_PULL_RADIUS:
+		return Vector2.INF
+	var distance:=sqrt(d2)
+	if distance<0.001:
+		return Vector2.ZERO
+	var inward:=offset/distance
+	var strength:=lerpf(60.0,120.0,clampf((FIRE_PULL_RADIUS-distance)/(FIRE_PULL_RADIUS-FIRE_DAMAGE_RADIUS),0.0,1.0))
+	# A soft core with tangential circulation prevents stacking at one coordinate.
+	var core_radius:=FIRE_CORE_RADIUS+float(enemy.get_instance_id()%4)*12.0
+	var radial:=clampf((distance-core_radius)/38.0,-0.55,1.0)
+	var tangent:=inward.orthogonal()*strength*0.23
+	var taper:=1.0-smoothstep(4.75,FIRE_BURST_TIME,age)
+	var resistance:=0.4 if enemy.is_elite else 1.0
+	return (inward*strength*radial+tangent)*resistance*taper
+
 func _hit_event(index: int) -> void:
 	match element:
 		"metal":
@@ -242,8 +273,11 @@ func _hit_event(index: int) -> void:
 					_hurt(enemy,105.0)
 					enemy.apply_slow(1.0,0.65)
 		"fire":
-			for enemy in _candidates(center,260.0):
-				_hurt(enemy,65.0 if index==3 else 32.0)
+			# Unsorted bounded pass; deaths resolve on each tick, final burst once.
+			var amount:=FIRE_TOTAL_DAMAGE*0.3 if index==FIRE_TICKS else FIRE_TOTAL_DAMAGE*0.7/FIRE_TICKS
+			for enemy in main_ref.enemies:
+				if is_instance_valid(enemy) and enemy.hp>0.0 and enemy.position.distance_squared_to(center)<=FIRE_DAMAGE_RADIUS*FIRE_DAMAGE_RADIUS:
+					_hurt(enemy,amount)
 		"earth":
 			var outer: float=[105.0,195.0,285.0][index]
 			var inner: float=[0.0,80.0,170.0][index]

@@ -15,11 +15,21 @@ const FROST_CRYSTALS := [
 	Vector3(285,-6,44),Vector3(310,-28,54),Vector3(316,21,56)
 ]
 const IDS := ["metal","wood","water","fire","earth","thunder"]
-# Eight lesser suns surround one high central sun, with intentionally uneven
-# footprints. Visual only: the controller owns the circular damage region.
-const SUN_OFFSETS := [Vector2(0,-18),Vector2(-142,-82),Vector2(-42,-137),Vector2(99,-112),Vector2(178,-25),Vector2(125,103),Vector2(15,139),Vector2(-116,105),Vector2(-180,26)]
-const SUN_HEIGHTS := [184.0,110.0,128.0,120.0,103.0,126.0,90.0,98.0,115.0]
-const SUN_SIZES := [112.0,64.0,51.0,70.0,57.0,73.0,50.0,63.0,54.0]
+# Five fixed pages: 190 contiguous frames, 38/page, 2px gutters.
+# Lazy-loaded only for a fire slot and shared by Godot's resource cache.
+const FIRE_CELL := 192
+const FIRE_STRIDE := 196
+const FIRE_PAGE_FRAMES := 38
+const FIRE_FRAME_COUNT := 190
+const FIRE_PAGE_COUNT := 5
+const FIRE_SPLIT := 138
+const FIRE_SIZE := Vector2(396,396)
+const FIRE_ANCHOR := Vector2(0.49,0.81)
+const FIRE_ICON: Texture2D = preload("res://assets/sprites/ultimate/fire_tornado_icon.webp")
+var fire_pages: Array[Texture2D]=[]
+var fire_ground: Sprite2D
+var fire_body: Sprite2D
+var fire_frame := -1
 var controller
 var ground: Node2D
 var aerial: Node2D
@@ -70,6 +80,62 @@ func _ready() -> void:
 		add_child(s)
 		props.append(s)
 
+	# The foot ring stays on the masked ground, the column uses world foot depth.
+	fire_ground=_new_fire_sprite()
+	fire_ground.z_index=14
+	fire_ground.material=controller.main_ref.manor.ground_mask_material
+	fire_body=_new_fire_sprite()
+
+func _new_fire_sprite() -> Sprite2D:
+	var sprite:=Sprite2D.new()
+	sprite.centered=false
+	sprite.region_enabled=true
+	sprite.region_filter_clip_enabled=true
+	sprite.z_as_relative=false
+	sprite.scale=FIRE_SIZE/float(FIRE_CELL)
+	sprite.hide()
+	add_child(sprite)
+	return sprite
+
+func prepare_fire(enabled: bool) -> void:
+	if enabled:
+		if fire_pages.is_empty():
+			for i in range(FIRE_PAGE_COUNT):
+				fire_pages.append(load("res://assets/sprites/ultimate/fire_tornado_%d.webp"%i) as Texture2D)
+	else:
+		fire_ground.hide()
+		fire_body.hide()
+		fire_ground.texture=null
+		fire_body.texture=null
+		fire_pages.clear()
+		fire_frame=-1
+
+static func fire_frame_at(t: float) -> int:
+	return clampi(floori(t*FIRE_FRAME_COUNT/6.0),0,FIRE_FRAME_COUNT-1)
+
+func _sync_fire(t: float) -> void:
+	if fire_pages.size()!=FIRE_PAGE_COUNT:
+		return
+	var frame:=fire_frame_at(t)
+	if fire_frame!=frame:
+		fire_frame=frame
+		var page:=frame/FIRE_PAGE_FRAMES
+		var local:=frame%FIRE_PAGE_FRAMES
+		var src:=Vector2((local%8)*FIRE_STRIDE+2,(local/8)*FIRE_STRIDE+2)
+		fire_body.texture=fire_pages[page]
+		fire_ground.texture=fire_pages[page]
+		fire_body.region_rect=Rect2(src,Vector2(FIRE_CELL,FIRE_SPLIT))
+		fire_ground.region_rect=Rect2(src+Vector2(0,FIRE_SPLIT),Vector2(FIRE_CELL,FIRE_CELL-FIRE_SPLIT))
+	var anchor: Vector2=controller.center-FIRE_SIZE*FIRE_ANCHOR
+	fire_body.position=anchor
+	fire_ground.position=anchor+Vector2(0,FIRE_SPLIT*FIRE_SIZE.y/FIRE_CELL)
+	fire_body.z_index=controller.main_ref.manor.depth(controller.center.y+30.0)
+	var opacity:=smoothstep(0.0,0.08,t)*(1.0-smoothstep(5.84,6.0,t))
+	fire_body.modulate.a=opacity
+	fire_ground.modulate.a=opacity
+	fire_body.show()
+	fire_ground.show()
+
 static func region(element: String, secondary: bool=false) -> Rect2:
 	var i:=IDS.find(element)
 	return Rect2(Vector2((i%3)*CELL,(i/3+ (2 if secondary else 0))*CELL),Vector2.ONE*CELL)
@@ -96,9 +162,15 @@ func sync() -> void:
 	for prop in props:
 		prop.hide()
 	frost.hide()
+	if not controller.active or controller.element!="fire":
+		fire_ground.hide()
+		fire_body.hide()
+		fire_frame=-1
 	if controller.active:
 		var t: float=controller.age
 		match controller.element:
+			"fire":
+				_sync_fire(t)
 			"water":
 				var reach: float=controller.water_front_reach(t)
 				if reach>0.0:
@@ -167,14 +239,6 @@ func _draw_ground() -> void:
 				var shatter:=smoothstep(2.1,2.65,t)
 				for at in controller.water_shatters:
 					_art(ground,"water",at,Vector2.ONE*(64+55*shatter),(1-smoothstep(2.12,3.04,t))*0.8,0,true)
-		"fire":
-			# Radiant light and tiny transient flares only. No persistent ground fire.
-			for i in range(9):
-				var p:=_sun_point(i)
-				var phase:=0.5+0.5*sin(t*9.0+float(i)*0.7)
-				_art(ground,"fire",p,Vector2.ONE*(78+38*phase),smoothstep(0.55,0.9,t)*(1-smoothstep(3.0,3.8,t))*(0.15+phase*0.22),0,true)
-			if t>=3.0:
-				_art(ground,"fire",center,Vector2.ONE*(210+350*smoothstep(3.0,3.65,t)),1-smoothstep(3.05,3.8,t),0,true)
 		"earth":
 			for i in range(3):
 				var p: float=(t-[0.45,1.1,1.75][i])/0.95
@@ -188,9 +252,6 @@ func _draw_ground() -> void:
 				var p: float=(t-float(strike["time"]))/0.55
 				if p>=0 and p<1:
 					_art(ground,"thunder",strike["position"],Vector2.ONE*float(strike["radius"])*1.5,1-p,0,true)
-
-func _sun_point(i: int) -> Vector2:
-	return controller.center+SUN_OFFSETS[i]
 
 func _draw_aerial() -> void:
 	if not controller.active:
@@ -232,24 +293,6 @@ func _draw_aerial() -> void:
 				var p:=clampf((t-2.1)/0.42,0,1)
 				for at in controller.water_shatters:
 					_art(aerial,"water",at-Vector2(0,10+20*p),Vector2.ONE*(46+28*p),sin(p*PI)*0.38,0,true)
-		"fire":
-			var rise:=smoothstep(0.05,0.75,t)
-			var fade:=1-smoothstep(3.12,3.8,t)
-			for i in range(9):
-				var p:=_sun_point(i)
-				var at:=p-Vector2(0,float(SUN_HEIGHTS[i])*rise+5*sin(t*2.0+i))
-				var pulse:=0.5+0.5*sin(t*8.0+float(i)*0.65)
-				var intensity:=rise*fade
-				# Soft translucent cones of golden sunlight, never a falling projectile.
-				var size: float=SUN_SIZES[i]+10*pulse+18*smoothstep(2.65,3.0,t)
-				for ray in range(3):
-					var end:=p+Vector2.from_angle(float(ray)*TAU/3+float(i))*42
-					var side:=(end-at).orthogonal().normalized()
-					aerial.draw_colored_polygon(PackedVector2Array([at-side*size*0.10,at+side*size*0.10,end+side*12,end-side*12]),Color(1.0,0.75,0.32,intensity*(0.025+pulse*0.035)))
-				_art(aerial,"fire",at,Vector2.ONE*size,intensity,0)
-				if t>=3.0:
-					var flare:=clampf((t-3.0)/0.65,0,1)
-					_art(aerial,"fire",at,Vector2(1.0,0.85)*(size+100*flare),sin(flare*PI)*0.67,0,true)
 		"thunder":
 			for strike in controller.strikes:
 				var p: float=(t-float(strike["time"]))/0.37

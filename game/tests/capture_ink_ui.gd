@@ -548,7 +548,7 @@ func _capture_ultimates() -> void:
 	main.player.facing=Vector2.RIGHT
 	main.elapsed_seconds=405.0
 	main.player.level=14
-	var phases: Dictionary={"metal":[0.44,0.91,1.60],"wood":[0.55,1.25,2.7],"water":[0.55,1.3,2.3],"fire":[0.67,1.65,3.15],"earth":[0.83,1.58,2.25],"thunder":[0.63,1.74,2.96]}
+	var phases: Dictionary={"metal":[0.44,0.91,1.60],"wood":[0.55,1.25,2.7],"water":[0.55,1.3,2.3],"fire":[0.67,2.5,5.45],"earth":[0.83,1.58,2.25],"thunder":[0.63,1.74,2.96]}
 	for id in phases:
 		main.primary_element=id
 		var def: Dictionary=main.ELEMENT_DEFS[id]

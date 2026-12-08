@@ -1151,7 +1151,7 @@ func _draw_ultimate_action(center: Vector2, radius: float, u: float) -> void:
 func _draw_ultimate_slot(center: Vector2, radius: float, u: float, element: String, ratio: float, casting: bool, key: String, blocked: bool=false) -> void:
 	var ult=main_ref.ultimate
 	var definition: Dictionary=ult.DEFINITIONS[element]
-	_draw_ultimate_visual(center,radius,u,definition,ult.vfx.atlas,ULTIMATE_VFX.region(element),ratio,casting,key,blocked)
+	_draw_ultimate_visual(center,radius,u,definition,ULTIMATE_VFX.FIRE_ICON if element=="fire" else ult.vfx.atlas,Rect2() if element=="fire" else ULTIMATE_VFX.region(element),ratio,casting,key,blocked)
 
 
 func _draw_ultimate_visual(center: Vector2,radius: float,u: float,definition: Dictionary,texture: Texture2D,source: Rect2,ratio: float,casting: bool,key: String,blocked: bool) -> void:

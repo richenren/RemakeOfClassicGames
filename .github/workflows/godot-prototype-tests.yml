@@ -62,6 +62,14 @@ jobs:
           if grep -E "SCRIPT ERROR|ERROR:|FAIL:" /tmp/godot-fire-flow-stress.log; then exit 1; fi
           grep "stable slots=4" /tmp/godot-fire-flow-stress.log
 
+      - name: Bounded fire ultimate lifecycle and pull stress
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 90s godot --headless --path game --script res://tests/test_fire_ultimate.gd -- --test 2>&1 | tee /tmp/godot-fire-ultimate-stress.log
+          if grep -E "SCRIPT ERROR|ERROR:|FAIL:" /tmp/godot-fire-ultimate-stress.log; then exit 1; fi
+          grep "FIRE ULTIMATE STRESS finished" /tmp/godot-fire-ultimate-stress.log
+
       - name: Boot the main scene
         shell: bash
         run: |
@@ -113,6 +121,14 @@ jobs:
           timeout 90s xvfb-run -a -s "-screen 0 1280x720x24" godot --path game --rendering-method gl_compatibility --audio-driver Dummy --resolution 1280x720 --script res://tests/test_fire_flow.gd -- "$RUNNER_TEMP/ink-ui/fire-flow" 2>&1 | tee /tmp/godot-fire-flow-render.log
           if grep -E "SCRIPT ERROR|Parse Error|ERROR:|Failed loading resource" /tmp/godot-fire-flow-render.log; then exit 1; fi
           test "$(find "$RUNNER_TEMP/ink-ui/fire-flow" -name '*.png' | wc -l)" -eq 14
+
+      - name: Capture fire ultimate under Mesa
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 90s xvfb-run -a -s "-screen 0 1280x720x24" godot --path game --rendering-method gl_compatibility --audio-driver Dummy --resolution 1280x720 --script res://tests/test_fire_ultimate.gd -- "$RUNNER_TEMP/ink-ui/fire-ultimate" 2>&1 | tee /tmp/godot-fire-ultimate-render.log
+          if grep -E "SCRIPT ERROR|Parse Error|ERROR:|Failed loading resource" /tmp/godot-fire-ultimate-render.log; then exit 1; fi
+          test "$(find "$RUNNER_TEMP/ink-ui/fire-ultimate" -name '*.png' | wc -l)" -eq 10
 
       - name: Upload actual UI viewport captures
         if: success()

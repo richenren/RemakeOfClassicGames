@@ -754,11 +754,17 @@ func _auto_attack() -> void:
 
 
 func _tick_enemies(delta: float) -> void:
+	# Only one ultimate may be active; reuse the existing enemy movement traversal.
+	var fire_slot = null
+	if ultimate.active and ultimate.element=="fire":
+		fire_slot=ultimate
+	elif secondary_ultimate.active and secondary_ultimate.element=="fire":
+		fire_slot=secondary_ultimate
 	for enemy in enemies:
 		if not is_instance_valid(enemy) or enemy.hp <= 0.0:
 			continue
 		var separation := _get_separation(enemy)
-		enemy.tick(delta, player.position, separation)
+		enemy.tick(delta, player.position, separation, fire_slot.fire_pull_velocity(enemy) if fire_slot!=null else Vector2.INF)
 		if enemy.hp <= 0.0:
 			continue
 		enemy.z_index = manor.depth(enemy.position.y+30.0) + (1 if enemy.is_boss else 0)
