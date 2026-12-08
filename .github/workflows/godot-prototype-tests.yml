@@ -54,7 +54,7 @@ jobs:
           if grep -E "SCRIPT ERROR|ERROR:|FAIL:" /tmp/godot-fusion-stress.log; then exit 1; fi
           grep "STRESS finished" /tmp/godot-fusion-stress.log
 
-      - name: Bounded basic fire lifecycle stress
+      - name: Bounded mixed Flow fire lifecycle stress
         shell: bash
         run: |
           set -o pipefail
@@ -106,13 +106,13 @@ jobs:
           test "$(find "$RUNNER_TEMP/ink-ui/fusion-framework-fixture" -name '*.png' | wc -l)" -eq 7
           test "$(find "$RUNNER_TEMP/ink-ui/fusion-production" -name '*.png' | wc -l)" -eq 21
 
-      - name: Capture Flow basic fire under Mesa
+      - name: Capture both Flow fire fields under Mesa
         shell: bash
         run: |
           set -o pipefail
           timeout 90s xvfb-run -a -s "-screen 0 1280x720x24" godot --path game --rendering-method gl_compatibility --audio-driver Dummy --resolution 1280x720 --script res://tests/test_fire_flow.gd -- "$RUNNER_TEMP/ink-ui/fire-flow" 2>&1 | tee /tmp/godot-fire-flow-render.log
           if grep -E "SCRIPT ERROR|Parse Error|ERROR:|Failed loading resource" /tmp/godot-fire-flow-render.log; then exit 1; fi
-          test "$(find "$RUNNER_TEMP/ink-ui/fire-flow" -name '*.png' | wc -l)" -eq 6
+          test "$(find "$RUNNER_TEMP/ink-ui/fire-flow" -name '*.png' | wc -l)" -eq 14
 
       - name: Upload actual UI viewport captures
         if: success()

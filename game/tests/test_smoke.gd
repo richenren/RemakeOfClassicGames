@@ -989,21 +989,19 @@ func _test_area_depth_runtime() -> void:
 	var layers: Variant=main.area_depth_vfx_layer
 	main._spawn_fire_zone(open,5,true)
 	layers.sync()
-	_check(layers.used==2 and layers.slots[0].material==map.ground_mask_material and layers.slots[1].material==map.ground_mask_material,"进阶火海和金色火浪使用真实地表遮罩")
+	_check(layers.used==1 and layers.slots[0].material==map.ground_mask_material,"八符火海使用单一共享图集及真实地表遮罩")
 	var base: Sprite2D=layers.slots[0]
-	var flow: Sprite2D=layers.slots[1]
-	_check(base.z_index==flow.z_index and base.z_index<map.depth(0),"完整火海和金色火浪始终位于所有演员和建筑深度以下")
-	_check(base.region_rect.size==Vector2(256,256) and flow.region_rect.size==Vector2(256,256),"火海两层保持完整图集帧，无横向切片缺失")
+	_check(base.z_index<map.depth(0),"完整八符火海始终位于所有演员和建筑深度以下")
+	_check(base.region_rect.size==Vector2(256,256),"八符火海完整帧无切片")
 	var fire: Dictionary=main.fire_zones[0]
 	var base_rect:=Rect2(base.position,base.region_rect.size*base.scale)
-	var flow_rect:=Rect2(flow.position,flow.region_rect.size*flow.scale)
-	_check(base_rect.has_point(open) and base_rect.encloses(flow_rect) and base_rect.get_center().is_equal_approx(flow_rect.get_center()) and is_equal_approx(base_rect.size.x,float(fire["radius"])*2.44),"进阶火浪与基底尺寸、中心和绘制顺序一致")
-	_check(base.get_index()<flow.get_index() and base.flip_h==flow.flip_h,"金色火浪在同一地表层绘于基底之上并共享方向")
+	_check(base_rect.get_center().is_equal_approx(open) and is_equal_approx(base_rect.size.x,float(fire["radius"])*2.44),"八符火海绘制中心和实际伤害半径一致")
+	_check(not base.flip_h,"八符字形不镜像")
 	var all_below := true
 	for y in [30.0,open.y-100.0,open.y,open.y+100.0,1570.0]:
-		all_below=all_below and base.z_index<map.depth(y+30) and flow.z_index<map.depth(y+30)+1
+		all_below=all_below and base.z_index<map.depth(y+30)
 	for prop in map.sprites:
-		all_below=all_below and base.z_index<prop.z_index and flow.z_index<prop.z_index
+		all_below=all_below and base.z_index<prop.z_index
 	_check(all_below,"玩家、普通怪、跳尸、尸王及实体建筑在任意脚底深度均不受地表火海遮挡")
 	_check(int(map.prop_material.get_shader_parameter("field_count"))>=1,"屋檐局部淡化仅跟随有效技能区域")
 	var slots_count: int=layers.slots.size()
@@ -1011,9 +1009,9 @@ func _test_area_depth_runtime() -> void:
 	_check(layers.slots.size()==slots_count,"持续特效复用精灵而非每帧新建")
 	main._spawn_fire_zone(open+Vector2(20,0),1,false)
 	layers.sync()
-	_check(layers.used==3 and layers.slots[2].z_index==base.z_index and layers.slots[2].material==map.ground_mask_material,"普通和进阶重叠火海均保持地面层，不抬高遮挡演员")
+	_check(layers.used==2 and layers.slots[1].z_index==base.z_index and layers.slots[1].material==map.ground_mask_material,"普通和进阶重叠火海均保持地面层，不抬高遮挡演员")
 	var fire_art=main.FIRE_FIELD_VFX_SCRIPT
-	_check(layers.slots[2].texture==fire_art.BASIC_FLOW and base.texture==fire_art.FLAMES and flow.texture==fire_art.FLOW,"基础火海使用Flow新图集，进阶旧双层资源保持不变")
+	_check(layers.slots[1].texture==fire_art.BASIC_FLOW and base.texture==fire_art.EVOLVED_FLOW,"基础和进阶分别使用共享Flow图集")
 	main.fire_zones.clear()
 	main.skill_effects.clear()
 	main._spawn_skill_effect("earth_spike",open,100,0.5)
@@ -2822,50 +2820,42 @@ func _test_combat_visuals(main: Variant) -> void:
 	_check(main.has_method("_draw_fire_zones") and is_instance_valid(main.fire_water_ground_vfx_layer), "火场与寒潮水域拥有独立的持续效果绘制层")
 	var fire_cells: PackedVector2Array = main._ground_effect_cells("fire")
 	var field_vfx = main.FIRE_FIELD_VFX_SCRIPT
-	_check(fire_cells.is_empty() and field_vfx.FLAMES.get_size() == Vector2(1024, 512), "保留进阶8帧完整连片火海，不再拼接小火堆")
-	_check(field_vfx.FLOW.get_size() == Vector2(1024, 512) and field_vfx.FPS == 12.0, "进化火场具有独立8帧金色火浪")
-	for atlas_spec in [[field_vfx.FLAMES, true], [field_vfx.FLOW, false]]:
-		var atlas_texture: Texture2D = atlas_spec[0]
-		var atlas_pixels: Image = atlas_texture.get_image()
-		var previous_frame: Image = null
-		for component_index in range(8):
-			var component_region: Rect2 = field_vfx.frame_region(component_index)
-			var component: Image = atlas_pixels.get_region(Rect2i(component_region))
-			_check(component.get_used_rect().has_area() and component.get_pixel(0, 0).a <= 0.02 and component.get_pixel(255, 255).a <= 0.02, "火海组件%d有效且透明边角" % component_index)
-			var inner := 0
-			var inner_burning := 0
-			var footprint := 0
-			var footprint_burning := 0
-			var gray_pixels := 0
-			var outer_bright := 0
-			var edge_changed := 0
-			for y in range(1, 256, 3):
-				for x in range(1, 256, 3):
-					var pixel := component.get_pixel(x, y)
-					var distance: float = Vector2(x - 127.5, y - 127.5).length() * field_vfx.BASE_DIAMETER / 256.0
-					if distance < 0.85:
-						inner += 1
-						if pixel.a > 0.45:
-							inner_burning += 1
-					if distance < 1.0:
-						footprint += 1
-						if pixel.a > 0.1:
-							footprint_burning += 1
-					if distance > 1.24 and pixel.a > 0.05:
-						outer_bright += 1
-					if pixel.a > 0.12 and pixel.r - pixel.b < 0.08 and pixel.r < 0.85:
-						gray_pixels += 1
-					if previous_frame != null and distance > 0.85 and distance < 1.24 and absf(pixel.a - previous_frame.get_pixel(x, y).a) > 0.13:
-						edge_changed += 1
-			_check(gray_pixels == 0, "火海组件%d无灰尘或灰雾像素" % component_index)
-			if atlas_spec[1]:
-				_check(float(inner_burning) / float(inner) >= 0.95 and float(footprint_burning) / float(footprint) >= 0.90, "火海第%d帧中心高密度燃烧且覆盖至少90%%伤害范围" % component_index)
-				_check(outer_bright == 0, "火海第%d帧外侧火舌在容差内自然消散" % component_index)
-			if previous_frame != null:
-				_check(component.get_data() != previous_frame.get_data(), "火海组件%d并非静态重复" % component_index)
-				if atlas_spec[1]:
-					_check(edge_changed > 8, "火海第%d帧外围火舌随动画变化" % component_index)
-			previous_frame = component
+	_check(fire_cells.is_empty() and field_vfx.EVOLVED_FLOW.get_size()==Vector2(1560,1300),"八符火海30帧图集，不再加载旧双层火场")
+	var evolved_pixels: Image=field_vfx.EVOLVED_FLOW.get_image()
+	var evolved_prev: Image=null
+	for i in range(30):
+		var region: Rect2=field_vfx.evolved_frame_region(i)
+		var im: Image=evolved_pixels.get_region(Rect2i(region))
+		_check(Rect2(Vector2.ZERO,field_vfx.EVOLVED_FLOW.get_size()).encloses(region) and im.get_used_rect().has_area() and im.get_pixel(0,0).a<0.025,"八符帧%d合法透明"%i)
+		if evolved_prev!=null:
+			_check(im.get_data()!=evolved_prev.get_data(),"八符帧%d非静态重复"%i)
+		evolved_prev=im
+		if i>=10:
+			var inside:=0
+			var covered:=0
+			var core:=0
+			var core_covered:=0
+			var outside:=0
+			var blue:=0
+			for y in range(1,256,4):
+				for x in range(1,256,4):
+					var px:=im.get_pixel(x,y)
+					var r:=Vector2(x-127.5,y-127.5).length()*2.44/256.0
+					if r<=1.0:
+						inside+=1
+						if px.a>0.1: covered+=1
+					if r<=0.85:
+						core+=1
+						if px.a>0.45: core_covered+=1
+					if r>1.24 and px.a>0.05: outside+=1
+					if px.a>0.12 and px.b>px.r+0.05: blue+=1
+			_check(float(covered)/float(inside)>=0.84 and float(core_covered)/float(core)>=0.95 and outside==0 and blue==0,"八符循环帧%d覆盖伤害范围、核心充分燃烧且无蓝幕"%i)
+	var evolved_timeline:=true
+	for i in range(10):
+		evolved_timeline=evolved_timeline and field_vfx.evolved_frame_index((float(i)+0.1)/12.0)==i
+	for i in range(41):
+		evolved_timeline=evolved_timeline and field_vfx.evolved_frame_index(field_vfx.EVOLVED_INTRO_DURATION+(float(i)+0.1)/12.0)==10+i%20
+	_check(evolved_timeline,"八符起阵0.833秒完整引火，随后20帧稳定循环")
 	_check(field_vfx.BASIC_FLOW.get_size()==Vector2(1560,1040),"Flow基础火海24帧有限图集")
 	var basic_pixels: Image=field_vfx.BASIC_FLOW.get_image()
 	var basic_prev: Image=null
@@ -2898,13 +2888,8 @@ func _test_combat_visuals(main: Variant) -> void:
 		timeline_ok=timeline_ok and field_vfx.basic_frame_index(0.25+(float(i)+0.1)/12.0,-13)==4+posmod(i-13,20)
 	_check(timeline_ok and field_vfx.basic_frame_index(0.25,0)==4,"Flow点燃0.25秒后稳定错相循环，不改变伤害时间轴")
 	_check(not main.fire_zones[0]["evolved_visual"] and not main.fire_zones[0].has("visual_clusters"), "普通火场只绘制连片火海")
-	var loop_valid := true
-	for component_index in range(17):
-		loop_valid = loop_valid and field_vfx.frame_index((float(component_index) + 0.1) / 12.0, 0) == component_index % 8
-	_check(loop_valid and field_vfx.frame_index(0.0, 3, 1.15) == 3, "火海与独立火浪可错相循环")
 	var base_rect: Rect2 = field_vfx.field_rect(Vector2(100.0, 200.0), 78.0)
-	var flow_rect: Rect2 = field_vfx.field_rect(Vector2(100.0, 200.0), 78.0, true)
-	_check(base_rect.get_center().is_equal_approx(Vector2(100.0, 200.0)) and flow_rect.get_center().is_equal_approx(base_rect.get_center()) and flow_rect.size.x < base_rect.size.x, "火海与内部火浪保持同一真实伤害中心")
+	_check(base_rect.get_center().is_equal_approx(Vector2(100.0, 200.0)) and is_equal_approx(base_rect.size.x,78.0*2.44),"两种火海保持真实伤害中心")
 	var water_cells: PackedVector2Array = main._ground_effect_cells("water")
 	var earth_cells: PackedVector2Array = main._ground_effect_cells("earth")
 	var water_vfx = main.FIRE_WATER_VFX_SCRIPT

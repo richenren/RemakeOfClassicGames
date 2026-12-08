@@ -38,17 +38,6 @@ func _piece(texture: Texture2D, source: Rect2, dest: Rect2, depth: int, tint: Co
 	sprite.show()
 
 
-func _fire_ground(source: Rect2, dest: Rect2, flow_source: Rect2, flow_dest: Rect2, alpha: float, mirror: bool, evolved: bool) -> void:
-	# The painted fire sea is a ground surface, not a tall object. Sorting its
-	# southern bands by y used to paint over actors' bodies and health bars.
-	# Both complete atlas frames stay behind actors and props, with the exact
-	# footprint mask; the golden wave follows its own base at the same z.
-	var mask: Material = main_ref.manor.ground_mask_material
-	_piece(FIRE.FLAMES,source,dest,FIRE_GROUND_DEPTH,Color(1,1,1,alpha),mask,mirror)
-	if evolved:
-		_piece(FIRE.FLOW,flow_source,flow_dest,FIRE_GROUND_DEPTH,Color(1,1,1,alpha*0.94),mask,mirror)
-
-
 func sync() -> void:
 	if not is_instance_valid(main_ref) or not is_instance_valid(main_ref.manor):
 		return
@@ -62,16 +51,15 @@ func sync() -> void:
 		if remaining<=0.0:
 			continue
 		var age:=maxf(0.0,float(zone["duration"])-remaining)
-		var phase:=posmod(int(zone["visual_seed"]),FIRE.LOOP_FRAMES)
 		var mirror:=posmod(int(zone["visual_seed"]),2)==0
 		var alpha:=clampf(remaining/0.15,0.0,1.0)
 		fields.append(Vector3(center.x,center.y,radius))
-		if bool(zone["evolved_visual"]):
-			_fire_ground(FIRE.frame_region(FIRE.frame_index(age,phase)),FIRE.field_rect(center,radius),FIRE.frame_region(FIRE.frame_index(age,phase+3,1.15)),FIRE.field_rect(center,radius,true),alpha,mirror,true)
-		else:
-			# Actual 0.25 s ignition matches the unchanged first damage tick.
-			var region: Rect2=FIRE.basic_frame_region(FIRE.basic_frame_index(age,int(zone["visual_seed"])))
-			_piece(FIRE.BASIC_FLOW,region,FIRE.field_rect(center,radius),FIRE_GROUND_DEPTH,Color(1,1,1,alpha),manor.ground_mask_material,mirror)
+		# Both Flow atlases use one ground slot. Evolved glyphs never mirror.
+		var evolved:=bool(zone["evolved_visual"])
+		var frame: int=FIRE.evolved_frame_index(age) if evolved else FIRE.basic_frame_index(age,int(zone["visual_seed"]))
+		var region: Rect2=FIRE.evolved_frame_region(frame) if evolved else FIRE.basic_frame_region(frame)
+		if evolved: alpha *= clampf(age/0.08,0.0,1.0)
+		_piece(FIRE.EVOLVED_FLOW if evolved else FIRE.BASIC_FLOW,region,FIRE.field_rect(center,radius),FIRE_GROUND_DEPTH,Color(1,1,1,alpha),manor.ground_mask_material,mirror and not evolved)
 	for effect in main_ref.skill_effects:
 		var kind:=str(effect.get("kind",""))
 		if kind not in ["water_field","ice_field","earth_telegraph","earth_spike","earth_seal"]:

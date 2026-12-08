@@ -53,7 +53,7 @@ func _run() -> void:
 		var checks:=0
 		for repeat in range(200):
 			main.fire_zones.clear()
-			for i in range(4): main._spawn_fire_zone(center+Vector2(i*40,0),1,false)
+			for i in range(4): main._spawn_fire_zone(center+Vector2(i*40,0),5 if i%2 else 1,i%2==1)
 			main.skill_effects.clear()
 			for t in range(40):
 				_set_age(t*0.075)
@@ -61,14 +61,15 @@ func _run() -> void:
 				var pool: Array=main.area_depth_vfx_layer.slots
 				assert(pool.size()==4)
 				for s in pool:
-					assert(s.texture==FIRE.BASIC_FLOW and s.z_index==14)
+					assert(s.texture==(FIRE.EVOLVED_FLOW if s.get_index()%2 else FIRE.BASIC_FLOW) and s.z_index==14)
+					if s.texture==FIRE.EVOLVED_FLOW: assert(not s.flip_h)
 					assert(Rect2(Vector2.ZERO,s.texture.get_size()).encloses(s.region_rect))
 				checks+=6
 			main.fire_zones.clear()
 			main.area_depth_vfx_layer.sync()
 			for s in main.area_depth_vfx_layer.slots: assert(not s.visible)
 			checks+=1
-		print("FLOW BASIC FIRE ",checks," checks, 200 repetitions x 4 fields, stable slots=",main.area_depth_vfx_layer.slots.size())
+		print("FLOW MIXED FIRE ",checks," checks, 200 repetitions x 4 fields, stable slots=",main.area_depth_vfx_layer.slots.size())
 		quit()
 		return
 	if DisplayServer.get_name()=="headless":
@@ -97,5 +98,32 @@ func _run() -> void:
 	main.skill_effects.clear()
 	_set_age(1.42)
 	await _shot("wall")
-	print("Actual game viewport: 6 basic Flow fire captures")
+	main.fire_zones.clear()
+	main.gameplay_camera.position=center
+	main.gameplay_camera.force_update_scroll()
+	main.player.position=Vector2(1060,825)
+	main.player.z_index=main.manor.depth(855)
+	_actors(center)
+	main._spawn_fire_zone(center,5,true)
+	main.skill_effects.clear()
+	for i in range(6):
+		_set_age([0.10,0.28,0.52,0.79,1.35,3.63][i])
+		await _shot("evolved-%d"%i)
+	main.fire_zones.clear()
+	for i in range(4):
+		main._spawn_fire_zone(center+Vector2((i%2)*130-65,(i/2)*95-47),5 if i%2 else 1,i%2==1)
+	main.skill_effects.clear()
+	_set_age(1.4)
+	await _shot("mixed")
+	main.fire_zones.clear()
+	main.player.position=Vector2(1750,765)
+	main.player.z_index=main.manor.depth(795)
+	main.gameplay_camera.position=Vector2(1820,740)
+	main.gameplay_camera.force_update_scroll()
+	_actors(Vector2(1750,740))
+	main._spawn_fire_zone(Vector2(1800,720),5,true)
+	main.skill_effects.clear()
+	_set_age(1.4)
+	await _shot("evolved-wall")
+	print("Actual game viewport: 14 Flow fire captures")
 	quit()
