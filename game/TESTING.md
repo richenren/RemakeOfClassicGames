@@ -520,5 +520,7 @@ GitHub Actions 工作流：`.github/workflows/godot-prototype-tests.yml`
 
 ### 2026-12-08 三种正式融合奥义（阶段B）
 - 本地 Godot 4.7.2：3403通过、0失败，原3325项保留；新增78项覆盖三配方/逆序、资格延迟加载、正式图标、真实路径命中、初期与干区不扣血、暂停、实体裁剪、池上限、清理与重复释放。
-- CI新增15张真实正式配方视口（fusion-production），保留7张公共框架测试视口及其余既有测试；4.5.1结果待实跑。
+- CI新增15张真实正式配方视口（fusion-production），保留7张公共框架测试视口及其余既有测试；4.5.1首轮与视觉精修后均通过，最终[CI #48002748063](https://github.com/richenren/RemakeOfClassicGames/actions/runs/48002748063)；15张实际视口已下载检查。
 - [正式实施与差异化设计](../docs/53-三种正式融合奥义实施.md)。P0性能、防卡死专项仍待执行。
+
+- 补充无头逻辑资源池压力：`timeout 60s godot --headless --path game --script res://tests/test_fusion_pool_stress.gd`；192怪物/配方，25次重复释放/配方（75次），池7/19/7不增长、清理正常；不代表GPU/实机长期稳定。
