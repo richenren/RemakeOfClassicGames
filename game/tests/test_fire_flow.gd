@@ -32,6 +32,40 @@ func _shot(name: String) -> void:
 	if im==null or im.is_empty() or im.save_png(out.path_join(name+".png"))!=OK:
 		push_error("Capture failed "+name)
 		quit(1)
+# Runtime fixture: the player actually accepts an evolution card while both
+# basic fire and another school's attack are present.
+func _replacement_setup(center: Vector2) -> void:
+	main.fire_zones.clear()
+	main.skill_effects.clear()
+	main.primary_element="fire"
+	main.secondary_element="earth"
+	main.skills={"fire_talisman":{"level":5,"branch":"flame","evolved":""},"earth_formation":{"level":5,"branch":"mountain","evolved":"earth_seal"}}
+	main.artifacts={"talisman_scroll":{"level":1},"formation_manual":{"level":1}}
+	main.player.position=center-Vector2(140,-25)
+	main.player.z_index=main.manor.depth(main.player.position.y+30)
+	main.gameplay_camera.position=center
+	main.gameplay_camera.force_update_scroll()
+	_actors(center)
+	main.fire_zone_timer=0.0
+	main._tick_fire_zones(0.01)
+	assert(main.fire_zones.size()==1 and not main.fire_zones[0]["evolved_visual"])
+	_set_age(0.75)
+
+func _replace_fire() -> void:
+	var choices: Array=main._collect_evolution_candidates()
+	assert(choices.size()==1 and choices[0]["skill_id"]=="fire_talisman")
+	main._apply_upgrade(choices[0])
+	assert(main.fire_zones.is_empty() and main.area_depth_vfx_layer.used==0)
+	assert(main.skills["earth_formation"]["evolved"]=="earth_seal")
+
+func _cast_evolved_fire() -> void:
+	main._cast_auto_skill("fire_talisman",main.enemies[0])
+	for projectile in main.projectiles: projectile.speed=10000
+	main._tick_projectiles(0.1)
+	assert(not main.fire_zones.is_empty())
+	for zone in main.fire_zones: assert(zone["evolved_visual"])
+	for effect in main.skill_effects: assert(effect["kind"]!="fire")
+
 func _run() -> void:
 	var args:=OS.get_cmdline_user_args()
 	main=SCENE.instantiate()
@@ -70,6 +104,33 @@ func _run() -> void:
 			for s in main.area_depth_vfx_layer.slots: assert(not s.visible)
 			checks+=1
 		print("FLOW MIXED FIRE ",checks," checks, 200 repetitions x 4 fields, stable slots=",main.area_depth_vfx_layer.slots.size())
+		_replacement_setup(center)
+		# Another evolved school's queued hit must survive the fire card.
+		main._cast_auto_skill("earth_formation",main.enemies[0])
+		# Remove only its visual telegraph in this fixture so the ground pool is fire-only.
+		main.skill_effects.clear()
+		assert(main.pending_area_attacks.size()==1)
+		_replace_fire()
+		assert(main.pending_area_attacks.size()==1 and main.pending_area_attacks[0]["evolved"])
+		main._tick_pending_area_attacks(0.2)
+		assert(main.pending_area_attacks.is_empty())
+		main.skill_effects.clear()
+		for e in main.enemies:
+			e.max_hp=1000000
+			e.hp=1000000
+			e.wet_timer=0
+		for cycle in range(200):
+			main.fire_zone_timer=0.0
+			_cast_evolved_fire()
+			for t in range(40):
+				main._tick_fire_zones(0.1)
+				main._tick_skill_effects(0.1)
+				main.area_depth_vfx_layer.sync()
+				assert(main.fire_zones.size()<=4)
+				for zone in main.fire_zones: assert(zone["evolved_visual"])
+			assert(main.fire_zones.is_empty() and main.area_depth_vfx_layer.used==0)
+			assert(main.area_depth_vfx_layer.slots.size()==4)
+		print("EVOLUTION REPLACEMENT FIRE 200 cycles, no base fields, stable slots=4")
 		quit()
 		return
 	if DisplayServer.get_name()=="headless":
@@ -125,5 +186,12 @@ func _run() -> void:
 	main.skill_effects.clear()
 	_set_age(1.4)
 	await _shot("evolved-wall")
-	print("Actual game viewport: 14 Flow fire captures")
+	_replacement_setup(center)
+	await _shot("transition-before")
+	_replace_fire()
+	await _shot("transition-retired")
+	_cast_evolved_fire()
+	_set_age(1.35)
+	await _shot("transition-after")
+	print("Actual game viewport: 17 Flow fire captures including real evolution transition")
 	quit()

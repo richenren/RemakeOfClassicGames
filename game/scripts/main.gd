@@ -1755,10 +1755,11 @@ func _apply_upgrade(upgrade: Dictionary) -> void:
 				return
 			evolution_skill["evolved"] = evolution_id
 			skills[skill_id] = evolution_skill
+			_retire_base_skill(skill_id)
 			ultimate.sync_unlock()
 			secondary_ultimate.sync_unlock()
-			var effect_kind := str(element_definition.get("effect", "lightning"))
-			_spawn_skill_effect(effect_kind, player.position, 115.0, 0.55)
+			# The evolution transaction is not another basic attack animation.
+			_spawn_skill_effect("cultivation_"+element_id, player.position, 26.0, 0.28)
 		"artifact_acquire":
 			if not _can_acquire_artifact(artifact_id):
 				return
@@ -1808,6 +1809,47 @@ func _apply_upgrade(upgrade: Dictionary) -> void:
 				return
 			active_skill_level += 1
 			active_skill_base_cooldown = maxf(8.0, active_skill_base_cooldown * 0.92)
+
+
+# An evolution replaces the basic cast. Retire only its outstanding work;
+# other schools, generic talismans, and already-applied status timers are untouched.
+func _retire_base_skill(skill_id: String) -> void:
+	for i in range(projectiles.size()-1,-1,-1):
+		var projectile=projectiles[i]
+		if is_instance_valid(projectile) and projectile.skill_id==skill_id:
+			projectile.queue_free()
+			projectiles.remove_at(i)
+	var retired_effects: Array[String]=[]
+	match skill_id:
+		"fire_talisman":
+			for i in range(fire_zones.size()-1,-1,-1):
+				if not bool(fire_zones[i].get("evolved_visual",false)):
+					fire_zones.remove_at(i)
+			retired_effects.assign(["fire"])
+		"water_array":
+			retired_effects.assign(["water","water_splash","water_field"])
+		"copper_coin_sword":
+			retired_effects.assign(["metal_impact","metal_chain","slash"])
+		"peachwood_sword":
+			for i in range(wood_vines.size()-1,-1,-1):
+				if not bool(wood_vines[i].get("evolved",false)):
+					wood_vines.remove_at(i)
+			retired_effects.assign(["wood"])
+			_queue_wood_redraw()
+		"earth_formation":
+			for i in range(pending_area_attacks.size()-1,-1,-1):
+				if not bool(pending_area_attacks[i].get("evolved",false)):
+					pending_area_attacks.remove_at(i)
+			retired_effects.assign(["earth","earth_telegraph","earth_spike","earth_hits"])
+		"thunder_talisman":
+			retired_effects.assign(["lightning","lightning_chain"])
+	for i in range(skill_effects.size()-1,-1,-1):
+		if str(skill_effects[i].get("kind","")) in retired_effects:
+			skill_effects.remove_at(i)
+	_queue_element_vfx_redraw()
+	if is_instance_valid(area_depth_vfx_layer):
+		area_depth_vfx_layer.sync()
+	queue_redraw()
 
 
 func _artifact_level(artifact_id: String) -> int:
@@ -2182,7 +2224,7 @@ func _tick_pending_area_attacks(delta: float) -> void:
 			var damage := float(attack.get("damage", 0.0))
 			var knockback := float(attack.get("knockback", 0.0))
 			var evolved := bool(attack.get("evolved", false))
-			_apply_area_damage(center, radius, damage, "earth", 0.0, false, knockback)
+			_apply_area_damage(center, radius, damage, "earth", 0.0, false, knockback, not evolved)
 			_spawn_skill_effect("earth_seal" if evolved else "earth_spike", center, radius, 0.38)
 			skill_effects.back()["visual_branch"] = str(attack.get("visual_branch", ""))
 			if evolved and _artifact_level("formation_manual") > 0:
@@ -2193,7 +2235,7 @@ func _tick_pending_area_attacks(delta: float) -> void:
 		else:
 			pending_area_attacks[i] = attack
 
-func _apply_area_damage(center: Vector2, radius: float, damage: float, effect_kind: String, slow_duration: float = 0.0, apply_wet: bool = false, knockback: float = 0.0) -> void:
+func _apply_area_damage(center: Vector2, radius: float, damage: float, effect_kind: String, slow_duration: float = 0.0, apply_wet: bool = false, knockback: float = 0.0, spawn_base_impact: bool = true) -> void:
 	var earth_contacts := PackedVector2Array()
 	for enemy in enemies:
 		if not is_instance_valid(enemy) or enemy.hp <= 0.0:
@@ -2222,9 +2264,10 @@ func _apply_area_damage(center: Vector2, radius: float, damage: float, effect_ki
 			if push_direction.length_squared() < 0.001:
 				push_direction = Vector2.UP
 			enemy.position = manor.clip_segment(enemy.position,(enemy.position + push_direction.normalized() * knockback * enemy.knockback_multiplier).clamp(manor.MIN_POS,manor.MAX_POS),enemy.collision_radius)
-	_spawn_skill_effect(effect_kind, center, radius, 0.48)
-	if effect_kind == "steam":
-		skill_effects.back()["area_center"] = center
+	if spawn_base_impact:
+		_spawn_skill_effect(effect_kind, center, radius, 0.48)
+		if effect_kind == "steam":
+			skill_effects.back()["area_center"] = center
 	if not earth_contacts.is_empty():
 		_spawn_skill_effect("earth_hits", center, radius, EARTH_THUNDER_VFX_SCRIPT.EARTH_HIT_DURATION)
 		skill_effects.back()["points"] = earth_contacts
@@ -2258,8 +2301,9 @@ func _resolve_projectile_hit(projectile) -> void:
 						continue
 					if splash_target.position.distance_to(target.position) <= splash_radius:
 						splash_target.take_damage(damage * float(projectile.splash_damage_ratio))
-				_spawn_skill_effect("fire", _metal_hit_center(target), splash_radius, 0.3)
-				skill_effects.back()["area_center"] = target.position
+				if evolved != "heavenfire_array":
+					_spawn_skill_effect("fire", _metal_hit_center(target), splash_radius, 0.3)
+					skill_effects.back()["area_center"] = target.position
 				if branch == "flame":
 					target.apply_burn(2.8 + 0.2 * float(_cultivation_level("fire")), 2.8 + float(skill_data.get("level", 1)) * 0.55 + 0.35 * float(_cultivation_level("fire")))
 				else:
@@ -2275,7 +2319,7 @@ func _resolve_projectile_hit(projectile) -> void:
 			var splash_radius := float(projectile.splash_radius) if float(projectile.splash_radius) > 0.0 else 85.0
 			var slow_duration := float(projectile.slow_duration) if float(projectile.slow_duration) > 0.0 else 1.2
 			var frozen := bool(projectile.applies_freeze)
-			_apply_area_damage(target.position, splash_radius, damage, "water_splash", slow_duration, bool(projectile.applies_wet), 0.0)
+			_apply_area_damage(target.position, splash_radius, damage, "water_splash", slow_duration, bool(projectile.applies_wet), 0.0, not frozen)
 			if frozen:
 				for splash_target in enemies:
 					if not is_instance_valid(splash_target) or splash_target.hp <= 0.0:
@@ -2294,7 +2338,8 @@ func _resolve_projectile_hit(projectile) -> void:
 			if branch == "pierce" and int(projectile.pierce_hit_count) > 1:
 				hit_damage *= float(projectile.pierce_damage_multiplier)
 			target.take_damage(hit_damage)
-			_spawn_skill_effect("metal_impact", _metal_hit_center(target), 25.0, METAL_VFX_SCRIPT.IMPACT_DURATION, projectile.rotation - PI * 0.5 - 0.5)
+			if evolved != "golden_sword_array":
+				_spawn_skill_effect("metal_impact", _metal_hit_center(target), 25.0, METAL_VFX_SCRIPT.IMPACT_DURATION, projectile.rotation - PI * 0.5 - 0.5)
 			if branch == "return":
 				projectile.begin_return(player)
 			if evolved == "golden_sword_array":
@@ -2379,7 +2424,8 @@ func _spawn_chain_effect(start_position: Vector2, end_position: Vector2, duratio
 
 func _tick_fire_zones(delta: float) -> void:
 	var had_fire_zones := not fire_zones.is_empty()
-	if skills.has("fire_talisman"):
+	var fire_evolved:=str(skills.get("fire_talisman",{}).get("evolved",""))=="heavenfire_array"
+	if skills.has("fire_talisman") and not fire_evolved:
 		fire_zone_timer -= delta
 		if fire_zone_timer <= 0.0:
 			var target = _find_combat_target(player.position, AUTO_SKILL_RANGE)
@@ -2393,6 +2439,9 @@ func _tick_fire_zones(delta: float) -> void:
 
 	for i in range(fire_zones.size() - 1, -1, -1):
 		var zone: Dictionary = fire_zones[i]
+		if fire_evolved and not bool(zone.get("evolved_visual",false)):
+			fire_zones.remove_at(i)
+			continue
 		zone["time"] = float(zone.get("time", 0.0)) - delta
 		zone["tick_timer"] = float(zone.get("tick_timer", 0.0)) - delta
 		if float(zone["time"]) <= 0.0:
@@ -2438,7 +2487,8 @@ func _spawn_fire_zone(center: Vector2, skill_level: int, evolved_burst: bool = f
 	})
 	if fire_zones.size() > 4:
 		fire_zones.remove_at(0)
-	_spawn_skill_effect("fire", center, 42.0 if evolved_burst else 34.0, 0.36)
+	if not evolved_burst:
+		_spawn_skill_effect("fire", center, 34.0, 0.36)
 
 
 func _tick_skill_effects(delta: float) -> void:

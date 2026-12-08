@@ -48,6 +48,7 @@ func _run_tests() -> void:
 	_test_combat_visuals(main)
 	_test_round_area_boundaries(main)
 	await _test_wood_runtime()
+	await _test_evolution_replacement()
 	await _test_boss_runtime()
 	await _test_blink_runtime()
 	await _test_manor_runtime()
@@ -1578,6 +1579,86 @@ func _test_wood_runtime() -> void:
 	_check(main.wood_vines.is_empty(), "取消的藤蔓也会完整清理")
 	main.queue_free()
 	await process_frame
+
+
+# Use the actual upgrade transaction and automatic cooldown, not just a pre-evolved fixture.
+func _test_evolution_replacement() -> void:
+	var old_kinds := {"fire":["fire"],"water":["water_splash","water_field"],"metal":["metal_impact"],"wood":["wood"],"earth":["earth_spike","earth"],"thunder":["lightning"]}
+	var evolved_kind := {"fire":"heavenfire_impact","water":"ice_field","metal":"golden_sword_array","earth":"earth_seal","thunder":"five_thunder"}
+	for element in ["fire","water","metal","wood","earth","thunder"]:
+		var main: Variant = MAIN_SCENE.instantiate()
+		root.add_child(main)
+		main.set_process(false)
+		main.merit_save_path=""
+		main.primary_element=element
+		var def: Dictionary=main.ELEMENT_DEFS[element]
+		var sid: String=def["skill_id"]
+		main.skills={sid:{"level":5,"branch":main.SKILL_BRANCHES[sid][0]["id"],"evolved":""}}
+		main.artifacts={def["artifact_id"]:{"level":1}}
+		for i in range(main.enemies.size()):
+			main.enemies[i].position=main.player.position+Vector2(75+(i%3)*25,(i/3)*40-35)
+			main.enemies[i].max_hp=100000
+			main.enemies[i].hp=100000
+		var target: Variant=main.enemies[0]
+		# Produce a real base impact, then leave one additional cast outstanding.
+		main._cast_auto_skill(sid,target)
+		for projectile in main.projectiles: projectile.speed=10000
+		main._tick_projectiles(0.1)
+		main._tick_pending_area_attacks(0.2)
+		if element=="fire":
+			main.fire_zone_timer=0.0
+			main._tick_fire_zones(0.01)
+			_check(not main.fire_zones.is_empty(),"基础火海进化前正常出现")
+		if element!="thunder": main._cast_auto_skill(sid,target)
+		main._auto_attack()
+		var unrelated: Variant=main.projectiles.back()
+		main._spawn_skill_effect("hit",target.position,18,1.0)
+		var choices: Array=main._collect_evolution_candidates()
+		_check(choices.size()==1,"实际进化候选 "+element)
+		if choices.size()!=1:
+			main.queue_free()
+			await process_frame
+			continue
+		main._apply_upgrade(choices[0])
+		_check(main.skills[sid]["evolved"]==def["evolution_id"],"实际进化生效 "+element)
+		var retired:=true
+		for projectile in main.projectiles:
+			retired=retired and projectile.skill_id!=sid
+		for kind in old_kinds[element]:
+			retired=retired and not _has_skill_effect(main,kind)
+		_check(retired and main.fire_zones.is_empty() and main.wood_vines.is_empty() and main.pending_area_attacks.is_empty(),"进化即时移除本系旧投射物、待结算攻击及特效 "+element)
+		_check(main.projectiles.has(unrelated) and _has_skill_effect(main,"hit"),"进化不删除公共普攻和其他反馈 "+element)
+		# Remove the unrelated projectile from this damage fixture only.
+		unrelated.queue_free()
+		main.projectiles.erase(unrelated)
+		var hp_before: float=target.hp
+		if element=="fire":
+			main.fire_zone_timer=0.0
+			for t in range(60): main._tick_fire_zones(0.1)
+			_check(main.fire_zones.is_empty() and target.hp==hp_before,"进化后跨过基础火海周期也不生成或暗中扣血")
+		main.skill_cooldowns[sid]=0.0
+		main._tick_combat_skills(0.01)
+		for projectile in main.projectiles: projectile.speed=10000
+		main._tick_projectiles(0.1)
+		main._tick_pending_area_attacks(0.2)
+		if element=="wood":
+			var only_evolved: bool=not main.wood_vines.is_empty()
+			for vine in main.wood_vines: only_evolved=only_evolved and bool(vine["evolved"])
+			_check(only_evolved,"万藤只生成进化藤蔓")
+			main._tick_wood_vines(0.6)
+		else:
+			_check(_has_skill_effect(main,evolved_kind[element]),"正常自动冷却释放进化特效 "+element)
+		var no_base:=true
+		for kind in old_kinds[element]: no_base=no_base and not _has_skill_effect(main,kind)
+		_check(no_base and target.hp<hp_before,"进化释放只使用新形态且实际伤害有效 "+element)
+		if element=="fire":
+			var evolved_only: bool=not main.fire_zones.is_empty()
+			for zone in main.fire_zones: evolved_only=evolved_only and bool(zone["evolved_visual"])
+			_check(evolved_only,"真实命中只生成焚天符阵")
+		if element=="water":
+			_check(target.freeze_timer>0 and not _has_skill_effect(main,"water_field"),"冰魄阵冻结有效并替代基础水域")
+		main.queue_free()
+		await process_frame
 
 
 func _test_camera_follow(main: Variant) -> void:
@@ -3193,7 +3274,7 @@ func _test_combat_visuals(main: Variant) -> void:
 	for zone in main.fire_zones:
 		if bool(zone.get("evolved_visual", false)):
 			saw_evolved_fire = zone.has("visual_seed") and not zone.has("visual_clusters")
-	_check(saw_evolved_fire, "焚天符阵命中标记进化火海并叠加独立流动火浪")
+	_check(saw_evolved_fire, "焚天符阵命中生成独立进化火场")
 
 	for old_projectile in main.projectiles:
 		old_projectile.queue_free()
