@@ -1012,6 +1012,8 @@ func _test_area_depth_runtime() -> void:
 	main._spawn_fire_zone(open+Vector2(20,0),1,false)
 	layers.sync()
 	_check(layers.used==3 and layers.slots[2].z_index==base.z_index and layers.slots[2].material==map.ground_mask_material,"普通和进阶重叠火海均保持地面层，不抬高遮挡演员")
+	var fire_art=main.FIRE_FIELD_VFX_SCRIPT
+	_check(layers.slots[2].texture==fire_art.BASIC_FLOW and base.texture==fire_art.FLAMES and flow.texture==fire_art.FLOW,"基础火海使用Flow新图集，进阶旧双层资源保持不变")
 	main.fire_zones.clear()
 	main.skill_effects.clear()
 	main._spawn_skill_effect("earth_spike",open,100,0.5)
@@ -2820,7 +2822,7 @@ func _test_combat_visuals(main: Variant) -> void:
 	_check(main.has_method("_draw_fire_zones") and is_instance_valid(main.fire_water_ground_vfx_layer), "火场与寒潮水域拥有独立的持续效果绘制层")
 	var fire_cells: PackedVector2Array = main._ground_effect_cells("fire")
 	var field_vfx = main.FIRE_FIELD_VFX_SCRIPT
-	_check(fire_cells.is_empty() and field_vfx.FLAMES.get_size() == Vector2(1024, 512), "火场使用8帧完整连片火海，不再拼接小火堆")
+	_check(fire_cells.is_empty() and field_vfx.FLAMES.get_size() == Vector2(1024, 512), "保留进阶8帧完整连片火海，不再拼接小火堆")
 	_check(field_vfx.FLOW.get_size() == Vector2(1024, 512) and field_vfx.FPS == 12.0, "进化火场具有独立8帧金色火浪")
 	for atlas_spec in [[field_vfx.FLAMES, true], [field_vfx.FLOW, false]]:
 		var atlas_texture: Texture2D = atlas_spec[0]
@@ -2864,6 +2866,37 @@ func _test_combat_visuals(main: Variant) -> void:
 				if atlas_spec[1]:
 					_check(edge_changed > 8, "火海第%d帧外围火舌随动画变化" % component_index)
 			previous_frame = component
+	_check(field_vfx.BASIC_FLOW.get_size()==Vector2(1560,1040),"Flow基础火海24帧有限图集")
+	var basic_pixels: Image=field_vfx.BASIC_FLOW.get_image()
+	var basic_prev: Image=null
+	for i in range(24):
+		var region: Rect2=field_vfx.basic_frame_region(i)
+		var im: Image=basic_pixels.get_region(Rect2i(region))
+		_check(Rect2(Vector2.ZERO,field_vfx.BASIC_FLOW.get_size()).encloses(region) and im.get_used_rect().has_area() and im.get_pixel(0,0).a<0.025,"Flow基础火海帧%d合法透明"%i)
+		if basic_prev!=null:
+			_check(im.get_data()!=basic_prev.get_data(),"Flow基础火海帧%d非静态重复"%i)
+		basic_prev=im
+		if i>=4:
+			var inside:=0
+			var covered:=0
+			var outside:=0
+			var blue:=0
+			for y in range(1,256,4):
+				for x in range(1,256,4):
+					var px:=im.get_pixel(x,y)
+					var r:=Vector2(x-127.5,y-127.5).length()*2.44/256.0
+					if r<=1.0:
+						inside+=1
+						if px.a>0.1: covered+=1
+					if r>1.24 and px.a>0.05: outside+=1
+					if px.a>0.12 and px.b>px.r+0.05: blue+=1
+			_check(float(covered)/float(inside)>=0.90 and outside==0 and blue==0,"Flow循环帧%d覆盖有效范围且无蓝幕残留"%i)
+	var timeline_ok:=true
+	for i in range(4):
+		timeline_ok=timeline_ok and field_vfx.basic_frame_index((float(i)+0.1)/16.0,-13)==i
+	for i in range(41):
+		timeline_ok=timeline_ok and field_vfx.basic_frame_index(0.25+(float(i)+0.1)/12.0,-13)==4+posmod(i-13,20)
+	_check(timeline_ok and field_vfx.basic_frame_index(0.25,0)==4,"Flow点燃0.25秒后稳定错相循环，不改变伤害时间轴")
 	_check(not main.fire_zones[0]["evolved_visual"] and not main.fire_zones[0].has("visual_clusters"), "普通火场只绘制连片火海")
 	var loop_valid := true
 	for component_index in range(17):

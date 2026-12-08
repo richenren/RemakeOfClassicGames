@@ -533,3 +533,8 @@ GitHub Actions 工作流：`.github/workflows/godot-prototype-tests.yml`
 ## 2026-12-08：木火焚林劫火（Flow 正式接入）
 - 本地 Godot 4.7.2：3494项通过、0失败；新增32项覆盖主辅逆序、实际热区、墙后/干区、暂停、Boss上限、重复释放与终局。四配方192怪×25次（100次），视觉子节点7/19/7/1，无增长、正常清理。CI追加有超时的池压力及木火6张真实视口（正式融合共21张）。
 - [55号实施与风险](../docs/55-焚林劫火Flow动态素材接入.md)，[实际阶段截图](../docs/previews/fusion-wood-fire-godot-phases.jpg)。Windows/Android长时实机性能与防卡死P0仍待验收。
+
+## 2026-12-08：基础火场Flow美术替换
+- 本地 Godot 4.7.2：3564项通过、0失败（新增70项）；基础/进阶图集选择、24帧透明/非静态、20帧范围覆盖、去蓝幕、点燃/错相循环、真实地表遮挡。保留原3494项。
+- 新增 `test_fire_flow.gd`：200轮×4火场，48200项有限检查，稳定4个共享Sprite槽。CI增加有超时的压力测试及6张实际场景视口，原有视口全部保留。
+- [56号实施文档](../docs/56-火系基础火场Flow替换.md)；[真实阶段截图](../docs/previews/fire-basic-flow-runtime.jpg)。P0 Windows/Android长时性能、防卡死未验收。

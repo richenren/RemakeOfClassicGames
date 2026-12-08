@@ -66,7 +66,12 @@ func sync() -> void:
 		var mirror:=posmod(int(zone["visual_seed"]),2)==0
 		var alpha:=clampf(remaining/0.15,0.0,1.0)
 		fields.append(Vector3(center.x,center.y,radius))
-		_fire_ground(FIRE.frame_region(FIRE.frame_index(age,phase)),FIRE.field_rect(center,radius),FIRE.frame_region(FIRE.frame_index(age,phase+3,1.15)),FIRE.field_rect(center,radius,true),alpha,mirror,bool(zone["evolved_visual"]))
+		if bool(zone["evolved_visual"]):
+			_fire_ground(FIRE.frame_region(FIRE.frame_index(age,phase)),FIRE.field_rect(center,radius),FIRE.frame_region(FIRE.frame_index(age,phase+3,1.15)),FIRE.field_rect(center,radius,true),alpha,mirror,true)
+		else:
+			# Actual 0.25 s ignition matches the unchanged first damage tick.
+			var region: Rect2=FIRE.basic_frame_region(FIRE.basic_frame_index(age,int(zone["visual_seed"])))
+			_piece(FIRE.BASIC_FLOW,region,FIRE.field_rect(center,radius),FIRE_GROUND_DEPTH,Color(1,1,1,alpha),manor.ground_mask_material,mirror)
 	for effect in main_ref.skill_effects:
 		var kind:=str(effect.get("kind",""))
 		if kind not in ["water_field","ice_field","earth_telegraph","earth_spike","earth_seal"]:

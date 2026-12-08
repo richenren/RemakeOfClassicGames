@@ -1,6 +1,13 @@
 extends RefCounted
 # A continuous fire sea, not a disk or a stack of individual campfires.
 # Damage radius stays circular; the painted edge moves independently of it.
+const BASIC_FLOW: Texture2D = preload("res://assets/sprites/fire_basic_flow_frames.png")
+# Four ignition cells, then twenty continuous loop cells; two-pixel gutters.
+const BASIC_INTRO_FRAMES := 4
+const BASIC_INTRO_FPS := 16.0
+const BASIC_INTRO_DURATION := 0.25
+const BASIC_LOOP_FRAMES := 20
+const BASIC_PITCH := 260
 const FLAMES: Texture2D = preload("res://assets/sprites/fire_sea_frames.png")
 const FLOW: Texture2D = preload("res://assets/sprites/fire_sea_flow_frames.png")
 const FRAME_SIZE := Vector2(256.0, 256.0)
@@ -15,6 +22,15 @@ static func frame_region(index: int) -> Rect2:
 
 static func frame_index(age: float, phase: int, speed: float = 1.0) -> int:
 	return posmod(floori(maxf(age, 0.0) * FPS * speed) + phase, LOOP_FRAMES)
+
+static func basic_frame_index(age: float, seed_value: int) -> int:
+	if age < BASIC_INTRO_DURATION:
+		return clampi(floori(maxf(age,0.0)*BASIC_INTRO_FPS),0,BASIC_INTRO_FRAMES-1)
+	return BASIC_INTRO_FRAMES+posmod(floori((age-BASIC_INTRO_DURATION)*FPS)+posmod(seed_value,BASIC_LOOP_FRAMES),BASIC_LOOP_FRAMES)
+
+static func basic_frame_region(index: int) -> Rect2:
+	var i:=clampi(index,0,BASIC_INTRO_FRAMES+BASIC_LOOP_FRAMES-1)
+	return Rect2(Vector2(i%6*BASIC_PITCH+2,floori(float(i)/6.0)*BASIC_PITCH+2),FRAME_SIZE)
 
 static func field_rect(center: Vector2, radius: float, overlay: bool = false) -> Rect2:
 	var size := Vector2.ONE * radius * (FLOW_DIAMETER if overlay else BASE_DIAMETER)
@@ -36,7 +52,10 @@ static func draw_zone(canvas: CanvasItem, zone: Dictionary) -> void:
 	var mirror_x := -1.0 if posmod(seed_value, 2) == 0 else 1.0
 	canvas.draw_set_transform(center, 0.0, Vector2(mirror_x, 1.0))
 	var base_frame := frame_index(age, phase)
-	canvas.draw_texture_rect_region(FLAMES, field_rect(Vector2.ZERO, radius), frame_region(base_frame), Color(1.0, 1.0, 1.0, fade), false, true)
+	if evolved:
+		canvas.draw_texture_rect_region(FLAMES, field_rect(Vector2.ZERO, radius), frame_region(base_frame), Color(1.0, 1.0, 1.0, fade), false, true)
+	else:
+		canvas.draw_texture_rect_region(BASIC_FLOW, field_rect(Vector2.ZERO, radius), basic_frame_region(basic_frame_index(age,seed_value)), Color(1.0, 1.0, 1.0, fade), false, true)
 	if evolved:
 		# Independent golden inner wave loop, on top of the same full flame sea.
 		var flow_frame := frame_index(age, phase + 3, 1.15)
