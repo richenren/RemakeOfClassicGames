@@ -89,7 +89,61 @@ func _capture() -> void:
 	await _capture_forward_frost()
 	await _capture_altar_and_elites()
 	await _capture_clock_hud()
+	await _capture_b3_navigation()
 	quit(0)
+
+
+func _capture_b3_navigation() -> void:
+	var folder:=out_dir.path_join("altar-b3")
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder))!=OK:
+		quit(1)
+		return
+	main=SCENE.instantiate()
+	root.add_child(main)
+	main.set_process(false)
+	main.merit_save_path=""
+	for enemy in main.enemies:
+		enemy.queue_free()
+	main.enemies.clear()
+	main.elapsed_seconds=156
+	main.player.position=Vector2(1200,800)
+	main.player.z_index=main.manor.depth(main.player.position.y+30)
+	main.gameplay_camera.position=main.player.position
+	main.gameplay_camera.force_update_scroll()
+	await _shot("altar-b3/01-west")
+	main.altar.completed[0]=true
+	main.elapsed_seconds=345
+	main.player.position=Vector2(1200,1150)
+	main.player.z_index=main.manor.depth(main.player.position.y+30)
+	main.gameplay_camera.position=main.player.position
+	main.gameplay_camera.force_update_scroll()
+	await _shot("altar-b3/02-east")
+	main.player.position=main.manor.ALTAR_SITES[1]
+	main.gameplay_camera.position=main.player.position
+	main.gameplay_camera.force_update_scroll()
+	await _shot("altar-b3/03-arrived")
+	main.altar.completed[1]=true
+	main.elapsed_seconds=506
+	main.kills=1007
+	main.elite_kills=7
+	main.run_merit=76
+	main.player.level=22
+	main.primary_element="fire"
+	main.skills={"fire_talisman":{"level":5,"branch":"flame","evolved":"heavenfire_array"},"thunder_talisman":{"level":3,"branch":"","evolved":""},"peachwood_sword":{"level":1,"branch":"","evolved":""},"water_array":{"level":3,"branch":"","evolved":""}}
+	main.artifacts={"talisman_scroll":{"level":2},"thunder_seal":{"level":1},"cold_relic":{"level":2}}
+	main.element_cultivation_levels["fire"]=1
+	main.element_cultivation_levels["water"]=1
+	main.state="victory"
+	await _shot("altar-b3/04-victory")
+	main.skills={"water_array":{"level":3,"branch":"cold","evolved":""}}
+	main.artifacts.clear()
+	main.element_cultivation_levels["fire"]=0
+	main.element_cultivation_levels["water"]=0
+	main.general_upgrade_levels["vitality"]=1
+	main.state="game_over"
+	await _shot("altar-b3/05-defeat")
+	main.queue_free()
+	await process_frame
 
 
 func _capture_clock_hud() -> void:

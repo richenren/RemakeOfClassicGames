@@ -55,6 +55,7 @@ func _run_tests() -> void:
 	await _test_ultimate_runtime()
 	await _test_water_forward_ultimate()
 	await _test_altar_elites_and_damage()
+	await _test_altar_navigation_and_results()
 
 	main.queue_free()
 	await process_frame
@@ -63,6 +64,89 @@ func _run_tests() -> void:
 	await _test_ink_ui_runtime()
 	print("=== 测试汇总：%d 通过，%d 失败 ===" % [passed, failed])
 	quit(1 if failed > 0 else 0)
+
+func _test_altar_navigation_and_results() -> void:
+	var main: Variant=MAIN_SCENE.instantiate()
+	root.add_child(main)
+	main.set_process(false)
+	main.merit_save_path=""
+	var hud: Variant=main.hud
+	var altar: Variant=main.altar
+	var view:=Vector2(1280,720)
+	main.elapsed_seconds=119
+	_check(hud._altar_navigation_target()==-1,"B3 未开放隐藏")
+	main.elapsed_seconds=155
+	main.player.position=Vector2(1200,800)
+	_check(hud._altar_navigation_target()==0,"B3 第一法坛开放时导航")
+	hud._advance_altar_navigation(0.0)
+	_check(hud.altar_nav_target==0 and is_equal_approx(hud.altar_nav_angle,hud._altar_navigation_angle(0)),"B3 首帧立即使用实际方位")
+	for size in [view,Vector2(640,360),Vector2(720,1280),Vector2(1920,1080)]:
+		var u: float=minf(size.x/1280,size.y/720)
+		for i in range(8):
+			var angle: float=i*TAU/8
+			var layout: Dictionary=hud._altar_navigation_layout(size,size*0.5,angle)
+			var center: Vector2=layout["center"]
+			var pointer: Vector2=layout["pointer_center"]
+			var body: Rect2=layout["body"]
+			var arrow_size: Vector2=layout["pointer_size"]
+			_check((pointer-center).normalized().dot(Vector2.from_angle(angle))>0.999 and pointer.distance_to(center)-arrow_size.x/2>body.size.x/2,"B3 外置三角方位正确且不嵌入圆章")
+			_check(absf(center.distance_to(size*0.5)-100*u)<3*u and Rect2(Vector2.ZERO,size).encloses(body),"B3 近人物指引保持实际比例")
+	main.player.position=main.manor.ALTAR_SITES[0]
+	_check(hud._altar_navigation_target()==-1,"B3 抵达可开启位置隐藏")
+	altar.active=0
+	main.player.position=Vector2(1200,800)
+	_check(hud._altar_navigation_target()==-1,"B3 挑战中/离坛不出现前往箭头")
+	altar.active=-1
+	altar.completed[0]=true
+	_check(hud._altar_navigation_target()==-1,"B3 第二坛未开放隐藏")
+	main.elapsed_seconds=345
+	_check(hud._altar_navigation_target()==1,"B3 第二坛独立导航")
+	for state in ["paused","level_up","victory","game_over"]:
+		main.state=state
+		_check(hud._altar_navigation_target()==-1,"B3 界面状态隐藏 "+state)
+	main.state="playing"
+	altar.reward_pending=0
+	_check(hud._altar_navigation_target()==-1,"B3 奖励待领隐藏")
+	altar.reward_pending=-1
+	altar.completed[1]=true
+	_check(hud._altar_navigation_target()==-1,"B3 全部完成隐藏")
+	for texture in [hud.ALTAR_NAV_MEDALLION,hud.ALTAR_NAV_POINTER]:
+		var image: Image=texture.get_image()
+		_check(image.get_pixel(0,0).a<0.01 and image.get_used_rect().has_area(),"B3 正式分层素材透明")
+	main.skills.clear()
+	main.artifacts.clear()
+	main.primary_element="water"
+	for id in main.GENERAL_UPGRADE_DEFS:
+		main.general_upgrade_levels[id]=0
+	for id in main.ELEMENT_DEFS:
+		main.element_cultivation_levels[id]=0
+	for state in ["victory","game_over"]:
+		main.state=state
+		_check(hud._ledger_entries(view).is_empty() and hud._result_ledger_sections(view).is_empty(),"结算不显示Lv0或空槽 "+state)
+	main.skills={"water_array":{"level":3,"branch":"cold","evolved":""}}
+	main.general_upgrade_levels["vitality"]=1
+	main.artifacts={"cold_relic":{"level":2}}
+	main.element_cultivation_levels["fire"]=1
+	var entries: Array=hud._ledger_entries(view)
+	var keys: Array=[]
+	for entry in entries:
+		keys.append(entry["key"])
+	_check(keys==["skill:water_array","general:vitality","artifact:cold_relic","element:fire"],"结算仅显示已获得的四类条目")
+	var sections: Array=hud._result_ledger_sections(view)
+	_check(sections.size()==4 and sections[2]["title"].x<entries[0]["rect"].position.x+150,"法宝紧随已获得通用强化")
+	main.general_upgrade_levels["vitality"]=0
+	main.artifacts.clear()
+	sections=hud._result_ledger_sections(view)
+	_check(sections.size()==2 and sections[1]["label"]=="元素修炼" and sections[1]["entries"][0]["rect"].position.y<entries[3]["rect"].position.y,"无强化类别隐藏标题并向上整理")
+	hud.overlay_inspect(entries[1]["rect"].get_center()+Vector2(325,0))
+	_check(hud.summary_selected=="","隐藏槽位无残留点击热区")
+	main.state="paused"
+	_check(hud._ledger_entries(view).size()>4,"暂停账册保留完整说明")
+	for character in "本局未习得术法及强化":
+		_check(hud.INK_FONT.has_char(character.unicode_at(0)),"结算空状态字形 "+character)
+	main.queue_free()
+	await process_frame
+
 
 func _test_altar_elites_and_damage() -> void:
 	var main: Variant=MAIN_SCENE.instantiate()

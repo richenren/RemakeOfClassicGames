@@ -45,6 +45,10 @@ const INK_JADE := Color("#82a99b")
 const INK_RED := Color("#c35d4f")
 const BRONZE_HOURGLASS: Texture2D = preload("res://assets/sprites/ui_ink/bronze_hourglass.webp")
 const BOSS_BLOOD_CALLIGRAPHY: Texture2D = preload("res://assets/sprites/ui_ink/boss_blood_calligraphy.png")
+const ALTAR_NAV_MEDALLION: Texture2D = preload("res://assets/sprites/ui_ink/altar_nav_b3_medallion.png")
+const ALTAR_NAV_POINTER: Texture2D = preload("res://assets/sprites/ui_ink/altar_nav_b3_pointer.png")
+var altar_nav_target := -1
+var altar_nav_angle := 0.0
 const BOSS_WARNING_SECONDS := 30.0
 const BOSS_WARNING_PERIOD := 1.25
 const BOSS_WARNING_MAX_ALPHA := 0.15
@@ -114,6 +118,7 @@ func _process(delta: float) -> void:
 	_advance_kill_feedback(delta)
 	_advance_vital_feedback(delta)
 	_advance_tooltips(delta)
+	_advance_altar_navigation(delta)
 	queue_redraw()
 
 
@@ -125,6 +130,7 @@ func _draw() -> void:
 	if main_ref.state == "level_up":
 		draw_rect(Rect2(Vector2.ZERO, view), Color(0.006, 0.009, 0.014, 0.42))
 	_draw_boss_arrival_warning(view)
+	_draw_altar_navigation(view)
 	_draw_reference_hud(view)
 	_draw_altar_status(view)
 	if main_ref.state == "playing":
@@ -269,6 +275,60 @@ func _altar_status_parts(view: Vector2) -> Dictionary:
 	}
 
 
+# Player-relative B3 navigation. Only the detached metal pointer rotates.
+func _altar_navigation_target() -> int:
+	if main_ref == null or main_ref.state != "playing" or main_ref.altar == null or main_ref.player == null or main_ref.player.hp <= 0:
+		return -1
+	var altar = main_ref.altar
+	if altar.active >= 0 or altar.reward_pending >= 0 or altar.startable() >= 0:
+		return -1
+	for i in range(2):
+		if altar.available(i):
+			return i
+	return -1
+
+
+func _altar_navigation_angle(index: int) -> float:
+	var player_screen: Vector2 = main_ref.player.get_global_transform_with_canvas().origin
+	var target_screen: Vector2 = main_ref.player.get_canvas_transform() * main_ref.manor.ALTAR_SITES[index]
+	return (target_screen-player_screen).angle()
+
+
+func _advance_altar_navigation(delta: float) -> void:
+	var index := _altar_navigation_target()
+	if index >= 0:
+		var desired := _altar_navigation_angle(index)
+		altar_nav_angle = desired if index != altar_nav_target else lerp_angle(altar_nav_angle,desired,1.0-exp(-12.0*delta))
+	altar_nav_target = index
+
+
+func _altar_navigation_layout(view: Vector2, player_screen: Vector2, angle: float) -> Dictionary:
+	var u := minf(view.x/1280.0,view.y/720.0)
+	var direction := Vector2.from_angle(angle)
+	var center := player_screen+direction*100.0*u+Vector2(0,sin(ui_clock*2.6)*2.0*u)
+	center = center.clamp(Vector2(55,150)*u,view-Vector2(55,150)*u)
+	# If a camera boundary squeezes the marker onto the player, offset sideways.
+	if center.distance_to(player_screen)<60*u:
+		var a := (player_screen+direction.orthogonal()*100*u).clamp(Vector2(55,150)*u,view-Vector2(55,150)*u)
+		var b := (player_screen-direction.orthogonal()*100*u).clamp(Vector2(55,150)*u,view-Vector2(55,150)*u)
+		center = a if a.distance_to(player_screen)>b.distance_to(player_screen) else b
+	return {"center":center,"body":Rect2(center-Vector2(23,23)*u,Vector2(46,46)*u),"pointer_center":center+direction*35.0*u,"pointer_size":Vector2(22,22)*u,"angle":angle}
+
+
+func _draw_altar_navigation(view: Vector2) -> void:
+	var index := _altar_navigation_target()
+	if index < 0:
+		return
+	var angle := altar_nav_angle if index==altar_nav_target else _altar_navigation_angle(index)
+	var layout := _altar_navigation_layout(view,main_ref.player.get_global_transform_with_canvas().origin,angle)
+	var size: Vector2 = layout["pointer_size"]
+	var body: Rect2 = layout["body"]
+	draw_texture_rect(ALTAR_NAV_MEDALLION,body,false,Color(1,1,1,0.98))
+	draw_set_transform(layout["pointer_center"],angle,Vector2.ONE)
+	draw_texture_rect(ALTAR_NAV_POINTER,Rect2(-size*0.5,size),false,Color(1,1,1,0.92+0.08*sin(ui_clock*2.6)))
+	draw_set_transform(Vector2.ZERO,0.0,Vector2.ONE)
+
+
 func _draw_altar_status(view: Vector2) -> void:
 	if main_ref.altar==null:
 		return
@@ -308,10 +368,6 @@ func _draw_altar_status(view: Vector2) -> void:
 	else:
 		var i:=1 if altar.completed[0] else 0
 		if altar.available(i):
-			var dir: Vector2=(main_ref.manor.ALTAR_SITES[i]-main_ref.player.position).normalized()
-			var at:=detail.get_center()
-			var side:=dir.orthogonal()
-			draw_colored_polygon(PackedVector2Array([at+dir*8*u,at-dir*5*u+side*5*u,at-dir*5*u-side*5*u]),Color("#e6c77e"))
 			hint="距离 %d"%roundi(main_ref.player.position.distance_to(main_ref.manor.ALTAR_SITES[i]))
 		else:
 			hint="守护净化 · 获取稀有材料"
@@ -2593,6 +2649,49 @@ func overlay_button_at(pos: Vector2) -> bool:
 	return _ledger_layout(get_viewport_rect().size)["button"].has_point(pos)
 
 
+# Results list acquired items only. Pause retains its full browsing layout.
+func _result_ledger_sections(view: Vector2) -> Array[Dictionary]:
+	var l := _ledger_layout(view)
+	var u: float = l["scale"]
+	var p: Rect2 = l["panel"]
+	var sections: Array[Dictionary] = []
+	var row := 186.0
+	var skills: Array[Dictionary] = []
+	for id in _equipped_skill_ids():
+		var data: Dictionary = main_ref.skills[id]
+		if int(data.get("level",0))<=0:
+			continue
+		skills.append({"rect":Rect2(p.position+Vector2(36+skills.size()*162,row)*u,Vector2(148,102)*u),"icon":_shown_skill(id,data),"label":"Lv%d"%data["level"],"key":"skill:"+id,"evolved":not str(data.get("evolved","")).is_empty()})
+	if not skills.is_empty():
+		sections.append({"label":"本局构筑","title":p.position+Vector2(36,row-10)*u,"entries":skills})
+		row+=152
+	var general: Array[Dictionary] = []
+	for id in _equipped_general_ids():
+		general.append({"rect":Rect2(p.position+Vector2(36+general.size()*84,row)*u,Vector2(76,64)*u),"icon":id,"label":"Lv%d"%main_ref.general_upgrade_levels[id],"key":"general:"+id})
+	if not general.is_empty():
+		sections.append({"label":"通用强化","title":p.position+Vector2(36,row-12)*u,"entries":general})
+	var artifact_x := 36.0 if general.is_empty() else 36.0+general.size()*84+22.0
+	var artifacts: Array[Dictionary] = []
+	for id in main_ref.artifacts:
+		var level: int = main_ref.artifacts[id].get("level",1)
+		if level<=0:
+			continue
+		artifacts.append({"rect":Rect2(p.position+Vector2(artifact_x+artifacts.size()*86,row)*u,Vector2(76,64)*u),"icon":id,"label":"Lv%d"%level,"key":"artifact:"+id})
+	if not artifacts.is_empty():
+		sections.append({"label":"法宝","title":p.position+Vector2(artifact_x,row-12)*u,"entries":artifacts})
+	if not general.is_empty() or not artifacts.is_empty():
+		row+=96
+	var elements: Array[Dictionary] = []
+	for id in main_ref.ELEMENT_DEFS:
+		var level: int = main_ref.element_cultivation_levels.get(id,0)
+		if level<=0:
+			continue
+		elements.append({"rect":Rect2(p.position+Vector2(36+elements.size()*76,row)*u,Vector2(68,44)*u),"icon":"cultivation_"+id,"label":"%s Lv%d"%[main_ref.ELEMENT_DEFS[id]["name"],level],"key":"element:"+id})
+	if not elements.is_empty():
+		sections.append({"label":"元素修炼","title":p.position+Vector2(36,row-8)*u,"entries":elements})
+	return sections
+
+
 func _ledger_entries(view: Vector2) -> Array[Dictionary]:
 	var l := _ledger_layout(view)
 	var u: float = l["scale"]
@@ -2600,23 +2699,27 @@ func _ledger_entries(view: Vector2) -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
 	var ids := _equipped_skill_ids()
 	var result: bool = main_ref.state in ["victory","game_over"]
-	# Same live values on both pages; different layouts for browsing vs. recap.
+	if result:
+		for section in _result_ledger_sections(view):
+			entries.append_array(section["entries"])
+		return entries
+	# Pause browsing retains the existing complete ledger.
 	for i in range(4):
 		var data: Dictionary = main_ref.skills.get(ids[i],{}) if i<ids.size() else {}
 		var sid: String = ids[i] if i<ids.size() else ""
 		var key := "skill:"+sid if not sid.is_empty() else ""
-		var pos := Vector2(36+i*162,186) if result else Vector2(176+i*124,112)
-		var size := Vector2(148,102) if result else Vector2(106,71)
+		var pos := Vector2(176+i*124,112)
+		var size := Vector2(106,71)
 		entries.append({"rect":Rect2(p.position+pos*u,size*u),"icon":_shown_skill(sid,data),"label":"Lv%d"%data.get("level",0) if not sid.is_empty() else "未习","key":key,"evolved":not str(data.get("evolved","")).is_empty()})
 	var g := 0
 	for id in main_ref.GENERAL_UPGRADE_DEFS:
-		var pos := Vector2(36+g*84,338) if result else Vector2(176+g*124,282)
+		var pos := Vector2(176+g*124,282)
 		entries.append({"rect":Rect2(p.position+pos*u,Vector2(76,64)*u),"icon":id,"label":"Lv%d"%main_ref.general_upgrade_levels.get(id,0),"key":"general:"+id})
 		g+=1
 	var artifacts: Array = main_ref.artifacts.keys()
 	for i in range(3):
 		var id: String = str(artifacts[i]) if i<artifacts.size() else ""
-		var pos := Vector2(394+i*86,338) if result else Vector2(176+i*124,366)
+		var pos := Vector2(176+i*124,366)
 		entries.append({"rect":Rect2(p.position+pos*u,Vector2(76,64)*u),"icon":id,"label":"Lv%d"%main_ref.artifacts[id].get("level",1) if not id.is_empty() else "空位","key":"artifact:"+id if not id.is_empty() else ""})
 	if not result:
 		entries.append({"rect":Rect2(p.position+Vector2(176,200)*u,Vector2(76,64)*u),"icon":"control_art","label":"Lv%d"%main_ref.active_skill_level,"key":"active"})
@@ -2626,7 +2729,7 @@ func _ledger_entries(view: Vector2) -> Array[Dictionary]:
 	for id in main_ref.ELEMENT_DEFS:
 		var level: int = main_ref.element_cultivation_levels.get(id,0)
 		if level>0 or id==main_ref.primary_element:
-			var pos := Vector2(36+i*76,434) if result else Vector2(176+i*76,444)
+			var pos := Vector2(176+i*76,444)
 			entries.append({"rect":Rect2(p.position+pos*u,Vector2(68,44)*u),"icon":"cultivation_"+id,"label":"%s Lv%d"%[main_ref.ELEMENT_DEFS[id]["name"],level],"key":"element:"+id})
 			i+=1
 	return entries
@@ -2683,8 +2786,8 @@ func _draw_ledger(view: Vector2, result: bool) -> void:
 			_center_text(Rect2(r.position,Vector2(r.size.x,20*u)),labels[i],maxi(9,roundi(14*u)),accent)
 			_center_text(Rect2(r.position+Vector2(0,18)*u,Vector2(r.size.x,40*u)),values[i],maxi(15,roundi(30*u)),INK_BONE)
 		_center_text(Rect2(p.position+Vector2(260,151)*u,Vector2(500,24)*u),"法坛 %d/2 · 精英 %d · 功德 %d"%[int(main_ref.altar.completed[0])+int(main_ref.altar.completed[1]),main_ref.elite_kills,main_ref.run_merit],maxi(9,roundi(13*u)),INK_JADE)
-		for item in [["本局构筑",36,160],["通用强化",36,310],["法宝",394,310],["元素修炼",36,410]]:
-			_text(p.position+Vector2(item[1],item[2]+16)*u,item[0],maxi(9,roundi(15*u)),accent)
+		for section in _result_ledger_sections(view):
+			_text(section["title"],section["label"],maxi(9,roundi(15*u)),accent)
 	else:
 		_text(p.position+Vector2(36,56)*u,title,maxi(18,roundi(36*u)),INK_BONE)
 		var seal := Rect2(p.position+Vector2(222,20)*u,Vector2(30,46)*u)
@@ -2695,7 +2798,15 @@ func _draw_ledger(view: Vector2, result: bool) -> void:
 			_ledger_label(Rect2(p.position+Vector2(30,item[1])*u,Vector2(120,26)*u),item[0],u)
 		for y in [90,196,276,360,438,490]:
 			draw_line(p.position+Vector2(30,y)*u,p.position+Vector2(670,y)*u,Color(accent,0.4),maxf(0.6,u))
-	for entry in _ledger_entries(view):
+	var entries := _ledger_entries(view)
+	if result:
+		var valid_selection := false
+		for entry in entries:
+			if entry["key"]==summary_selected:
+				valid_selection = true
+		if not valid_selection:
+			summary_selected = ""
+	for entry in entries:
 		var rect: Rect2 = entry["rect"]
 		var key: String = entry["key"]
 		_ink_slot(rect,entry["icon"],entry["label"],entry.get("evolved",false),u)
@@ -2710,14 +2821,17 @@ func _draw_ledger(view: Vector2, result: bool) -> void:
 		elif key.begins_with("skill:"):
 			var name := str(_ledger_detail(key).get("name",""))
 			_center_text(Rect2(rect.position.x,rect.end.y,rect.size.x,12*u),name,_fit_font_size(name,rect.size.x,maxi(8,roundi(11*u)),6),INK_BONE)
-	var drect := Rect2(p.position+Vector2(704,154)*u,Vector2(264,308)*u)
-	_ink_panel(drect,accent,u)
-	var detail := _ledger_detail(summary_selected) if not summary_selected.is_empty() else {}
-	var dname := str(detail.get("name","查阅本局构筑"))
-	_center_text(Rect2(drect.position+Vector2(6,10)*u,Vector2(252,32)*u),dname,_fit_font_size(dname,252*u,maxi(10,roundi(20*u)),8),INK_BONE)
-	_center_text(Rect2(drect.position+Vector2(6,48)*u,Vector2(252,25)*u),str(detail.get("level","选择图标查看详情")),maxi(8,roundi(13*u)),accent)
-	_draw_wrapped_text(Rect2(drect.position+Vector2(15,90)*u,Vector2(234,134)*u),str(detail.get("detail","此处展示已掌握的术法及强化。")),maxi(9,roundi(15*u)),INK_BONE,6)
-	_draw_wrapped_text(Rect2(drect.position+Vector2(15,232)*u,Vector2(234,62)*u),str(detail.get("stat","")),maxi(8,roundi(12*u)),accent,3)
+	if result and entries.is_empty():
+		_center_text(Rect2(p.position+Vector2(36,195)*u,Vector2(928,110)*u),"本局未习得术法及强化",maxi(10,roundi(20*u)),accent)
+	else:
+		var drect := Rect2(p.position+Vector2(704,154)*u,Vector2(264,308)*u)
+		_ink_panel(drect,accent,u)
+		var detail := _ledger_detail(summary_selected) if not summary_selected.is_empty() else {}
+		var dname := str(detail.get("name","查阅本局构筑"))
+		_center_text(Rect2(drect.position+Vector2(6,10)*u,Vector2(252,32)*u),dname,_fit_font_size(dname,252*u,maxi(10,roundi(20*u)),8),INK_BONE)
+		_center_text(Rect2(drect.position+Vector2(6,48)*u,Vector2(252,25)*u),str(detail.get("level","选择图标查看详情")),maxi(8,roundi(13*u)),accent)
+		_draw_wrapped_text(Rect2(drect.position+Vector2(15,90)*u,Vector2(234,134)*u),str(detail.get("detail","此处展示已掌握的术法及强化。")),maxi(9,roundi(15*u)),INK_BONE,6)
+		_draw_wrapped_text(Rect2(drect.position+Vector2(15,232)*u,Vector2(234,62)*u),str(detail.get("stat","")),maxi(8,roundi(12*u)),accent,3)
 	var button: Rect2 = l["button"]
 	_ink_panel(button,accent,u)
 	draw_rect(button,Color(accent,0.18 if button.has_point(get_viewport().get_mouse_position()) else 0.08))

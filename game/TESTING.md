@@ -499,3 +499,7 @@ GitHub Actions 工作流：`.github/workflows/godot-prototype-tests.yml`
 - 本地Godot 4.7.2：2190项通过、0失败；新增16项专项覆盖前缘/命中同步、固定施法原点、进度增长、侧后和超距排除、晶簇排序及共享建筑遮罩、暂停、碎冰与清理。保留2174项原有效回归。
 - CI增加 `ice-ultimate/` 33张实际时序帧与5张阶段图，原20张奥义及其余所有截图保留；[48号设计与实施](../docs/48-沧海冰封递进式寒潮.md)。
 - 首轮[CI 47808429098](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47808429098)全部通过，人工复核后加强冰晶与下半身冻结反馈、薄霜和前缘寒气。最终[CI 47809330724](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47809330724)全部通过，2190项、0失败。[实际阶段对照](../docs/previews/water-forward-frost-phases.jpg)与[时序预览](../docs/previews/water-forward-frost-motion.mp4)已核验。
+
+### B3 净化指引与结算简化
+- 本地 Godot 4.7.2：2286项通过、0失败（新增96项）。覆盖法坛状态、八方向四种视口、箭头独立轮廓间距、透明素材、结算过滤和紧凑重排、点击热区。暂停账册不变。
+- CI 新增 `altar-b3/` 五张真实视口，保留既有全部截图。见 [49号设计与实施](../docs/49-净化指引B3与结算简化.md)。
