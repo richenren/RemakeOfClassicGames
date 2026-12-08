@@ -72,7 +72,7 @@ func sync() -> void:
 			for i in range(anchors.size()):
 				var show_phase:=clampf((t-i*0.08)/0.26,0,1)
 				var fade:=1.0-smoothstep(2.95,3.65,t)
-				_prop(i,"sword",anchors[i],Vector2(26,104),show_phase*fade)
+				_prop(i,"sword",anchors[i],Vector2(29,113),show_phase*fade)
 		"water_thunder":
 			var edges: Array=controller.context["edges"]
 			flow_material.set_shader_parameter("age",t)
@@ -86,15 +86,15 @@ func sync() -> void:
 				if v.length()<1: continue
 				s.position=start+v*0.5
 				s.rotation=v.angle()
-				s.scale=Vector2(v.length()+13,float(e["width"])*1.22)/s.texture.get_size()
-				s.modulate=Color(0.72,0.88,1.0,progress*(1.0-smoothstep(2.85,3.65,t)))
+				s.scale=Vector2(v.length()+19,float(e["width"])*1.48)/s.texture.get_size()
+				s.modulate=Color(0.85,0.95,1.0,progress*(1.0-smoothstep(2.85,3.65,t)))
 				s.show()
 		"fire_earth":
 			for i in range(anchors.size()):
 				var age: float=t-[1.18,1.86,2.54,3.22][i]
-				var alpha:=smoothstep(-0.06,0.10,age)*(1.0-smoothstep(0.32,0.85,age))
-				var height:=lerpf(55,142,smoothstep(-0.05,0.22,age))
-				_prop(i,"geyser",anchors[i],Vector2(77,height),alpha)
+				var alpha:=smoothstep(-0.06,0.10,age)*(1.0-smoothstep(0.48,1.12,age))
+				var height:=lerpf(67,174,smoothstep(-0.05,0.22,age))
+				_prop(i,"geyser",anchors[i],Vector2(118,height),alpha)
 
 func _art(c: CanvasItem,key: String,at: Vector2,size: Vector2,alpha: float,rot: float=0.0) -> void:
 	if alpha<=0.01: return
@@ -110,20 +110,20 @@ func _strip(c: CanvasItem,key: String,a: Vector2,b: Vector2,width: float,alpha: 
 func _arc(c: CanvasItem,a: Vector2,b: Vector2,alpha: float,seed: int,width: float=1.0) -> void:
 	if alpha<=0.02: return
 	var v:=b-a
-	var n:=clampi(int(v.length()/17),3,18)
+	var n:=clampi(int(v.length()/8),5,34)
 	var p:=PackedVector2Array([a])
 	for i in range(1,n):
 		var q:=float(i)/n
-		var wiggle:=sin(float(i*17+seed*29))*sin(q*PI)*minf(12,v.length()*0.10)
+		var wiggle:=(sin(float(i*17+seed*29))*0.65+sin(float(i*7+seed*11))*0.35)*sin(q*PI)*minf(15,v.length()*0.10)
 		p.append(a+v*q+v.normalized().orthogonal()*wiggle)
 	p.append(b)
-	c.draw_polyline(p,Color(0.34,0.65,1.0,alpha*0.22),width*7,true)
-	c.draw_polyline(p,Color(0.6,0.82,1.0,alpha*0.65),width*3,true)
-	c.draw_polyline(p,Color(0.91,0.97,1.0,alpha),width*1.35,true)
+	c.draw_polyline(p,Color(0.34,0.65,1.0,alpha*0.22),width*5,true)
+	c.draw_polyline(p,Color(0.6,0.82,1.0,alpha*0.65),width*2,true)
+	c.draw_polyline(p,Color(0.91,0.97,1.0,alpha),width*0.9,true)
 	if n>4:
-		var k:=n/2
-		var end:=p[k]+v.normalized()*12+v.normalized().orthogonal()*sin(float(seed+3))*22
-		c.draw_polyline(PackedVector2Array([p[k],p[k].lerp(end,0.5)+Vector2(3,-4),end]),Color(0.62,0.85,1.0,alpha*0.68),1.2,true)
+		for k in [n/3,n*2/3]:
+			var end:=p[k]+v.normalized()*18+v.normalized().orthogonal()*sin(float(seed+k))*22
+			c.draw_polyline(PackedVector2Array([p[k],p[k].lerp(end,0.35)+Vector2(3,-4),p[k].lerp(end,0.72)+Vector2(-4,3),end]),Color(0.72,0.9,1.0,alpha*0.74),0.95,true)
 
 func _draw_ground() -> void:
 	if not controller.active: return
@@ -135,7 +135,7 @@ func _draw_ground() -> void:
 		"metal_thunder":
 			var f:=1.0-smoothstep(2.9,3.65,t)
 			for i in range(anchors.size()):
-				_art(ground,"spark",anchors[i]-Vector2(0,9),Vector2(48,30),smoothstep(0.38,0.85,t)*f)
+				_art(ground,"spark",anchors[i]-Vector2(0,15),Vector2(51,42),smoothstep(0.38,0.85,t)*f)
 		"water_thunder":
 			var alpha:=smoothstep(0.98,1.25,t)*(1.0-smoothstep(2.75,3.5,t))
 			for i in range(edges.size()):
@@ -153,9 +153,16 @@ func _draw_ground() -> void:
 				var start: Vector2=e["a"]
 				var stop: Vector2=e["b"]
 				var reveal:=smoothstep(float(e["level"]-1)*0.12,float(e["level"]-1)*0.12+0.37,t)
-				_strip(ground,"fault",start,start.lerp(stop,reveal),float(e["width"])*1.3,reveal*end_fade)
+				_strip(ground,"fault",start,start.lerp(stop,reveal),float(e["width"])*2.1,reveal*end_fade)
 				var heat:=smoothstep(0.65,1.13,t)*(1.0-smoothstep(3.3,4.3,t))
-				_strip(ground,"lava",start,start.lerp(stop,reveal),float(e["width"])*1.53,heat*(0.84+0.16*sin(t*12+e["level"])))
+				_strip(ground,"lava",start,start.lerp(stop,reveal),float(e["width"])*2.35,heat*(0.84+0.16*sin(t*12+e["level"])))
+			for i in range(anchors.size()):
+				var since: float=t-[1.18,1.86,2.54,3.22][i]
+				var alpha:=smoothstep(-0.17,0.13,since)*(1.0-smoothstep(0.5,1.08,since))
+				_art(ground,"lava",anchors[i],Vector2(94,72),alpha,0.35+float(i)*0.7)
+				for j in range(7):
+					var p: Vector2=anchors[i]+Vector2(cos(float(j)*2.4),sin(float(j)*2.4))*clampf(since,0,1)*46.0
+					ground.draw_circle(p,1.2,Color(1,0.48,0.12,alpha*0.8))
 
 func _draw_aerial() -> void:
 	if not controller.active: return
@@ -169,7 +176,13 @@ func _draw_aerial() -> void:
 			var envelope:=smoothstep(0.72,1.05,t)*(1.0-smoothstep(2.66,3.22,t))
 			for i in range(ctx["edges"].size()):
 				var e: Dictionary=ctx["edges"][i]
-				_arc(aerial,e["a"]-Vector2(0,59),e["b"]-Vector2(0,59),envelope*(0.62+0.38*sin(t*28+i)),int(t*22)+i)
+				var a: Vector2=e["a"]-Vector2(0,64)
+				var b: Vector2=e["b"]-Vector2(0,64)
+				var v:=b-a
+				var pulse:=envelope*(0.72+0.28*sin(t*28+i))
+				# The generated forked filament remains the main visual, with a fine animated core.
+				_art(aerial,"bolt",(a+b)*0.5,Vector2(44,v.length()+16),pulse*0.82,v.angle()-PI*0.5)
+				_arc(aerial,a,b,pulse*0.85,int(t*22)+i,0.72)
 		"water_thunder":
 			var lead: Vector2=ctx["lead"]
 			var strike:=smoothstep(0.88,1.05,t)*(1.0-smoothstep(1.2,1.48,t))

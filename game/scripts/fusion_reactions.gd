@@ -71,7 +71,7 @@ func prepare(c) -> bool:
 			c.context["lead"]=connected[0]
 		"water_thunder":
 			_branch(c,[Vector2(63,-5),Vector2(130,10),Vector2(190,-53),Vector2(263,-98),Vector2(320,-68),Vector2(215,5),Vector2(320,31),Vector2(182,67),Vector2(253,113),Vector2(310,89)],
-				[0,1,2,3,4,2,6,2,8,9],[44.0,58.0,46.0,44.0,35.0,54.0,47.0,46.0,42.0,33.0])
+				[0,1,2,3,4,2,6,2,8,9],[50.0,64.0,54.0,50.0,42.0,62.0,54.0,50.0,48.0,40.0])
 			if c.context["edges"].size()<2: return false
 			c.context["lead"]=c.context["points"][2]
 		"fire_earth":

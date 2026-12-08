@@ -250,7 +250,7 @@ func _capture_production_fusions() -> void:
 		quit(1)
 		return
 	var fixture=preload("res://tests/fusion_fixture.gd")
-	var phases: Dictionary={"metal_thunder":[0.30,0.73,1.18,3.25],"water_thunder":[0.54,1.08,1.55,3.25],"fire_earth":[0.48,0.96,2.06,3.42]}
+	var phases: Dictionary={"metal_thunder":[0.30,0.73,1.18,3.25],"water_thunder":[0.54,1.08,1.55,3.25],"fire_earth":[0.48,0.96,2.72,4.22]}
 	for pair in [["metal","thunder"],["water","thunder"],["fire","earth"]]:
 		main=SCENE.instantiate()
 		root.add_child(main)
