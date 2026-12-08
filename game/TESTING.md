@@ -509,4 +509,4 @@ GitHub Actions 工作流：`.github/workflows/godot-prototype-tests.yml`
 
 ### 双系辅修与第二套进化
 - 本地Godot 4.7.2：3058项通过、0失败（新增770项）。30个有序主辅组合覆盖15个无序融合组合；第一坛实际完成/奖励/经验升级、残印仅一次消费、合法分支、双进化与法器槽保护、候选与F刷新、双奥义独立充能及1/2键、触屏、暂停、击杀奖励、终局清理与素材池上限、新字形。
-- 新增 `dual-specialization/` 七张Godot 4.5.1实际视口夹具，保留原有全部截图。见[50号规划与实施](../docs/50-双系辅修与第二套进化.md)。正式兼容渲染验收记录待CI。
+- 新增 `dual-specialization/` 七张Godot 4.5.1实际视口夹具，保留原有全部截图。见[50号规划与实施](../docs/50-双系辅修与第二套进化.md)。[Godot 4.5.1 CI #47972271593](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47972271593)：导入、3058项回归（0失败）、主场景启动、Mesa真实视口渲染与截图上传全部通过。七张截图逐张目视检查，代表性实际截图已归档至 docs/previews/dual-*.jpg。Windows/Android长时压力、防卡死与实战节奏仍待专项验证。
