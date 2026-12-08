@@ -18,6 +18,10 @@ const WOOD_VFX_SCRIPT = preload("res://scripts/wood_vfx.gd")
 const FIRE_FIELD_VFX_SCRIPT = preload("res://scripts/fire_field_vfx.gd")
 const AREA_DEPTH_VFX_SCRIPT = preload("res://scripts/area_depth_vfx.gd")
 const ULTIMATE_SCRIPT = preload("res://scripts/ultimate_system.gd")
+const FUSION_SCRIPT = preload("res://scripts/fusion_ultimate_system.gd")
+const FUSION_RECIPES = preload("res://scripts/fusion_recipes.gd")
+const ULTIMATE_COORDINATOR = preload("res://scripts/ultimate_cast_coordinator.gd")
+const FUSION_MATERIAL := "两仪合道符"
 const ALTAR_SCRIPT = preload("res://scripts/altar_challenge.gd")
 const DAMAGE_NUMBERS = preload("res://scripts/damage_numbers.gd")
 const HEAL_PICKUP = preload("res://scripts/heal_pickup.gd")
@@ -44,6 +48,12 @@ var fire_water_hit_vfx_layer: Node2D
 var area_depth_vfx_layer: Node2D
 var ultimate: Node2D
 var secondary_ultimate: Node2D
+var fusion_ultimate: Node2D
+var ultimate_coordinator
+var fusion_offer_seen := false
+var fusion_confirmation_token := 0
+var fusion_confirmation_id := ""
+var fusion_return_state := "playing"
 var altar: Node2D
 var damage_numbers: Node2D
 var heal_pickups: Array[Node2D]=[]
@@ -245,6 +255,11 @@ func _ready() -> void:
 	secondary_ultimate.main_ref=self
 	secondary_ultimate.secondary_slot=true
 	add_child(secondary_ultimate)
+	fusion_ultimate=FUSION_SCRIPT.new()
+	fusion_ultimate.main_ref=self
+	add_child(fusion_ultimate)
+	ultimate_coordinator=ULTIMATE_COORDINATOR.new()
+	ultimate_coordinator.main_ref=self
 	altar=ALTAR_SCRIPT.new()
 	altar.main_ref=self
 	altar.z_index=8
@@ -343,8 +358,7 @@ func _process(delta: float) -> void:
 		_tick_enemies(delta)
 		_tick_boss_hazards(delta)
 		_tick_projectiles(delta)
-		ultimate.tick(delta)
-		secondary_ultimate.tick(delta)
+		ultimate_coordinator.tick(delta)
 		_remove_dead_enemies()
 		if player.hp<=0 and state!="victory":
 			state="game_over"
@@ -361,11 +375,13 @@ func _process(delta: float) -> void:
 			state = "game_over"
 		if state in ["victory", "game_over"]:
 			_clear_boss_hazards()
-			ultimate.cancel()
-			secondary_ultimate.cancel()
+			ultimate_coordinator.cancel()
 			altar.cancel()
 			damage_numbers.entries.clear()
 			damage_numbers.queue_redraw()
+
+		if state=="playing":
+			_maybe_offer_fusion()
 
 	if hud != null:
 		hud.queue_redraw()
@@ -373,6 +389,13 @@ func _process(delta: float) -> void:
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
+		if state=="fusion_confirm":
+			if event.keycode in [KEY_ENTER,KEY_KP_ENTER,KEY_1]:
+				_confirm_fusion(fusion_confirmation_token)
+			elif event.keycode in [KEY_ESCAPE,KEY_2]:
+				_defer_fusion(fusion_confirmation_token)
+			get_viewport().set_input_as_handled()
+			return
 		if event.keycode == KEY_ESCAPE:
 			if state == "playing":
 				state = "paused"
@@ -396,8 +419,8 @@ func _input(event: InputEvent) -> void:
 			altar.start()
 			get_viewport().set_input_as_handled()
 			return
-		if event.keycode in [KEY_1, KEY_R, KEY_2] and state == "playing":
-			(secondary_ultimate if event.keycode==KEY_2 else ultimate).cast()
+		if event.keycode in [KEY_1, KEY_R, KEY_2, KEY_3] and state == "playing":
+			ultimate_coordinator.cast(2 if event.keycode==KEY_3 else (1 if event.keycode==KEY_2 else 0))
 			get_viewport().set_input_as_handled()
 			return
 		if event.keycode == KEY_R and (state == "game_over" or state == "victory"):
@@ -414,6 +437,9 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.device == InputEvent.DEVICE_ID_EMULATION:
 			return
+		if state == "fusion_confirm":
+			_handle_fusion_button(event.position)
+			return
 		if state == "level_up":
 			if hud.reroll_button_at(event.position):
 				hud.request_card_refresh()
@@ -428,9 +454,11 @@ func _input(event: InputEvent) -> void:
 				"blink":
 					cast_blink()
 				"ultimate":
-					ultimate.cast()
+					ultimate_coordinator.cast(0)
 				"ultimate_secondary":
-					secondary_ultimate.cast()
+					ultimate_coordinator.cast(1)
+				"ultimate_fusion":
+					ultimate_coordinator.cast(2)
 				"altar":
 					altar.start()
 				"pause":
@@ -438,7 +466,9 @@ func _input(event: InputEvent) -> void:
 					joystick_touch_id = -1
 					player.mobile_move = Vector2.ZERO
 		elif state == "paused":
-			if hud.overlay_button_at(event.position):
+			if hud.fusion_reopen_at(event.position):
+				_open_fusion_confirmation("paused")
+			elif hud.overlay_button_at(event.position):
 				state = "playing"
 			else:
 				hud.overlay_inspect(event.position)
@@ -459,6 +489,9 @@ func _handle_screen_touch(event: InputEventScreenTouch) -> void:
 	hud.touch_mode = true
 	get_viewport().set_input_as_handled()
 	if event.pressed:
+		if state == "fusion_confirm":
+			_handle_fusion_button(event.position)
+			return
 		if state == "level_up":
 			if hud.reroll_button_at(event.position):
 				hud.request_card_refresh()
@@ -466,7 +499,9 @@ func _handle_screen_touch(event: InputEventScreenTouch) -> void:
 				hud.request_card_selection(hud.card_index_at(event.position))
 			return
 		if state == "paused":
-			if hud.overlay_button_at(event.position):
+			if hud.fusion_reopen_at(event.position):
+				_open_fusion_confirmation("paused")
+			elif hud.overlay_button_at(event.position):
 				state = "playing"
 			else:
 				hud.overlay_inspect(event.position)
@@ -504,9 +539,11 @@ func _handle_screen_touch(event: InputEventScreenTouch) -> void:
 		elif released_action == "blink":
 			cast_blink()
 		elif released_action == "ultimate":
-			ultimate.cast()
+			ultimate_coordinator.cast(0)
 		elif released_action == "ultimate_secondary":
-			secondary_ultimate.cast()
+			ultimate_coordinator.cast(1)
+		elif released_action == "ultimate_fusion":
+			ultimate_coordinator.cast(2)
 		if event.index == joystick_touch_id:
 			joystick_touch_id = -1
 			player.mobile_move = Vector2.ZERO
@@ -893,8 +930,7 @@ func _remove_dead_enemies() -> void:
 			state = "victory"
 		else:
 			kills += 1
-			ultimate.on_kill()
-			secondary_ultimate.on_kill()
+			ultimate_coordinator.on_kill()
 			var wood_cultivation := _cultivation_level("wood")
 			if wood_cultivation > 0:
 				var hp_before: float = player.hp
@@ -1580,6 +1616,70 @@ func _select_upgrade(index: int) -> void:
 		_apply_upgrade(level_cards[index])
 	state = "playing"
 	_maybe_level_up()
+	_maybe_offer_fusion()
+
+
+# Legal recipe is independent of which specialization was chosen first.
+func fusion_eligible_id() -> String:
+	if state in ["victory","game_over"] or player.hp<=0 or not fusion_ultimate.recipe_id.is_empty():
+		return ""
+	if not altar.completed[1] or int(altar.materials.get(FUSION_MATERIAL,0))<=0:
+		return ""
+	var id:=FUSION_RECIPES.pair_id(primary_element,secondary_element)
+	if id.is_empty() or not _has_complete_evolution(primary_element) or not _has_complete_evolution(secondary_element):
+		return ""
+	if ultimate.element!=primary_element or secondary_ultimate.element!=secondary_element or not fusion_ultimate.available(id):
+		return ""
+	return id
+
+func _maybe_offer_fusion() -> bool:
+	if state!="playing" or fusion_offer_seen or player.xp>=player.xp_to_next:
+		return false
+	return _open_fusion_confirmation("playing")
+
+func _open_fusion_confirmation(previous: String) -> bool:
+	if state!=previous or previous not in ["playing","paused"] or altar.reward_pending>=0 or ultimate_coordinator.blocked(null):
+		return false
+	var id:=fusion_eligible_id()
+	if id.is_empty():
+		return false
+	fusion_confirmation_id=id
+	fusion_confirmation_token+=1
+	fusion_offer_seen=true
+	fusion_return_state=previous
+	state="fusion_confirm"
+	joystick_touch_id=-1
+	player.mobile_move=Vector2.ZERO
+	hud.cancel_touch_inspect()
+	return true
+
+func _confirm_fusion(token: int) -> bool:
+	if state!="fusion_confirm" or token!=fusion_confirmation_token:
+		return false
+	var id:=fusion_eligible_id()
+	if id.is_empty() or id!=fusion_confirmation_id or altar.reward_pending>=0 or ultimate_coordinator.blocked(null):
+		return false
+	if not fusion_ultimate.commit_unlock(id,token):
+		return false
+	_close_fusion_confirmation()
+	return true
+
+func _defer_fusion(token: int) -> bool:
+	if state!="fusion_confirm" or token!=fusion_confirmation_token:
+		return false
+	_close_fusion_confirmation()
+	return true
+
+func _close_fusion_confirmation() -> void:
+	state=fusion_return_state
+	fusion_confirmation_id=""
+	fusion_confirmation_token+=1
+	hud.cancel_touch_inspect()
+
+func _handle_fusion_button(at: Vector2) -> void:
+	match hud.fusion_button_at(at):
+		"confirm": _confirm_fusion(fusion_confirmation_token)
+		"defer": _defer_fusion(fusion_confirmation_token)
 
 
 func _apply_upgrade(upgrade: Dictionary) -> void:

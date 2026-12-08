@@ -91,6 +91,7 @@ func _capture() -> void:
 	await _capture_clock_hud()
 	await _capture_b3_navigation()
 	await _capture_dual_specialization()
+	await _capture_fusion_framework()
 	quit(0)
 
 
@@ -181,6 +182,64 @@ func _capture_dual_specialization() -> void:
 	await _shot("dual-specialization/07-pause-ledger")
 	main.queue_free()
 	await process_frame
+
+
+# Test-only runtime: actual HUD/input/lifecycle captures, NOT the formal fusion VFX.
+func _capture_fusion_framework() -> void:
+	var folder:=out_dir.path_join("fusion-framework-fixture")
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder))!=OK:
+		quit(1)
+		return
+	var fixture_script=preload("res://tests/fusion_fixture.gd")
+	var fixture=fixture_script.new()
+	main=SCENE.instantiate()
+	root.add_child(main)
+	main.set_process(false)
+	main.merit_save_path=""
+	for enemy in main.enemies:
+		enemy.queue_free()
+	main.enemies.clear()
+	main.player.position=Vector2(1100,800)
+	main.player.z_index=main.manor.depth(830)
+	main.gameplay_camera.position=main.player.position
+	main.gameplay_camera.force_update_scroll()
+	main.elapsed_seconds=395
+	main.player.level=20
+	main.player.xp=0
+	main.player.xp_to_next=10000
+	fixture_script.build(main,"metal","thunder")
+	main.altar.completed=[true,true]
+	main.altar.materials={main.FUSION_MATERIAL:1}
+	await _shot("fusion-framework-fixture/01-locked-production")
+	if not main.fusion_ultimate.register_runtime("metal_thunder",fixture.runtime()) or not main._maybe_offer_fusion():
+		push_error("Fusion fixture registration or confirmation failed")
+		quit(1)
+		return
+	await _shot("fusion-framework-fixture/02-confirm")
+	main._defer_fusion(main.fusion_confirmation_token)
+	main.state="paused"
+	await _shot("fusion-framework-fixture/03-deferred")
+	main._open_fusion_confirmation("paused")
+	if not main._confirm_fusion(main.fusion_confirmation_token):
+		push_error("Fusion fixture confirmation failed")
+		quit(1)
+		return
+	main.state="playing"
+	await _shot("fusion-framework-fixture/04-three-slots")
+	var key:=InputEventKey.new()
+	key.keycode=KEY_3
+	key.pressed=true
+	main._input(key)
+	main.ultimate_coordinator.tick(0.8)
+	await _shot("fusion-framework-fixture/05-release-lock")
+	main.ultimate_coordinator.tick(3.0)
+	main.ultimate_coordinator.tick(36.0)
+	await _shot("fusion-framework-fixture/06-independent-charge")
+	main.state="paused"
+	await _shot("fusion-framework-fixture/07-ledger")
+	main.queue_free()
+	await process_frame
+
 
 
 func _capture_b3_navigation() -> void:

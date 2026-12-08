@@ -57,6 +57,7 @@ func _run_tests() -> void:
 	await _test_altar_elites_and_damage()
 	await _test_altar_navigation_and_results()
 	await _test_dual_specialization()
+	await _test_fusion_framework()
 
 	main.queue_free()
 	await process_frame
@@ -65,6 +66,180 @@ func _run_tests() -> void:
 	await _test_ink_ui_runtime()
 	print("=== 测试汇总：%d 通过，%d 失败 ===" % [passed, failed])
 	quit(1 if failed > 0 else 0)
+
+func _test_fusion_framework() -> void:
+	var fixture_script=preload("res://tests/fusion_fixture.gd")
+	var main: Variant=MAIN_SCENE.instantiate()
+	root.add_child(main)
+	main.set_process(false)
+	main.merit_save_path=""
+	main.player.xp=0
+	main.player.xp_to_next=10000
+	var ctl: Variant=main.fusion_ultimate
+	var hud: Variant=main.hud
+	var fixture=fixture_script.new()
+	var registry=main.FUSION_RECIPES
+	var slots: Array[Vector2]=hud._ultimate_slot_layout(root.get_visible_rect().size)
+	var seen: Dictionary={}
+	fixture_script.build(main,"metal","thunder")
+	main.altar.completed=[true,true]
+	main.altar.materials={main.FUSION_MATERIAL:1}
+	_check(main.fusion_eligible_id()=="" and not main._maybe_offer_fusion() and not ctl.cast() and hud.reference_action_at(slots[2])=="" and main.altar.materials.get(main.FUSION_MATERIAL)==1,"正式未完成配方即使双进化及材料齐全仍不曝光、不消费")
+	_check(registry.RECIPES.size()==15 and ctl.get_child_count()==0,"融合15个设计配方、未解锁无额外渲染池")
+	_check(registry.pair_id("metal","metal")=="" and registry.pair_id("fake","wood")=="","非法同系/未知元素无配方")
+	for id in registry.RECIPES:
+		_check(not ctl.available(id),"正式游戏未注册的融合配方不可解锁 "+id)
+		var def: Dictionary=registry.definition(id)
+		var glyphs:=true
+		for ch in str(def["name"]+def["detail"]+"双系合道融合奥义暂缓消耗两仪合道符"):
+			glyphs=glyphs and hud.INK_FONT.has_char(ch.unicode_at(0))
+		_check(glyphs,"融合字体完整 "+id)
+		_check(ctl.register_runtime(id,fixture.runtime()),"测试配方运行契约可注册 "+id)
+	var malformed: Dictionary=fixture.runtime()
+	malformed["events"]=[0.1,0.1]
+	_check(not ctl.register_runtime("fake",malformed),"非法配方不可注册")
+	for a in registry.ELEMENTS:
+		for b in registry.ELEMENTS:
+			if a==b: continue
+			var id: String=registry.pair_id(a,b)
+			seen[id]=true
+			fixture_script.build(main,a,b)
+			main.altar.completed=[true,false]
+			main.altar.materials={main.FUSION_MATERIAL:1}
+			_check(main.fusion_eligible_id()=="" and not main._maybe_offer_fusion(),"未完成第二坛阻止合道 "+a+"/"+b)
+			main.altar.completed=[true,true]
+			main.altar.materials.clear()
+			_check(main.fusion_eligible_id()=="","缺材料不可合道 "+a+"/"+b)
+			main.altar.materials={main.FUSION_MATERIAL:1}
+			_check(id==registry.pair_id(b,a) and main.fusion_eligible_id()==id,"有序配方归一且双进化资格正确 "+a+"/"+b)
+			var sid: String=main.ELEMENT_DEFS[b]["skill_id"]
+			main.skills[sid]["evolved"]=""
+			_check(main.fusion_eligible_id()=="","伪造辅修进化不可合道 "+a+"/"+b)
+	_check(seen.size()==15,"30有序组合归一为15融合配方")
+	fixture_script.build(main,"metal","thunder")
+	main.altar.completed=[true,false]
+	main.altar.materials.clear()
+	main.ultimate.energy=23
+	main.secondary_ultimate.energy=41
+	_check(not ctl.cast() and hud.reference_action_at(slots[2])=="","未解锁无释放/热区")
+	main.altar._complete(1)
+	_check(main.state=="level_up" and main.altar.reward_pending==1 and not main._maybe_offer_fusion(),"第二坛真实奖励优先于合道确认")
+	main._select_upgrade(0)
+	_check(main.state=="fusion_confirm" and main.fusion_confirmation_id=="metal_thunder","奖励完成自动进入独立合道确认")
+	var old_token: int=main.fusion_confirmation_token
+	_check(not main._confirm_fusion(old_token+1) and not ctl.commit_unlock("water_thunder",old_token),"拒绝过期令牌及不匹配配方")
+	_check(main._defer_fusion(old_token) and main.altar.materials.get(main.FUSION_MATERIAL)==1 and main.state=="playing" and not main._maybe_offer_fusion(),"暂缓不消耗、无反复强弹")
+	main.state="paused"
+	var reopen: Vector2=hud._fusion_reopen_rect(root.get_visible_rect().size).get_center()
+	var mouse:=InputEventMouseButton.new()
+	mouse.button_index=MOUSE_BUTTON_LEFT
+	mouse.pressed=true
+	mouse.position=reopen
+	main._input(mouse)
+	_check(main.state=="fusion_confirm" and not main._confirm_fusion(old_token),"暂停账册可重开且旧令牌失效")
+	var token: int=main.fusion_confirmation_token
+	main.altar.materials.clear()
+	_check(not main._confirm_fusion(token) and ctl.recipe_id=="","确认时再次校验材料")
+	main.altar.materials[main.FUSION_MATERIAL]=1
+	var touch:=InputEventScreenTouch.new()
+	touch.index=21
+	touch.pressed=true
+	touch.position=hud._fusion_confirm_layout(root.get_visible_rect().size)["confirm"].get_center()
+	main._input(touch)
+	_check(main.state=="paused" and ctl.recipe_id=="metal_thunder" and ctl.energy==90 and not main.altar.materials.has(main.FUSION_MATERIAL),"触屏确认原子解锁、一次材料消费、恢复暂停")
+	_check(not main._confirm_fusion(token) and main.ultimate.energy==23 and main.secondary_ultimate.energy==41,"确认不重复消耗或重置单系能量")
+	_check(main.skills.size()==2 and main.artifacts.size()==2 and hud.reference_action_at(slots[2])=="ultimate_fusion","第三槽不占原槽位且真实热区")
+	hud.overlay_inspect(hud._fusion_ledger_rect(root.get_visible_rect().size,false).get_center())
+	_check(hud.summary_selected=="ultimate_fusion" and hud._ledger_detail("ultimate_fusion")["name"]=="天劫剑阵","暂停账册展示已得融合详情")
+	main.state="playing"
+	_check(hud.tooltip_details("ultimate_fusion")["stat"].contains("3 使用"),"融合详情3键")
+	var key:=InputEventKey.new()
+	key.keycode=KEY_3
+	key.pressed=true
+	fixture.prepare_ok=false
+	main._input(key)
+	_check(not ctl.active and ctl.energy==90 and ctl.context.is_empty(),"准备失败不扣能、清空上下文")
+	fixture.prepare_ok=true
+	main.ultimate.energy=60
+	main.secondary_ultimate.energy=60
+	_check(main.ultimate.cast() and not ctl.cast() and ctl.energy==90,"主修演出阻止第三槽、不扣能")
+	main.ultimate.cancel()
+	main.ultimate.energy=60
+	main._input(key)
+	_check(ctl.active and ctl.energy==0 and not main.ultimate.cast() and not main.secondary_ultimate.cast(),"3键释放并阻止两个独立奥义")
+	for i in range(64):
+		_check(ctl.visit_reaction(i,i%5),"融合有界反应节点 "+str(i))
+	_check(not ctl.visit_reaction(65,0) and not ctl.visit_reaction(2,0) and not ctl.visit_reaction(66,5),"节点上限、去重、最大深度")
+	main.spawn_enemy("boss")
+	var boss: Variant=main.get_boss()
+	fixture.target=boss
+	var hp: float=boss.hp
+	main.ultimate_coordinator.tick(0.6)
+	_check(fixture.events==[0] and ctl.age>0 and ctl.energy==0,"事件时间轴首事件")
+	main.state="paused"
+	var age: float=ctl.age
+	main.ultimate_coordinator.tick(100)
+	main.ultimate_coordinator.on_kill()
+	_check(ctl.age==age and ctl.energy==0 and fixture.events==[0],"暂停冻结第三槽事件及蓄能")
+	main.state="playing"
+	main.ultimate_coordinator.tick(10)
+	_check(fixture.events==[0,1,2] and not ctl.active and ctl.context.is_empty() and ctl.damage_paid.is_empty() and ctl.reaction_nodes.is_empty(),"大delta跨越全部事件一次、回收上下文")
+	_check(hp-boss.hp<=boss.max_hp*0.15+0.001 and hp>boss.hp,"Boss融合实际扣减不超过15%")
+	main.ultimate_coordinator.tick(20)
+	main.ultimate_coordinator.on_kill()
+	_check(is_equal_approx(ctl.energy,20.2) and main.ultimate.energy==60 and main.secondary_ultimate.energy==60,"融合90秒及击杀0.2秒独立蓄能")
+	ctl.energy=90
+	_check(hud.begin_touch_inspect(42,slots[2]) and hud.end_touch_inspect(42,slots[2])=="ultimate_fusion","融合触屏短按")
+	_check(hud.begin_touch_inspect(43,slots[2]),"融合触屏长按开始")
+	hud._advance_tooltips(1)
+	_check(hud.end_touch_inspect(43,slots[2])=="","融合长按不会误释放")
+	touch.index=44
+	touch.position=slots[2]
+	touch.pressed=true
+	main._input(touch)
+	touch.pressed=false
+	main._input(touch)
+	_check(ctl.active and ctl.energy==0,"真实触屏松手释放第三奥义")
+	main.state="victory"
+	main.ultimate_coordinator.cancel()
+	_check(not ctl.active and ctl.context.is_empty() and fixture.cleanup_count==2,"终局回收第三槽且清理仅一次")
+	hud.overlay_inspect(hud._fusion_ledger_rect(root.get_visible_rect().size,true).get_center())
+	_check(hud.summary_selected=="ultimate_fusion","结算仅已得融合可查详情")
+	main.queue_free()
+	await process_frame
+	# Different order: altar material already saved, second evolution arrives later.
+	main=MAIN_SCENE.instantiate()
+	root.add_child(main)
+	main.set_process(false)
+	main.merit_save_path=""
+	main.player.xp=0
+	main.player.xp_to_next=10000
+	ctl=main.fusion_ultimate
+	fixture=fixture_script.new()
+	var config:=fixture.runtime()
+	config["events"]=[0.4,0.4]
+	_check(not ctl.register_runtime("metal_thunder",config),"拒绝重复事件时点")
+	config=fixture.runtime()
+	config["duration"]=INF
+	_check(not ctl.register_runtime("metal_thunder",config),"拒绝非有限时间轴")
+	_check(ctl.register_runtime("metal_thunder",fixture.runtime()),"合法运行时替代")
+	fixture_script.build(main,"thunder","metal")
+	main.altar.completed=[true,true]
+	main.altar.materials={main.FUSION_MATERIAL:1}
+	var skill: String=main.ELEMENT_DEFS["metal"]["skill_id"]
+	main.skills[skill]["evolved"]=""
+	main.secondary_ultimate.sync_unlock()
+	_check(not main._maybe_offer_fusion(),"先取材料但未第二进化不弹出")
+	main.level_cards.assign(main._collect_evolution_candidates())
+	main.state="level_up"
+	main._select_upgrade(0)
+	_check(main.state=="fusion_confirm" and main.fusion_confirmation_id=="metal_thunder","后完成第二进化也自动确认")
+	key.keycode=KEY_2
+	main._input(key)
+	_check(main.state=="playing" and not ctl.active and main.altar.materials.has(main.FUSION_MATERIAL),"模态2键暂缓不触发辅修奥义")
+	main.queue_free()
+	await process_frame
+
 
 func _test_dual_specialization() -> void:
 	var main: Variant=MAIN_SCENE.instantiate()

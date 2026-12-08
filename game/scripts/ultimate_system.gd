@@ -68,8 +68,7 @@ func sync_unlock() -> void:
 		_ensure_vfx()
 
 func ready_to_cast() -> bool:
-	var other: Node2D=main_ref.ultimate if secondary_slot else main_ref.secondary_ultimate
-	return not element.is_empty() and energy>=RECHARGE and not active and (not is_instance_valid(other) or not other.active) and main_ref.state=="playing" and main_ref.player.hp>0.0
+	return not element.is_empty() and energy>=RECHARGE and not active and not main_ref.ultimate_coordinator.blocked(self) and main_ref.state=="playing" and main_ref.player.hp>0.0
 
 func definition() -> Dictionary:
 	return DEFINITIONS.get(element,{})

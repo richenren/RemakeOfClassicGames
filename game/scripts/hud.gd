@@ -127,7 +127,7 @@ func _draw() -> void:
 		return
 	var view := get_viewport_rect().size
 	# Dim the world, not the status HUD: owned skills and health remain readable.
-	if main_ref.state == "level_up":
+	if main_ref.state in ["level_up","fusion_confirm"]:
 		draw_rect(Rect2(Vector2.ZERO, view), Color(0.006, 0.009, 0.014, 0.42))
 	_draw_boss_arrival_warning(view)
 	_draw_altar_navigation(view)
@@ -137,6 +137,8 @@ func _draw() -> void:
 		_draw_reference_tooltip(view)
 	if main_ref.state == "level_up":
 		_draw_level_up(view)
+	elif main_ref.state == "fusion_confirm":
+		_draw_fusion_confirmation(view)
 	elif main_ref.state == "paused":
 		_draw_pause(view)
 	elif main_ref.state == "game_over" or main_ref.state == "victory":
@@ -212,6 +214,8 @@ func reference_action_at(screen_position: Vector2) -> String:
 		return "ultimate"
 	if main_ref!=null and is_instance_valid(main_ref.secondary_ultimate) and not main_ref.secondary_ultimate.element.is_empty() and screen_position.distance_to(touch["ultimate_secondary_center"])<=float(touch["ultimate_hit_radius"]):
 		return "ultimate_secondary"
+	if main_ref!=null and is_instance_valid(main_ref.fusion_ultimate) and not main_ref.fusion_ultimate.recipe_id.is_empty() and screen_position.distance_to(touch["ultimate_fusion_center"])<=float(touch["ultimate_hit_radius"]):
+		return "ultimate_fusion"
 	return ""
 
 
@@ -1130,12 +1134,15 @@ func _draw_reference_controls(view: Vector2, unit: float) -> void:
 		_draw_ultimate_action(l["ultimate_center"],l["ultimate_radius"],unit)
 	if is_instance_valid(main_ref.secondary_ultimate) and not main_ref.secondary_ultimate.element.is_empty():
 		var second=main_ref.secondary_ultimate
-		_draw_ultimate_slot(l["ultimate_secondary_center"],l["ultimate_radius"],unit,second.element,clampf(float(second.energy)/second.RECHARGE,0,1),second.active,"2",main_ref.ultimate.active)
+		_draw_ultimate_slot(l["ultimate_secondary_center"],l["ultimate_radius"],unit,second.element,clampf(float(second.energy)/second.RECHARGE,0,1),second.active,"2",main_ref.ultimate_coordinator.blocked(second))
+	var fusion=main_ref.fusion_ultimate
+	if is_instance_valid(fusion) and not fusion.recipe_id.is_empty():
+		_draw_ultimate_visual(l["ultimate_fusion_center"],l["ultimate_radius"],unit,fusion.definition(),fusion.icon(),Rect2(),clampf(float(fusion.energy)/fusion.RECHARGE,0,1),fusion.active,"3",main_ref.ultimate_coordinator.blocked(fusion))
 
 
 func _draw_ultimate_action(center: Vector2, radius: float, u: float) -> void:
 	var ult=main_ref.ultimate
-	_draw_ultimate_slot(center,radius,u,ult.element,clampf(float(ult.energy)/ult.RECHARGE,0,1),ult.active,"1",main_ref.secondary_ultimate.active)
+	_draw_ultimate_slot(center,radius,u,ult.element,clampf(float(ult.energy)/ult.RECHARGE,0,1),ult.active,"1",main_ref.ultimate_coordinator.blocked(ult))
 
 
 # Art comes from the approved single-element ultimate atlas, not a generated HUD mockup.
@@ -1143,11 +1150,15 @@ func _draw_ultimate_action(center: Vector2, radius: float, u: float) -> void:
 func _draw_ultimate_slot(center: Vector2, radius: float, u: float, element: String, ratio: float, casting: bool, key: String, blocked: bool=false) -> void:
 	var ult=main_ref.ultimate
 	var definition: Dictionary=ult.DEFINITIONS[element]
+	_draw_ultimate_visual(center,radius,u,definition,ult.vfx.atlas,ULTIMATE_VFX.region(element),ratio,casting,key,blocked)
+
+
+func _draw_ultimate_visual(center: Vector2,radius: float,u: float,definition: Dictionary,texture: Texture2D,source: Rect2,ratio: float,casting: bool,key: String,blocked: bool) -> void:
 	var color: Color=definition["color"]
 	var ready: bool=ratio>=1 and not casting and not blocked
 	draw_circle(center,radius,Color("#14201d"))
-	if ult.vfx.atlas!=null:
-		_draw_circular_texture(ult.vfx.atlas,center,radius-4*u,ULTIMATE_VFX.region(element))
+	if texture!=null:
+		_draw_circular_texture(texture,center,radius-4*u,source)
 	if not ready:
 		draw_circle(center,radius-3*u,Color("#07100f",0.50))
 	draw_arc(center,radius,0,TAU,64,Color(color,0.42),2*u,true)
@@ -1238,7 +1249,7 @@ func reference_tooltip_at(position: Vector2) -> String:
 		return "active"
 	if action == "blink":
 		return "blink"
-	if action in ["ultimate","ultimate_secondary"]:
+	if action in ["ultimate","ultimate_secondary","ultimate_fusion"]:
 		return action
 	var layout := _reference_hud_layout(get_viewport_rect().size)
 	var cells: Array = layout["slot_cells"]
@@ -1283,6 +1294,16 @@ func end_touch_inspect(index: int, position: Vector2) -> String:
 	return action
 
 
+func cancel_touch_inspect() -> void:
+	pressed_touch_index=-1
+	pressed_tooltip_key=""
+	pressed_touch_action=""
+	touch_tooltip_elapsed=0.0
+	touch_tooltip_long=false
+	hovered_tooltip_key=""
+	hover_tooltip_elapsed=0.0
+
+
 func _advance_tooltips(delta: float) -> void:
 	if main_ref == null or main_ref.state != "playing":
 		hovered_tooltip_key = ""
@@ -1313,6 +1334,9 @@ func tooltip_details(key: String) -> Dictionary:
 	if key == "blink":
 		var cd: float = main_ref.player.blink_cooldown
 		return {"name":"闪身", "level":"通用道术", "detail":"向当前移动方向闪身，短时无敌。", "stat":"%s · Shift 使用" % ("就绪" if cd <= 0.0 else "冷却剩余 %.1f 秒" % cd)}
+	if key=="ultimate_fusion" and not main_ref.fusion_ultimate.recipe_id.is_empty():
+		var fusion=main_ref.fusion_ultimate
+		return {"name":fusion.definition()["name"],"level":"融合奥义","detail":fusion.definition()["detail"],"stat":"蓄能 %d%% · 3 使用"%floori(fusion.energy/fusion.RECHARGE*100)}
 	if key in ["ultimate","ultimate_secondary"]:
 		var ult=main_ref.secondary_ultimate if key=="ultimate_secondary" else main_ref.ultimate
 		if is_instance_valid(ult) and not ult.element.is_empty():
@@ -1372,7 +1396,7 @@ func _draw_reference_tooltip(view: Vector2) -> void:
 		anchor = Vector2(slots.get_center().x - size.x * 0.5, slots.position.y - size.y - 8.0 * unit)
 	else:
 		var touch := _touch_layout(view)
-		var center: Vector2 = touch["skill_center"] if key == "active" else (touch["blink_center"] if key == "blink" else (touch["ultimate_center"] if key == "ultimate" else (touch["ultimate_secondary_center"] if key=="ultimate_secondary" else touch["heal_center"])))
+		var center: Vector2 = touch["skill_center"] if key == "active" else (touch["blink_center"] if key == "blink" else (touch["ultimate_center"] if key == "ultimate" else (touch["ultimate_secondary_center"] if key=="ultimate_secondary" else (touch["ultimate_fusion_center"] if key=="ultimate_fusion" else touch["heal_center"]))))
 		anchor = Vector2(center.x - size.x * 0.5, center.y - size.y - 57.0 * unit)
 	anchor.x = clampf(anchor.x, 5.0 * unit, maxf(5.0 * unit, view.x - size.x - 5.0 * unit))
 	anchor.y = clampf(anchor.y, 5.0 * unit, maxf(5.0 * unit, view.y - size.y - 5.0 * unit))
@@ -2476,7 +2500,7 @@ func _touch_layout(view: Vector2) -> Dictionary:
 		"joystick_move_radius":49*u, "heal_center":heal, "heal_radius":42*u, "heal_hit_radius":45*u,
 		"skill_center":skill, "skill_radius":45*u, "skill_hit_radius":48*u,
 		"blink_center":Vector2(view.x-61*u,view.y-186*u), "blink_radius":30*u, "blink_hit_radius":33*u,
-		"ultimate_center":ultimate_slots[0], "ultimate_secondary_center":ultimate_slots[1], "ultimate_radius":36*u, "ultimate_hit_radius":39*u}
+		"ultimate_center":ultimate_slots[0], "ultimate_secondary_center":ultimate_slots[1], "ultimate_fusion_center":ultimate_slots[2], "ultimate_radius":36*u, "ultimate_hit_radius":39*u}
 
 
 func _draw_touch_controls(view: Vector2) -> void:
@@ -2749,6 +2773,9 @@ func _ledger_entries(view: Vector2) -> Array[Dictionary]:
 
 
 func overlay_inspect(pos: Vector2) -> void:
+	if not main_ref.fusion_ultimate.recipe_id.is_empty() and _fusion_ledger_rect(get_viewport_rect().size,main_ref.state in ["victory","game_over"]).has_point(pos):
+		summary_selected="ultimate_fusion"
+		return
 	for entry in _ledger_entries(get_viewport_rect().size):
 		if entry["rect"].has_point(pos):
 			summary_selected = entry["key"]
@@ -2821,7 +2848,7 @@ func _draw_ledger(view: Vector2, result: bool) -> void:
 			draw_line(p.position+Vector2(30,y)*u,p.position+Vector2(670,y)*u,Color(accent,0.4),maxf(0.6,u))
 	var entries := _ledger_entries(view)
 	if result:
-		var valid_selection := false
+		var valid_selection: bool = summary_selected=="ultimate_fusion" and not main_ref.fusion_ultimate.recipe_id.is_empty()
 		for entry in entries:
 			if entry["key"]==summary_selected:
 				valid_selection = true
@@ -2853,7 +2880,65 @@ func _draw_ledger(view: Vector2, result: bool) -> void:
 		_center_text(Rect2(drect.position+Vector2(6,48)*u,Vector2(252,25)*u),str(detail.get("level","选择图标查看详情")),maxi(8,roundi(13*u)),accent)
 		_draw_wrapped_text(Rect2(drect.position+Vector2(15,90)*u,Vector2(234,134)*u),str(detail.get("detail","此处展示已掌握的术法及强化。")),maxi(9,roundi(15*u)),INK_BONE,6)
 		_draw_wrapped_text(Rect2(drect.position+Vector2(15,232)*u,Vector2(234,62)*u),str(detail.get("stat","")),maxi(8,roundi(12*u)),accent,3)
+	if not main_ref.fusion_ultimate.recipe_id.is_empty():
+		var fusion=main_ref.fusion_ultimate
+		var detail_rect:=_fusion_ledger_rect(view,result)
+		_ink_panel(detail_rect,Color("#e6c77e"),u)
+		_center_text(detail_rect,"融合奥义 · "+str(fusion.definition()["name"]),maxi(9,roundi(15*u)),Color("#e6c77e"))
+	elif not result and main_ref.state=="paused" and not main_ref.fusion_eligible_id().is_empty() and not main_ref.ultimate_coordinator.blocked(null):
+		var reopen:=_fusion_reopen_rect(view)
+		_ink_panel(reopen,Color("#e6c77e"),u)
+		_center_text(reopen,"合道",maxi(9,roundi(16*u)),INK_BONE)
 	var button: Rect2 = l["button"]
 	_ink_panel(button,accent,u)
 	draw_rect(button,Color(accent,0.18 if button.has_point(get_viewport().get_mouse_position()) else 0.08))
 	_center_text(button,"再入战场 · R" if result else "继续镇魔 · ESC",maxi(10,roundi(18*u)),INK_BONE)
+
+
+# Framework UI reuses existing ink panels. The production slot remains hidden until
+# a complete recipe with confirmed artwork is explicitly registered.
+func _fusion_confirm_layout(view: Vector2) -> Dictionary:
+	var u:=minf(view.x/1280.0,view.y/720.0)
+	var panel:=Rect2((view-Vector2(480,300)*u)*0.5,Vector2(480,300)*u)
+	return {"panel":panel,"scale":u,"confirm":Rect2(panel.position+Vector2(54,230)*u,Vector2(170,42)*u),"defer":Rect2(panel.position+Vector2(256,230)*u,Vector2(170,42)*u)}
+
+func fusion_button_at(at: Vector2) -> String:
+	if main_ref.state!="fusion_confirm":
+		return ""
+	var layout:=_fusion_confirm_layout(get_viewport_rect().size)
+	for key in ["confirm","defer"]:
+		if layout[key].has_point(at):
+			return key
+	return ""
+
+func _fusion_ledger_rect(view: Vector2,result: bool) -> Rect2:
+	var l:=_ledger_layout(view)
+	var p: Rect2=l["panel"]
+	var u: float=l["scale"]
+	return Rect2(p.position+Vector2(704,480 if result else 94)*u,Vector2(264,46)*u)
+
+func _fusion_reopen_rect(view: Vector2) -> Rect2:
+	var l:=_ledger_layout(view)
+	var p: Rect2=l["panel"]
+	var u: float=l["scale"]
+	return Rect2(p.position+Vector2(760,96)*u,Vector2(152,42)*u)
+
+func fusion_reopen_at(at: Vector2) -> bool:
+	return main_ref.state=="paused" and not main_ref.fusion_eligible_id().is_empty() and not main_ref.ultimate_coordinator.blocked(null) and _fusion_reopen_rect(get_viewport_rect().size).has_point(at)
+
+func _draw_fusion_confirmation(view: Vector2) -> void:
+	var l:=_fusion_confirm_layout(view)
+	var u: float=l["scale"]
+	var p: Rect2=l["panel"]
+	var def: Dictionary=main_ref.FUSION_RECIPES.definition(main_ref.fusion_confirmation_id)
+	var gold:=Color("#e6c77e")
+	_ink_panel(p,gold,u)
+	_center_text_outline(Rect2(p.position+Vector2(0,18)*u,Vector2(480,42)*u),"双系合道",maxi(12,roundi(29*u)),INK_BONE,1)
+	_center_text(Rect2(p.position+Vector2(0,64)*u,Vector2(480,36)*u),str(def.get("name","")),maxi(12,roundi(24*u)),gold)
+	_center_text(Rect2(p.position+Vector2(0,105)*u,Vector2(480,24)*u),"主修%s · 辅修%s"%[main_ref._element_name(main_ref.primary_element),main_ref._element_name(main_ref.secondary_element)],maxi(9,roundi(15*u)),INK_JADE)
+	_draw_wrapped_text(Rect2(p.position+Vector2(36,139)*u,Vector2(408,46)*u),str(def.get("detail","")),maxi(9,roundi(15*u)),INK_BONE,2)
+	_center_text(Rect2(p.position+Vector2(0,190)*u,Vector2(480,25)*u),"消耗两仪合道符 ×1",maxi(9,roundi(15*u)),gold)
+	for key in ["confirm","defer"]:
+		var r: Rect2=l[key]
+		_ink_panel(r,gold if key=="confirm" else INK_JADE,u)
+		_center_text(r,"合道 · 1" if key=="confirm" else "暂缓 · 2",maxi(9,roundi(17*u)),INK_BONE)
