@@ -504,3 +504,4 @@ GitHub Actions 工作流：`.github/workflows/godot-prototype-tests.yml`
 - 本地 Godot 4.7.2：2288项通过、0失败（新增98项）。覆盖法坛状态、八方向四种视口、箭头独立轮廓间距、透明素材、结算过滤和紧凑重排、点击热区。暂停账册不变。
 - CI 新增 `altar-b3/` 五张真实视口，保留既有全部截图。见 [49号设计与实施](../docs/49-净化指引B3与结算简化.md)。
 - 首轮 [CI 47966923407](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47966923407) 全部通过，逐张检查真实视口；法宝名称与元素修炼标题间距增加12px，新增两项间距及按钮避让断言。
+- 最终 [CI 47967415225](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47967415225) Godot 4.5.1 全部通过，真实视口逐张检查：[东向](../docs/previews/altar-b3-east-render.jpg)、[西向](../docs/previews/altar-b3-west-render.jpg)、[抵达隐藏](../docs/previews/altar-b3-arrived-render.jpg)、[胜利](../docs/previews/altar-b3-victory-render.jpg)、[失败](../docs/previews/altar-b3-defeat-render.jpg)；结算间距修复验证完成。
