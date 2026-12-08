@@ -1,6 +1,7 @@
 extends Node2D
 ## Bounded execution contract with lazily registered production reactions.
 const PRODUCTION = preload("res://scripts/fusion_reactions.gd")
+const WOOD_FIRE = preload("res://scripts/fusion_wood_fire.gd")
 const RECIPES = preload("res://scripts/fusion_recipes.gd")
 const RECHARGE := 90.0
 const KILL_ENERGY := 0.2
@@ -28,8 +29,12 @@ var _production: RefCounted
 
 func ensure_production_runtime(id: String) -> bool:
 	if available(id): return true
-	if not id in PRODUCTION.IDS: return false
-	_production=PRODUCTION.new(id)
+	if id=="wood_fire":
+		_production=WOOD_FIRE.new()
+	elif id in PRODUCTION.IDS:
+		_production=PRODUCTION.new(id)
+	else:
+		return false
 	return register_runtime(id,_production.runtime())
 
 # Formal assets must explicitly register a complete, finite strategy.
@@ -108,7 +113,7 @@ func cast() -> bool:
 	active=true
 	age=0.0
 	event_index=0
-	main_ref.player.trigger_cast(direction,0.65,"metal")
+	main_ref.player.trigger_cast(direction,0.65,"wood" if recipe_id=="wood_fire" else "metal")
 	if _runtime.has("sync"): _runtime["sync"].call(self)
 	return true
 

@@ -60,6 +60,7 @@ func _run_tests() -> void:
 	await _test_dual_specialization()
 	await _test_fusion_framework()
 	await _test_production_fusions()
+	await _test_wood_fire_flow()
 
 	main.queue_free()
 	await process_frame
@@ -134,6 +135,97 @@ func _test_production_fusions() -> void:
 		ctl.energy=90
 		_check(ctl.cast() and ctl.get_child_count()==1 and ctl.get_child(0)==visual,"重复释放复用同池 "+id)
 		ctl.cancel()
+		main.queue_free()
+		await process_frame
+
+func _test_wood_fire_flow() -> void:
+	var fixture=preload("res://tests/fusion_fixture.gd")
+	var strategy=preload("res://scripts/fusion_wood_fire.gd")
+	for pair in [["wood","fire"],["fire","wood"]]:
+		var main: Variant=MAIN_SCENE.instantiate()
+		root.add_child(main)
+		main.set_process(false)
+		main.merit_save_path=""
+		for enemy in main.enemies: enemy.queue_free()
+		main.enemies.clear()
+		main.player.position=Vector2(1100,800)
+		main.player.facing=Vector2.RIGHT
+		main.player.xp=0
+		main.player.xp_to_next=10000
+		fixture.build(main,pair[0],pair[1])
+		var ctl: Variant=main.fusion_ultimate
+		main.altar.completed=[true,false]
+		main.altar.materials={main.FUSION_MATERIAL:1}
+		_check(main.fusion_eligible_id()=="" and not ctl.available("wood_fire") and ctl.get_child_count()==0,"木火未达条件零池及未注册")
+		main.altar.completed=[true,true]
+		_check(main._maybe_offer_fusion() and main.fusion_confirmation_id=="wood_fire","木火双修顺序无关合法合道")
+		_check(main._confirm_fusion(main.fusion_confirmation_token) and ctl.icon() is Texture2D and ctl.get_child_count()==0,"木火图标与原子确认、无预建池")
+		# Synthetic wall within the field, not in the path to the ignition core.
+		main.manor.footprints.append(Rect2(1410,650,22,310))
+		_check(ctl.cast(),"木火首次释放")
+		if not ctl.active:
+			main.queue_free()
+			await process_frame
+			continue
+		var ctx: Dictionary=ctl.context
+		var rect: Rect2=ctx["rect"]
+		var core: Vector2=rect.position+Vector2(15.5,8.5)*rect.size/Vector2(32,18)
+		var outer: Vector2=rect.position+Vector2(3.5,9.5)*rect.size/Vector2(32,18)
+		var across: Vector2=rect.position+Vector2(25.5,8.5)*rect.size/Vector2(32,18)
+		var dry: Vector2=rect.position+Vector2(0.5,0.5)*rect.size/Vector2(32,18)
+		_check(ctx["reach"].size()==576 and strategy.hot_at(ctx,0,core) and not strategy.hot_at(ctx,0,outer) and strategy.hot_at(ctx,2,outer),"木火实际热区逐步传播、固定576格预算")
+		_check(not strategy.hot_at(ctx,2,across) and not strategy.hot_at(ctx,2,dry),"木火墙后及干区不进入热区")
+		for at in [core,outer,across,dry]:
+			var e=ENEMY_SCRIPT.new()
+			e.setup("walker")
+			e.manor=main.manor
+			e.position=at
+			e.max_hp=2000
+			e.hp=2000
+			e.set_process(false)
+			main.add_child(e)
+			main.enemies.append(e)
+		var boss=ENEMY_SCRIPT.new()
+		boss.setup("boss")
+		boss.manor=main.manor
+		boss.position=core
+		boss.max_hp=500
+		boss.hp=500
+		boss.set_process(false)
+		main.add_child(boss)
+		main.enemies.append(boss)
+		var sprite: Sprite2D=ctl.get_child(0).get_child(0)
+		var tex: Texture2D=sprite.texture
+		var reach: Texture2D=sprite.material.get_shader_parameter("reach_mask")
+		_check(sprite.z_index==14 and tex.get_size()==Vector2(3104,1320) and reach.get_size()==Vector2(32,18),"木火单图集地表层与遮罩")
+		ctl.tick(0.5)
+		var frozen: Rect2=sprite.region_rect
+		main.state="paused"
+		ctl.tick(10)
+		_check(ctl.age==0.5 and sprite.region_rect==frozen and main.enemies[0].hp==2000,"木火暂停动画和伤害同步冻结")
+		main.state="playing"
+		ctl.tick(0.76)
+		_check(main.enemies[0].hp<2000 and main.enemies[1].hp==2000,"木火第一阶段只在点燃范围命中")
+		ctl.tick(1.42)
+		_check(main.enemies[1].hp<2000 and main.enemies[2].hp==2000 and main.enemies[3].hp==2000,"木火火势扩散命中外缘、实体背后与干区无伤")
+		_check(boss.hp>=425 and boss.hp<500 and ctl.reaction_nodes.size()==3,"木火Boss实际伤害不超过15%且三事件有界")
+		ctl.tick(10)
+		_check(not ctl.active and not sprite.visible and ctl.context.is_empty(),"木火完整退场无状态残留")
+		ctl.energy=90
+		_check(ctl.cast() and ctl.get_child(0).get_child_count()==1 and sprite.texture==tex and sprite.material.get_shader_parameter("reach_mask")==reach,"木火复用单Sprite和遮罩纹理")
+		main.state="game_over"
+		ctl.tick(0.1)
+		_check(not ctl.active and not sprite.visible and ctl.context.is_empty(),"木火终局取消")
+		main.state="playing"
+		main.manor.footprints.pop_back()
+		main.player.position=Vector2(1600,700)
+		ctl.energy=90
+		var clipped: Vector2=ctl.legal_point(main.player.position,main.player.position+Vector2(240,0))
+		_check(ctl.cast() and Vector2(ctl.context["center"]).distance_to(clipped)>=43.0,"木火真实障碍边引燃核心退离墙体")
+		ctl.cancel()
+		main.player.position=Vector2(1790,700)
+		ctl.energy=90
+		_check(not ctl.cast() and ctl.energy==90 and not sprite.visible,"木火近墙无法合法落点时不扣能")
 		main.queue_free()
 		await process_frame
 

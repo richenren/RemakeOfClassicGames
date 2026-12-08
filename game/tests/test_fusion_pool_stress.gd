@@ -8,7 +8,7 @@ func _initialize() -> void:
 	call_deferred("_run")
 func _run() -> void:
 	var start:=Time.get_ticks_msec()
-	for pair in [["metal","thunder"],["water","thunder"],["fire","earth"]]:
+	for pair in [["metal","thunder"],["water","thunder"],["fire","earth"],["wood","fire"]]:
 		var main=SCENE.instantiate()
 		root.add_child(main)
 		main.set_process(false)

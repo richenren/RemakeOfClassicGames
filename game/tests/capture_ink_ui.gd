@@ -20,6 +20,10 @@ func _capture() -> void:
 		push_error("Cannot create screenshot directory: "+absolute)
 		quit(1)
 		return
+	if "--production-only" in args:
+		await _capture_production_fusions()
+		quit(0)
+		return
 	main = SCENE.instantiate()
 	root.add_child(main)
 	main.set_process(false)
@@ -250,8 +254,8 @@ func _capture_production_fusions() -> void:
 		quit(1)
 		return
 	var fixture=preload("res://tests/fusion_fixture.gd")
-	var phases: Dictionary={"metal_thunder":[0.30,0.73,1.18,3.25],"water_thunder":[0.54,1.08,1.55,3.25],"fire_earth":[0.48,0.96,2.72,4.22]}
-	for pair in [["metal","thunder"],["water","thunder"],["fire","earth"]]:
+	var phases: Dictionary={"metal_thunder":[0.30,0.73,1.18,3.25],"water_thunder":[0.54,1.08,1.55,3.25],"fire_earth":[0.48,0.96,2.72,4.22],"wood_fire":[0.34,1.26,2.68,3.66]}
+	for pair in [["metal","thunder"],["water","thunder"],["fire","earth"],["wood","fire"]]:
 		main=SCENE.instantiate()
 		root.add_child(main)
 		main.set_process(false)
@@ -296,9 +300,22 @@ func _capture_production_fusions() -> void:
 			ctl.tick(float(phases[id][i])-ctl.age)
 			await _shot("fusion-production/%s-%d"%[id,i+1])
 		ctl.tick(10)
+		if id=="wood_fire":
+			main.player.position=Vector2(1600,700)
+			main.player.z_index=main.manor.depth(730)
+			main.gameplay_camera.position=Vector2(1720,700)
+			main.gameplay_camera.force_update_scroll()
+			ctl.energy=90
+			if not ctl.cast():
+				push_error("Wood-fire wall capture cast failed")
+				quit(1)
+				return
+			ctl.tick(2.68)
+			await _shot("fusion-production/wood_fire-wall")
+			ctl.cancel()
 		main.queue_free()
 		await process_frame
-	print("Saved 15 real production fusion viewport captures")
+	print("Saved 21 real production fusion viewport captures")
 
 func _capture_b3_navigation() -> void:
 	var folder:=out_dir.path_join("altar-b3")

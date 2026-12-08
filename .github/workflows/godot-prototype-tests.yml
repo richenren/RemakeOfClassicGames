@@ -46,6 +46,14 @@ jobs:
           fi
           grep "测试汇总：" /tmp/godot-tests.log
 
+      - name: Bounded fusion lifecycle stress
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 90s godot --headless --path game --script res://tests/test_fusion_pool_stress.gd 2>&1 | tee /tmp/godot-fusion-stress.log
+          if grep -E "SCRIPT ERROR|ERROR:|FAIL:" /tmp/godot-fusion-stress.log; then exit 1; fi
+          grep "STRESS finished" /tmp/godot-fusion-stress.log
+
       - name: Boot the main scene
         shell: bash
         run: |
@@ -88,7 +96,7 @@ jobs:
           test "$(find "$RUNNER_TEMP/ink-ui/altar-b3" -name '*.png' | wc -l)" -eq 5
           test "$(find "$RUNNER_TEMP/ink-ui/dual-specialization" -name '*.png' | wc -l)" -eq 7
           test "$(find "$RUNNER_TEMP/ink-ui/fusion-framework-fixture" -name '*.png' | wc -l)" -eq 7
-          test "$(find "$RUNNER_TEMP/ink-ui/fusion-production" -name '*.png' | wc -l)" -eq 15
+          test "$(find "$RUNNER_TEMP/ink-ui/fusion-production" -name '*.png' | wc -l)" -eq 21
 
       - name: Upload actual UI viewport captures
         if: success()
