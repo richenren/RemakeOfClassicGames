@@ -134,6 +134,8 @@ func _test_altar_navigation_and_results() -> void:
 	_check(keys==["skill:water_array","general:vitality","artifact:cold_relic","element:fire"],"结算仅显示已获得的四类条目")
 	var sections: Array=hud._result_ledger_sections(view)
 	_check(sections.size()==4 and sections[2]["title"].x<entries[0]["rect"].position.x+150,"法宝紧随已获得通用强化")
+	_check(sections[3]["title"].y-15.0>=entries[2]["rect"].end.y+12.0+6.0,"结算元素标题与法宝名称保持可读间距")
+	_check(entries[3]["rect"].end.y<hud._ledger_layout(view)["button"].position.y,"结算末行不遮挡重开按钮")
 	main.general_upgrade_levels["vitality"]=0
 	main.artifacts.clear()
 	sections=hud._result_ledger_sections(view)

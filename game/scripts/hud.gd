@@ -2680,7 +2680,8 @@ func _result_ledger_sections(view: Vector2) -> Array[Dictionary]:
 	if not artifacts.is_empty():
 		sections.append({"label":"法宝","title":p.position+Vector2(artifact_x,row-12)*u,"entries":artifacts})
 	if not general.is_empty() or not artifacts.is_empty():
-		row+=96
+		# Leave room for item captions and the next section heading.
+		row+=108
 	var elements: Array[Dictionary] = []
 	for id in main_ref.ELEMENT_DEFS:
 		var level: int = main_ref.element_cultivation_levels.get(id,0)
