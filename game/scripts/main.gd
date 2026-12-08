@@ -43,6 +43,7 @@ var fire_water_ground_vfx_layer: Node2D
 var fire_water_hit_vfx_layer: Node2D
 var area_depth_vfx_layer: Node2D
 var ultimate: Node2D
+var secondary_ultimate: Node2D
 var altar: Node2D
 var damage_numbers: Node2D
 var heal_pickups: Array[Node2D]=[]
@@ -142,13 +143,15 @@ const SKILL_BRANCHES := {
 const ELEMENT_DEFS := {
 	"metal": {"name": "金", "skill_id": "copper_coin_sword", "cultivation_name": "剑意凝锋", "cultivation_desc": "铜钱剑伤害提高 8%，强化贯穿与剑气", "icon": "cultivation_metal", "artifact_id": "sword_manual", "evolution_id": "golden_sword_array", "evolution_name": "金锋剑阵", "evolution_desc": "铜钱剑命中后追加两段金色剑气，斩击附近敌人", "effect": "slash"},
 	"wood": {"name": "木", "skill_id": "peachwood_sword", "cultivation_name": "青木回生", "cultivation_desc": "击杀敌人时恢复少量生命，每级提高恢复量", "icon": "cultivation_wood", "artifact_id": "body_jade", "evolution_id": "greenwood_guardian", "evolution_name": "万藤锁魂", "evolution_desc": "多个根点萌生粗壮青藤，同时缠绕多名敌人", "effect": "wood"},
-	"water": {"name": "水", "skill_id": "water_array", "cultivation_name": "清泉回元", "cultivation_desc": "每秒恢复少量生命；主修时可继续强化续航", "icon": "cultivation_water", "artifact_id": "cold_relic", "evolution_id": "ice_array", "evolution_name": "冰魄阵", "evolution_desc": "水阵进化为冰魄阵，强化范围减速与短暂冻结", "effect": "water"},
+	"water": {"name": "水", "skill_id": "water_array", "cultivation_name": "清泉回元", "cultivation_desc": "每秒恢复少量生命；专精时可继续强化续航", "icon": "cultivation_water", "artifact_id": "cold_relic", "evolution_id": "ice_array", "evolution_name": "冰魄阵", "evolution_desc": "水阵进化为冰魄阵，强化范围减速与短暂冻结", "effect": "water"},
 	"fire": {"name": "火", "skill_id": "fire_talisman", "cultivation_name": "余烬续燃", "cultivation_desc": "延长火焰区域并提高灼烧伤害", "icon": "cultivation_fire", "artifact_id": "talisman_scroll", "evolution_id": "heavenfire_array", "evolution_name": "焚天符阵", "evolution_desc": "火符命中后留下持续燃烧的火场，强化范围压制", "effect": "fire"},
 	"earth": {"name": "土", "skill_id": "earth_formation", "cultivation_name": "地脉回响", "cultivation_desc": "扩大地刺覆盖范围并强化击退", "icon": "cultivation_earth", "artifact_id": "formation_manual", "evolution_id": "earth_seal", "evolution_name": "镇岳神印", "evolution_desc": "地刺进化为多格岩刺与地裂震波，强化压制与击退", "effect": "earth"},
 	"thunder": {"name": "雷", "skill_id": "thunder_talisman", "cultivation_name": "引雷蓄势", "cultivation_desc": "雷符连锁伤害提高，水系湿润目标更易传导", "icon": "cultivation_thunder", "artifact_id": "thunder_seal", "evolution_id": "five_thunder", "evolution_name": "五雷敕令", "evolution_desc": "雷击爆发与连锁清场强化，传导目标数仍有上限", "effect": "lightning"}
 }
 
 var primary_element: String = ""
+var secondary_element: String = ""
+const SECONDARY_MATERIAL := "合道残印"
 var element_cultivation_levels: Dictionary = {"metal": 0, "wood": 0, "water": 0, "fire": 0, "earth": 0, "thunder": 0}
 var water_recovery_accumulator: float = 0.0
 var heal_charges: int = 2
@@ -238,6 +241,10 @@ func _ready() -> void:
 	ultimate=ULTIMATE_SCRIPT.new()
 	ultimate.main_ref=self
 	add_child(ultimate)
+	secondary_ultimate=ULTIMATE_SCRIPT.new()
+	secondary_ultimate.main_ref=self
+	secondary_ultimate.secondary_slot=true
+	add_child(secondary_ultimate)
 	altar=ALTAR_SCRIPT.new()
 	altar.main_ref=self
 	altar.z_index=8
@@ -337,6 +344,7 @@ func _process(delta: float) -> void:
 		_tick_boss_hazards(delta)
 		_tick_projectiles(delta)
 		ultimate.tick(delta)
+		secondary_ultimate.tick(delta)
 		_remove_dead_enemies()
 		if player.hp<=0 and state!="victory":
 			state="game_over"
@@ -354,6 +362,7 @@ func _process(delta: float) -> void:
 		if state in ["victory", "game_over"]:
 			_clear_boss_hazards()
 			ultimate.cancel()
+			secondary_ultimate.cancel()
 			altar.cancel()
 			damage_numbers.entries.clear()
 			damage_numbers.queue_redraw()
@@ -387,8 +396,8 @@ func _input(event: InputEvent) -> void:
 			altar.start()
 			get_viewport().set_input_as_handled()
 			return
-		if event.keycode == KEY_R and state == "playing":
-			ultimate.cast()
+		if event.keycode in [KEY_1, KEY_R, KEY_2] and state == "playing":
+			(secondary_ultimate if event.keycode==KEY_2 else ultimate).cast()
 			get_viewport().set_input_as_handled()
 			return
 		if event.keycode == KEY_R and (state == "game_over" or state == "victory"):
@@ -420,6 +429,8 @@ func _input(event: InputEvent) -> void:
 					cast_blink()
 				"ultimate":
 					ultimate.cast()
+				"ultimate_secondary":
+					secondary_ultimate.cast()
 				"altar":
 					altar.start()
 				"pause":
@@ -494,6 +505,8 @@ func _handle_screen_touch(event: InputEventScreenTouch) -> void:
 			cast_blink()
 		elif released_action == "ultimate":
 			ultimate.cast()
+		elif released_action == "ultimate_secondary":
+			secondary_ultimate.cast()
 		if event.index == joystick_touch_id:
 			joystick_touch_id = -1
 			player.mobile_move = Vector2.ZERO
@@ -881,6 +894,7 @@ func _remove_dead_enemies() -> void:
 		else:
 			kills += 1
 			ultimate.on_kill()
+			secondary_ultimate.on_kill()
 			var wood_cultivation := _cultivation_level("wood")
 			if wood_cultivation > 0:
 				var hp_before: float = player.hp
@@ -1007,6 +1021,22 @@ func _open_upgrade_choices() -> void:
 			evolutions.shuffle()
 			_append_card_if_new(evolutions[0])
 
+		# First altar material is spent only on an explicit, eligible breakthrough.
+		var secondary_cards := _collect_secondary_breakthrough_candidates()
+		secondary_cards.shuffle()
+		for i in range(mini(2,secondary_cards.size())):
+			if level_cards.size()<2:
+				_append_card_if_new(secondary_cards[i])
+		# Guarantee progress for the selected secondary, but never bypass Lv3.
+		if not secondary_element.is_empty():
+			var def: Dictionary=ELEMENT_DEFS[secondary_element]
+			var sid: String=def["skill_id"]
+			var aid: String=def["artifact_id"]
+			if _can_acquire_artifact(aid):
+				_append_card_if_new(_artifact_card(aid,"artifact_acquire"))
+			if skills.has(sid) and int(skills[sid].get("level",0))==4:
+				_append_card_if_new(_skill_card(sid,"skill_level"))
+
 	_fill_level_cards(_collect_core_candidates(), _collect_general_candidates(), 3)
 	# Never strand a fully capped build with an empty popup. Only when there
 	# are no selectable alternatives, offer an eligible breakthrough.
@@ -1125,15 +1155,15 @@ func _collect_evolution_candidates() -> Array[Dictionary]:
 		return result
 	for element_variant in ELEMENT_DEFS.keys():
 		var element_id := str(element_variant)
-		if element_id != primary_element:
+		if not _is_specialized(element_id):
 			continue
 		var definition: Dictionary = ELEMENT_DEFS[element_id]
 		var skill_id := str(definition["skill_id"])
 		var artifact_id := str(definition["artifact_id"])
-		if not skills.has(skill_id) or not artifacts.has(artifact_id):
+		if not skills.has(skill_id) or _artifact_level(artifact_id)<=0:
 			continue
 		var skill_data: Dictionary = skills[skill_id]
-		if int(skill_data.get("level", 1)) < 5 or str(skill_data.get("branch", "")).is_empty() or not str(skill_data.get("evolved", "")).is_empty():
+		if int(skill_data.get("level", 1)) < 5 or not _valid_skill_branch(skill_id,str(skill_data.get("branch",""))) or not str(skill_data.get("evolved", "")).is_empty():
 			continue
 		var evolution_id := str(definition["evolution_id"])
 		result.append({
@@ -1145,7 +1175,7 @@ func _collect_evolution_candidates() -> Array[Dictionary]:
 			"evolution_id": evolution_id,
 			"name": str(definition["evolution_name"]),
 			"desc": str(definition["evolution_desc"]),
-			"category": "专属法宝进化",
+			"category": "辅修最终进化" if element_id==secondary_element else "专属法宝进化",
 			"icon": evolution_id
 		})
 	return result
@@ -1177,8 +1207,58 @@ func _artifact_matches_owned_skill(artifact_id: String) -> bool:
 	return ARTIFACT_DEFS.has(artifact_id) and not element_id.is_empty() and skills.has(str(ELEMENT_DEFS[element_id]["skill_id"]))
 
 
+func _is_specialized(element_id: String) -> bool:
+	return not element_id.is_empty() and (element_id==primary_element or element_id==secondary_element)
+
+
+func _valid_skill_branch(skill_id: String, branch_id: String) -> bool:
+	for branch in SKILL_BRANCHES.get(skill_id,[]):
+		if str(branch["id"])==branch_id:
+			return true
+	return false
+
+
+func _has_complete_evolution(element_id: String) -> bool:
+	if not ELEMENT_DEFS.has(element_id):
+		return false
+	var def: Dictionary=ELEMENT_DEFS[element_id]
+	var sid: String=def["skill_id"]
+	var data: Dictionary=skills.get(sid,{})
+	return int(data.get("level",0))>=5 and _valid_skill_branch(sid,str(data.get("branch",""))) and str(data.get("evolved",""))==str(def["evolution_id"]) and _artifact_level(def["artifact_id"])>0
+
+
+func _can_commit_secondary(skill_id: String) -> bool:
+	if not secondary_element.is_empty() or not _has_complete_evolution(primary_element) or altar==null or not altar.completed[0] or int(altar.materials.get(SECONDARY_MATERIAL,0))<=0:
+		return false
+	var id:=_element_for_skill(skill_id)
+	if id.is_empty() or id==primary_element or not skills.has(skill_id):
+		return false
+	var data: Dictionary=skills[skill_id]
+	var aid: String=ELEMENT_DEFS[id]["artifact_id"]
+	return int(data.get("level",0))==3 and _valid_skill_branch(skill_id,str(data.get("branch",""))) and str(data.get("evolved","")).is_empty() and (_artifact_level(aid)>0 or (not artifacts.has(aid) and artifacts.size()<_artifact_slot_cap()))
+
+
+func _collect_secondary_breakthrough_candidates() -> Array[Dictionary]:
+	var result: Array[Dictionary]=[]
+	for sid in AUTO_SKILL_DEFS:
+		if not _can_commit_secondary(sid):
+			continue
+		var id:=_element_for_skill(sid)
+		var branch: String=skills[sid]["branch"]
+		result.append({"id":"secondary_"+id,"kind":"secondary_breakthrough","skill_id":sid,"element_id":id,"name":"辅修突破 · %s系"%_element_name(id),"desc":"消耗合道残印，术法升至 Lv4；可升 Lv5 并进化，解锁第二奥义。","category":"辅修突破","icon":sid+"_"+branch})
+	return result
+
+
 func _can_acquire_artifact(artifact_id: String) -> bool:
-	return not primary_element.is_empty() and _artifact_matches_owned_skill(artifact_id) and not artifacts.has(artifact_id) and artifacts.size() < _artifact_slot_cap()
+	if primary_element.is_empty() or not _artifact_matches_owned_skill(artifact_id) or artifacts.has(artifact_id) or artifacts.size()>=_artifact_slot_cap():
+		return false
+	# Do not allow an unrelated relic to consume the last slot promised to
+	# the selected secondary. Existing relics are never replaced.
+	if not secondary_element.is_empty():
+		var required: String=ELEMENT_DEFS[secondary_element]["artifact_id"]
+		if artifact_id!=required and not artifacts.has(required) and artifacts.size()>=_artifact_slot_cap()-1:
+			return false
+	return true
 
 
 func _can_level_artifact(artifact_id: String) -> bool:
@@ -1192,16 +1272,28 @@ func _can_commit_primary(skill_id: String) -> bool:
 	return int(skill_data.get("level", 1)) == 3 and not str(skill_data.get("branch", "")).is_empty() and not _element_for_skill(skill_id).is_empty()
 
 
+func _can_level_skill(skill_id: String) -> bool:
+	if not skills.has(skill_id):
+		return false
+	var data: Dictionary=skills[skill_id]
+	var level:=int(data.get("level",0))
+	if level<1 or level>=_skill_level_cap(skill_id) or level==2:
+		return false
+	if primary_element.is_empty() and level>=3:
+		return _can_commit_primary(skill_id)
+	return true
+
+
 func _skill_level_cap(skill_id: String) -> int:
 	if primary_element.is_empty():
 		return 4 if player != null and player.level >= MIN_PRIMARY_BREAKTHROUGH_PLAYER_LEVEL else 3
-	return 5 if _element_for_skill(skill_id) == primary_element else 3
+	return 5 if _is_specialized(_element_for_skill(skill_id)) else 3
 
 
 func _element_cultivation_cap(element_id: String) -> int:
 	if primary_element.is_empty():
 		return 0
-	return 3 if element_id == primary_element else 1
+	return 3 if _is_specialized(element_id) else 1
 
 
 func _artifact_slot_cap() -> int:
@@ -1232,8 +1324,8 @@ func _element_cultivation_card(element_id: String) -> Dictionary:
 	var description := str(definition["cultivation_desc"])
 	if primary_element.is_empty():
 		description += "；此项不会锁定主修，主修突破需角色达到 Lv6"
-	elif primary_element == element_id:
-		description += "；主修专精效果"
+	elif _is_specialized(element_id):
+		description += "；主修专精效果" if element_id==primary_element else "；辅修专精效果"
 	else:
 		description += "；兼修仅可提升一次"
 	return {
@@ -1265,14 +1357,14 @@ func _skill_card(skill_id: String, card_kind: String) -> Dictionary:
 		if primary_element.is_empty() and current_level >= 3:
 			if _can_commit_primary(skill_id):
 				card_name = "立道突破 · %s Lv4" % str(definition["name"])
-				description = "角色已达 Lv%d，确定%s系为本局主修；该系可升至 Lv5，其他元素最高 Lv3。" % [player.level, _element_name(element_id)]
+				description = "角色已达 Lv%d，确定%s系为本局主修；该系可升至 Lv5，未获辅修的其他元素最高 Lv3。" % [player.level, _element_name(element_id)]
 			else:
 				card_name = "立道未开 · %s" % str(definition["name"])
 				description = "角色达到 Lv%d 后，才可将此技能突破至 Lv4 并确定主修方向。" % MIN_PRIMARY_BREAKTHROUGH_PLAYER_LEVEL
 		else:
 			card_name += "精进 · Lv%d" % (current_level + 1)
 			description = str(definition["upgrade_desc"])
-			if element_id == primary_element and current_level == 4:
+			if _is_specialized(element_id) and current_level == 4:
 				description += "；Lv5 后需配合专属法宝才能最终进化"
 	return {"id": card_id, "kind": card_kind, "skill_id": skill_id, "name": card_name, "desc": description, "category": "攻击技能" if card_kind == "skill_acquire" else ("立道突破" if card_name.begins_with("立道突破") else "技能精进"), "icon": icon_id}
 
@@ -1293,7 +1385,8 @@ func _branch_card(skill_id: String, branch_data: Dictionary) -> Dictionary:
 func _artifact_category(artifact_id: String) -> String:
 	if primary_element.is_empty():
 		return "被动法器"
-	return "主修法器" if _element_for_artifact(artifact_id) == primary_element else "兼修法器"
+	var id:=_element_for_artifact(artifact_id)
+	return "主修法器" if id==primary_element else ("辅修法器" if id==secondary_element else "兼修法器")
 
 
 func _artifact_description(artifact_id: String) -> String:
@@ -1301,11 +1394,11 @@ func _artifact_description(artifact_id: String) -> String:
 	var artifact_element := _element_for_artifact(artifact_id)
 	# Only the matching primary relic has an evolution function; other relics
 	# are valid passive upgrades, not locked evolution choices.
-	if not primary_element.is_empty() and artifact_element == primary_element:
+	if _is_specialized(artifact_element):
 		var element: Dictionary = ELEMENT_DEFS[artifact_element]
 		var skill_data: Dictionary = skills.get(str(element["skill_id"]), {})
 		if str(skill_data.get("evolved", "")).is_empty():
-			description += "；主修 Lv5 后可进化为%s" % str(element["evolution_name"])
+			description += "；%s Lv5 后可进化为%s" % ["主修" if artifact_element==primary_element else "辅修",str(element["evolution_name"])]
 	return description
 
 
@@ -1459,6 +1552,17 @@ func _can_select_upgrade(index: int) -> bool:
 		return altar.reward_pending>=0
 	if kind == "branch_required_info":
 		return false
+	if kind == "skill_level":
+		var sid:=str(upgrade.get("skill_id",""))
+		return _can_level_skill(sid)
+	if kind == "secondary_breakthrough":
+		var sid:=str(upgrade.get("skill_id",""))
+		return _can_commit_secondary(sid) and str(upgrade.get("element_id",""))==_element_for_skill(sid)
+	if kind == "skill_evolution":
+		for card in _collect_evolution_candidates():
+			if card["id"]==upgrade.get("id") and card["skill_id"]==upgrade.get("skill_id") and card["element_id"]==upgrade.get("element_id") and card["artifact_id"]==upgrade.get("artifact_id") and card["evolution_id"]==upgrade.get("evolution_id"):
+				return true
+		return false
 	if kind == "artifact_acquire" and not _can_acquire_artifact(artifact_id):
 		return false
 	if kind == "artifact_level" and not _can_level_artifact(artifact_id):
@@ -1489,7 +1593,7 @@ func _apply_upgrade(upgrade: Dictionary) -> void:
 			skills[skill_id] = {"level": 1, "branch": "", "evolved": ""}
 			skill_cooldowns[skill_id] = 0.0
 		"skill_level":
-			if not skills.has(skill_id):
+			if not _can_level_skill(skill_id):
 				return
 			var skill_data: Dictionary = skills[skill_id]
 			var current_level := int(skill_data.get("level", 1))
@@ -1506,6 +1610,15 @@ func _apply_upgrade(upgrade: Dictionary) -> void:
 				return
 			skill_data["level"] = current_level + 1
 			skills[skill_id] = skill_data
+		"secondary_breakthrough":
+			var id:=_element_for_skill(skill_id)
+			if not _can_commit_secondary(skill_id) or str(upgrade.get("element_id",""))!=id:
+				return
+			secondary_element=id
+			altar.materials[SECONDARY_MATERIAL]=int(altar.materials[SECONDARY_MATERIAL])-1
+			if int(altar.materials[SECONDARY_MATERIAL])<=0:
+				altar.materials.erase(SECONDARY_MATERIAL)
+			skills[skill_id]["level"]=4
 		"skill_branch":
 			if not skills.has(skill_id):
 				return
@@ -1526,17 +1639,18 @@ func _apply_upgrade(upgrade: Dictionary) -> void:
 		"skill_evolution":
 			var element_id := str(upgrade.get("element_id", ""))
 			var evolution_id := str(upgrade.get("evolution_id", ""))
-			if primary_element != element_id or not ELEMENT_DEFS.has(element_id) or not skills.has(skill_id) or not artifacts.has(artifact_id):
+			if not _is_specialized(element_id) or not ELEMENT_DEFS.has(element_id) or not skills.has(skill_id) or _artifact_level(artifact_id)<=0:
 				return
 			var evolution_skill: Dictionary = skills[skill_id]
 			var element_definition: Dictionary = ELEMENT_DEFS[element_id]
 			if str(element_definition.get("skill_id", "")) != skill_id or str(element_definition.get("artifact_id", "")) != artifact_id or str(element_definition.get("evolution_id", "")) != evolution_id:
 				return
-			if int(evolution_skill.get("level", 1)) < 5 or str(evolution_skill.get("branch", "")).is_empty() or not str(evolution_skill.get("evolved", "")).is_empty():
+			if int(evolution_skill.get("level", 1)) < 5 or not _valid_skill_branch(skill_id,str(evolution_skill.get("branch",""))) or not str(evolution_skill.get("evolved", "")).is_empty():
 				return
 			evolution_skill["evolved"] = evolution_id
 			skills[skill_id] = evolution_skill
 			ultimate.sync_unlock()
+			secondary_ultimate.sync_unlock()
 			var effect_kind := str(element_definition.get("effect", "lightning"))
 			_spawn_skill_effect(effect_kind, player.position, 115.0, 0.55)
 		"artifact_acquire":

@@ -23,6 +23,8 @@ const DEFINITIONS := {
 	"thunder":{"name":"九霄天劫","detail":"天雷接连直击，巨雷终结。","duration":3.5,"radius":275.0,"events":[0.6,1.15,1.7,2.25,2.9],"color":Color("#d9e6ff")}
 }
 var main_ref
+# Secondary instance has its own timeline and charge; visual pool allocated only on unlock.
+var secondary_slot := false
 var element := ""
 var energy := 0.0
 var active := false
@@ -39,24 +41,21 @@ var water_shatters: Array[Vector2] = []
 var vfx: Node2D
 
 func _ready() -> void:
+	if not secondary_slot:
+		_ensure_vfx()
+
+func _ensure_vfx() -> void:
+	if is_instance_valid(vfx):
+		return
 	vfx=VFX.new()
 	vfx.controller=self
 	add_child(vfx)
 
 func eligible_element() -> String:
-	var id: String=main_ref.primary_element
-	if not DEFINITIONS.has(id):
+	var id: String=main_ref.secondary_element if secondary_slot else main_ref.primary_element
+	if not DEFINITIONS.has(id) or (secondary_slot and (id==main_ref.primary_element or not main_ref._has_complete_evolution(main_ref.primary_element))):
 		return ""
-	var def: Dictionary=main_ref.ELEMENT_DEFS[id]
-	var skill: Dictionary=main_ref.skills.get(def["skill_id"],{})
-	if int(skill.get("level",0))<5 or str(skill.get("branch","")).is_empty() or str(skill.get("evolved",""))!=def["evolution_id"] or main_ref._artifact_level(def["artifact_id"])<=0:
-		return ""
-	var valid_branch:=false
-	for branch in main_ref.SKILL_BRANCHES.get(def["skill_id"],[]):
-		if str(branch["id"])==str(skill["branch"]):
-			valid_branch=true
-			break
-	return id if valid_branch else ""
+	return id if main_ref._has_complete_evolution(id) else ""
 
 func sync_unlock() -> void:
 	var id:=eligible_element()
@@ -65,9 +64,12 @@ func sync_unlock() -> void:
 	cancel()
 	element=id
 	energy=0.0 if id.is_empty() else RECHARGE
+	if not id.is_empty():
+		_ensure_vfx()
 
 func ready_to_cast() -> bool:
-	return not element.is_empty() and energy>=RECHARGE and not active and main_ref.state=="playing" and main_ref.player.hp>0.0
+	var other: Node2D=main_ref.ultimate if secondary_slot else main_ref.secondary_ultimate
+	return not element.is_empty() and energy>=RECHARGE and not active and (not is_instance_valid(other) or not other.active) and main_ref.state=="playing" and main_ref.player.hp>0.0
 
 func definition() -> Dictionary:
 	return DEFINITIONS.get(element,{})

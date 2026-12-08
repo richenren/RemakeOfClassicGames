@@ -56,6 +56,7 @@ func _run_tests() -> void:
 	await _test_water_forward_ultimate()
 	await _test_altar_elites_and_damage()
 	await _test_altar_navigation_and_results()
+	await _test_dual_specialization()
 
 	main.queue_free()
 	await process_frame
@@ -64,6 +65,187 @@ func _run_tests() -> void:
 	await _test_ink_ui_runtime()
 	print("=== 测试汇总：%d 通过，%d 失败 ===" % [passed, failed])
 	quit(1 if failed > 0 else 0)
+
+func _test_dual_specialization() -> void:
+	var main: Variant=MAIN_SCENE.instantiate()
+	root.add_child(main)
+	main.set_process(false)
+	main.merit_save_path=""
+	main.player.level=15
+	main.player.xp=0
+	main.player.xp_to_next=10000
+	var first: Variant=main.ultimate
+	var second: Variant=main.secondary_ultimate
+	var hud: Variant=main.hud
+	var altar: Variant=main.altar
+	var slots: Array[Vector2]=hud._ultimate_slot_layout(root.get_visible_rect().size)
+	_check(second.vfx==null and second.element=="","辅修奥义未解锁不建立额外渲染池")
+	var combinations:=0
+	for a in main.ELEMENT_DEFS:
+		for b in main.ELEMENT_DEFS:
+			if a==b:
+				continue
+			combinations+=1
+			var d1: Dictionary=main.ELEMENT_DEFS[a]
+			var d2: Dictionary=main.ELEMENT_DEFS[b]
+			var sid: String=d2["skill_id"]
+			var aid: String=d2["artifact_id"]
+			var pair: String=a+"/"+b
+			main.state="playing"
+			main.primary_element=a
+			main.secondary_element=""
+			main.skills={d1["skill_id"]:{"level":5,"branch":main.SKILL_BRANCHES[d1["skill_id"]][0]["id"],"evolved":d1["evolution_id"]},sid:{"level":3,"branch":main.SKILL_BRANCHES[sid][0]["id"],"evolved":""}}
+			main.artifacts={d1["artifact_id"]:{"level":1}}
+			altar.completed=[false,false]
+			altar.materials.clear()
+			first.sync_unlock()
+			first.energy=23
+			second.sync_unlock()
+			_check(not main._can_commit_secondary(sid) and main._skill_level_cap(sid)==3 and main._element_cultivation_cap(b)==1,"无材料保持原兼修上限 "+pair)
+			altar.materials[main.SECONDARY_MATERIAL]=1
+			_check(not main._can_commit_secondary(sid),"未完成第一坛不接受非法注入的残印 "+pair)
+			altar.completed[0]=true
+			main.skills[d1["skill_id"]]["evolved"]=""
+			_check(not main._can_commit_secondary(sid),"主修未完成进化不可辅修 "+pair)
+			main.skills[d1["skill_id"]]["evolved"]=d1["evolution_id"]
+			main.skills[sid]["branch"]="invalid"
+			_check(not main._can_commit_secondary(sid),"非法分支不可突破 "+pair)
+			main.skills[sid]["branch"]=main.SKILL_BRANCHES[sid][0]["id"]
+			main._open_upgrade_choices()
+			var index: int=-1
+			for j in range(main.level_cards.size()):
+				if main.level_cards[j].get("kind")=="secondary_breakthrough": index=j
+			_check(index>=0 and main.level_cards.size()<=3,"合法辅修突破有候选且保持三选一 "+pair)
+			if index<0:
+				continue
+			var card: Dictionary=main.level_cards[index].duplicate(true)
+			# Stale/forged card must not consume a material or exit the dialog.
+			altar.materials.erase(main.SECONDARY_MATERIAL)
+			main._select_upgrade(index)
+			_check(main.state=="level_up" and main.secondary_element=="","过期辅修卡拒绝提交 "+pair)
+			altar.materials[main.SECONDARY_MATERIAL]=1
+			main._select_upgrade(index)
+			_check(main.state=="playing" and main.secondary_element==b and main.skills[sid]["level"]==4 and not altar.materials.has(main.SECONDARY_MATERIAL),"真实确认消费残印一次、锁定辅修升Lv4 "+pair)
+			_check(main._skill_level_cap(sid)==5 and main._element_cultivation_cap(b)==3 and main._skill_level_cap(d1["skill_id"])==5,"主辅双系可继续完整成长 "+pair)
+			main._apply_upgrade(card)
+			_check(main.skills[sid]["level"]==4 and main.secondary_element==b and main._collect_secondary_breakthrough_candidates().is_empty(),"重复确认不能再突破或重置辅修 "+pair)
+			_check(second.element.is_empty() and not second.ready_to_cast() and not second.cast() and hud.reference_action_at(slots[1])!="ultimate_secondary","Lv4不显示第二奥义或释放 "+pair)
+			main._open_upgrade_choices()
+			var has_core:=false
+			var has_level:=false
+			for option in main.level_cards:
+				has_core=has_core or (option.get("kind")=="artifact_acquire" and option.get("artifact_id")==aid)
+				has_level=has_level or (option.get("kind")=="skill_level" and option.get("skill_id")==sid)
+			_check(has_core and has_level and main._artifact_category(aid)=="辅修法器" and main._artifact_description(aid).contains("辅修 Lv5"),"辅修专属法器及Lv5有候选保障 "+pair)
+			main._apply_upgrade(main._skill_card(sid,"skill_level"))
+			_check(main._collect_evolution_candidates().is_empty() and second.element.is_empty(),"Lv5未持有法器不进化 "+pair)
+			main._apply_upgrade(main._artifact_card(aid,"artifact_acquire"))
+			var evos: Array=main._collect_evolution_candidates()
+			_check(evos.size()==1 and evos[0].get("element_id")==b,"仅合法辅修获得第二次进化 "+pair)
+			if evos.is_empty():
+				continue
+			main._apply_upgrade(evos[0])
+			_check(second.element==b and second.energy==second.RECHARGE and first.element==a and first.energy==23 and main.skills.size()==2,"辅修进化解锁独立第二奥义，主修能量保持 "+pair)
+			_check(is_instance_valid(second.vfx) and second.vfx.props.size()==32 and hud.reference_action_at(slots[1])=="ultimate_secondary" and hud.reference_action_at(slots[2])=="","第二奥义有实际热区、融合位仍不存在 "+pair)
+			_check(hud.tooltip_details("ultimate_secondary")["stat"].contains("2 使用"),"辅修奥义说明键位正确 "+pair)
+			main.state="playing"
+			var key:=InputEventKey.new()
+			key.pressed=true
+			key.keycode=KEY_2
+			main._input(key)
+			_check(second.active and second.energy==0 and not first.active and first.energy==23,"2键独立释放 "+pair)
+			first.energy=first.RECHARGE
+			key.keycode=KEY_1
+			main._input(key)
+			_check(not first.active and first.energy==first.RECHARGE,"另一奥义动画期间不抢占或消耗 "+pair)
+			main.state="paused"
+			var paused_age: float=second.age
+			second.tick(10)
+			_check(second.age==paused_age,"暂停冻结辅修时间轴 "+pair)
+			main.state="playing"
+			second.tick(10)
+			_check(not second.active and second.energy==0 and second.anchors.is_empty() and second.strikes.is_empty(),"第二奥义完整时间轴与清理 "+pair)
+			second.tick(10)
+			second.on_kill()
+			_check(is_equal_approx(second.energy,10.4) and first.energy==first.RECHARGE,"第二套独立蓄能和击杀奖励 "+pair)
+			main._input(key)
+			_check(first.active and not second.active and is_equal_approx(second.energy,10.4),"1键主修独立释放 "+pair)
+			main.state="game_over"
+			first.tick(10)
+			second.tick(10)
+			_check(not first.active and not second.active,"双奥义结算统一清理 "+pair)
+	_check(combinations==30,"六系30个有序主辅组合覆盖全部15个无序组合")
+	# Full artifact slots: no silent replacement, no fourth slot.
+	main.state="playing"
+	main.primary_element="metal"
+	main.secondary_element=""
+	main.skills={"copper_coin_sword":{"level":5,"branch":"pierce","evolved":"golden_sword_array"},"water_array":{"level":3,"branch":"cold","evolved":""},"fire_talisman":{"level":3,"branch":"flame","evolved":""},"earth_formation":{"level":3,"branch":"mountain","evolved":""}}
+	main.artifacts={"sword_manual":{"level":1},"talisman_scroll":{"level":1},"formation_manual":{"level":1}}
+	altar.completed=[true,true]
+	altar.materials={main.SECONDARY_MATERIAL:1,"两仪合道符":1}
+	_check(not main._can_commit_secondary("water_array") and main._can_commit_secondary("fire_talisman") and main.artifacts.size()==3,"槽满只允许已有专属法器的辅修")
+	main.artifacts.erase("formation_manual")
+	main._open_upgrade_choices()
+	var before_materials: Dictionary=altar.materials.duplicate()
+	main._reroll_level_cards()
+	_check(altar.materials==before_materials and main.secondary_element=="","F刷新不消耗合道残印或锁定辅修")
+	for card in main.level_cards:
+		if card.get("kind")=="secondary_breakthrough":
+			_check(main._can_commit_secondary(card["skill_id"]),"刷新后辅修候选仍合法")
+	main.state="playing"
+	var cards: Array=main._collect_secondary_breakthrough_candidates()
+	for card in cards:
+		if card["element_id"]=="water": main._apply_upgrade(card)
+	_check(main.secondary_element=="water" and main.artifacts.size()==2 and not main._can_acquire_artifact("formation_manual") and main._can_acquire_artifact("cold_relic"),"选定缺核心法器时保留最后槽位")
+	_check(altar.materials.get("两仪合道符",0)==1 and main._artifact_slot_cap()==3 and main.MAX_AUTO_SKILL_SLOTS==4,"不消耗融合材料或扩大槽位")
+	altar.materials[main.SECONDARY_MATERIAL]=1
+	_check(not main._can_commit_secondary("fire_talisman") and main._skill_level_cap("fire_talisman")==3,"即使再有残印也不得第三主修")
+	main._apply_upgrade(main._artifact_card("cold_relic","artifact_acquire"))
+	main._apply_upgrade(main._skill_card("water_array","skill_level"))
+	main._apply_upgrade(main._collect_evolution_candidates()[0])
+	var touchpos: Vector2=slots[1]
+	_check(hud.begin_touch_inspect(42,touchpos) and hud.end_touch_inspect(42,touchpos)=="ultimate_secondary","辅修触屏短按动作")
+	var touch:=InputEventScreenTouch.new()
+	touch.index=43
+	touch.position=touchpos
+	touch.pressed=true
+	main._handle_screen_touch(touch)
+	touch.pressed=false
+	main._handle_screen_touch(touch)
+	_check(second.active,"第二奥义真实触屏释放")
+	# Real first altar completion -> reward claim -> natural XP level-up.
+	main.state="playing"
+	main.primary_element="metal"
+	main.secondary_element=""
+	main.skills={"copper_coin_sword":{"level":5,"branch":"pierce","evolved":"golden_sword_array"},"water_array":{"level":3,"branch":"cold","evolved":""}}
+	main.artifacts={"sword_manual":{"level":1}}
+	first.sync_unlock()
+	second.sync_unlock()
+	altar.completed=[false,false]
+	altar.materials.clear()
+	altar.progress=[0.0,0.0]
+	altar.active=-1
+	altar.reward_pending=-1
+	main.elapsed_seconds=140
+	main.player.position=main.manor.ALTAR_SITES[0]
+	_check(altar.start(),"实际第一净化法坛启动")
+	altar.tick(30)
+	_check(main.state=="level_up" and altar.materials.get(main.SECONDARY_MATERIAL,0)==1 and altar.reward_pending==0,"实际净化完成固定发放残印")
+	main._select_upgrade(0)
+	_check(main.state=="playing" and altar.reward_pending==-1 and main.secondary_element=="","稀有奖励先确认，尚未自动选辅修")
+	main.player.xp=main.player.xp_to_next
+	main._maybe_level_up()
+	_check(main.level_cards.any(func(card): return card.get("kind")=="secondary_breakthrough"),"自然升级包含真实材料解锁的辅修卡")
+	# No branch bypass via stale skill_level payload.
+	main.skills["water_array"]["level"]=2
+	main.skills["water_array"]["branch"]=""
+	_check(not main._can_commit_secondary("water_array") and not main._can_level_skill("water_array"),"Lv2必须选择合法Lv3分支，不能绕过")
+
+	for ch in "辅修突破消耗合道残印，术法升至 Lv4；可升 Lv5 并进化，解锁第二奥义。辅修最终进化辅修独立奥义待释放可择辅修辅修专精效果×":
+		_check(hud.INK_FONT.has_char(ch.unicode_at(0)),"辅修新界面字形 "+ch)
+	main.queue_free()
+	await process_frame
+
 
 func _test_altar_navigation_and_results() -> void:
 	var main: Variant=MAIN_SCENE.instantiate()

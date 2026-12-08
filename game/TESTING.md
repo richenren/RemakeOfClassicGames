@@ -505,3 +505,8 @@ GitHub Actions 工作流：`.github/workflows/godot-prototype-tests.yml`
 - CI 新增 `altar-b3/` 五张真实视口，保留既有全部截图。见 [49号设计与实施](../docs/49-净化指引B3与结算简化.md)。
 - 首轮 [CI 47966923407](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47966923407) 全部通过，逐张检查真实视口；法宝名称与元素修炼标题间距增加12px，新增两项间距及按钮避让断言。
 - 最终 [CI 47967415225](https://github.com/richenren/RemakeOfClassicGames/actions/runs/47967415225) Godot 4.5.1 全部通过，真实视口逐张检查：[东向](../docs/previews/altar-b3-east-render.jpg)、[西向](../docs/previews/altar-b3-west-render.jpg)、[抵达隐藏](../docs/previews/altar-b3-arrived-render.jpg)、[胜利](../docs/previews/altar-b3-victory-render.jpg)、[失败](../docs/previews/altar-b3-defeat-render.jpg)；结算间距修复验证完成。
+
+
+### 双系辅修与第二套进化
+- 本地Godot 4.7.2：3058项通过、0失败（新增770项）。30个有序主辅组合覆盖15个无序融合组合；第一坛实际完成/奖励/经验升级、残印仅一次消费、合法分支、双进化与法器槽保护、候选与F刷新、双奥义独立充能及1/2键、触屏、暂停、击杀奖励、终局清理与素材池上限、新字形。
+- 新增 `dual-specialization/` 七张Godot 4.5.1实际视口夹具，保留原有全部截图。见[50号规划与实施](../docs/50-双系辅修与第二套进化.md)。正式兼容渲染验收记录待CI。

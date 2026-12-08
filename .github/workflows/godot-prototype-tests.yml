@@ -86,6 +86,7 @@ jobs:
           test "$(find "$RUNNER_TEMP/ink-ui/artifact-eligibility" -name '*.png' | wc -l)" -eq 1
           test "$(find "$RUNNER_TEMP/ink-ui/clock-hud" -name '*.png' | wc -l)" -eq 4
           test "$(find "$RUNNER_TEMP/ink-ui/altar-b3" -name '*.png' | wc -l)" -eq 5
+          test "$(find "$RUNNER_TEMP/ink-ui/dual-specialization" -name '*.png' | wc -l)" -eq 7
 
       - name: Upload actual UI viewport captures
         if: success()

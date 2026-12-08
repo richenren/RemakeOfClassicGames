@@ -90,7 +90,97 @@ func _capture() -> void:
 	await _capture_altar_and_elites()
 	await _capture_clock_hud()
 	await _capture_b3_navigation()
+	await _capture_dual_specialization()
 	quit(0)
+
+
+func _choose_fixture_card(kind: String, field: String, value: String) -> bool:
+	for i in range(main.level_cards.size()):
+		var card: Dictionary=main.level_cards[i]
+		if card.get("kind")==kind and str(card.get(field,""))==value:
+			main._select_upgrade(i)
+			return main.state=="playing"
+	push_error("Missing real progression card: "+kind+" "+value)
+	quit(1)
+	return false
+
+
+func _capture_dual_specialization() -> void:
+	var folder:=out_dir.path_join("dual-specialization")
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder))!=OK:
+		quit(1)
+		return
+	main=SCENE.instantiate()
+	root.add_child(main)
+	main.set_process(false)
+	main.merit_save_path=""
+	for enemy in main.enemies:
+		enemy.queue_free()
+	main.enemies.clear()
+	main.player.position=Vector2(1100,800)
+	main.player.z_index=main.manor.depth(830)
+	main.gameplay_camera.position=main.player.position
+	main.gameplay_camera.force_update_scroll()
+	main.player.facing=Vector2.RIGHT
+	main.elapsed_seconds=344
+	main.player.level=15
+	main.player.xp_to_next=10000
+	main.primary_element="metal"
+	main.skills={"copper_coin_sword":{"level":5,"branch":"pierce","evolved":"golden_sword_array"},"water_array":{"level":3,"branch":"cold","evolved":""},"fire_talisman":{"level":3,"branch":"flame","evolved":""},"earth_formation":{"level":3,"branch":"mountain","evolved":""}}
+	main.artifacts={"sword_manual":{"level":1},"talisman_scroll":{"level":1}}
+	main.altar.completed=[true,false]
+	main.altar.materials={main.SECONDARY_MATERIAL:1}
+	main.ultimate.sync_unlock()
+	# Seed only the fixture starting build. All selected cards use the real pool.
+	# Two random eligible breakthroughs among three: guarantee the desired fixture pair.
+	seed(20261208)
+	for i in range(20):
+		main._open_upgrade_choices()
+		if main.level_cards.any(func(card): return card.get("kind")=="secondary_breakthrough" and card.get("element_id")=="water"):
+			break
+	await _shot("dual-specialization/01-breakthrough")
+	if not _choose_fixture_card("secondary_breakthrough","element_id","water"):
+		return
+	main._open_upgrade_choices()
+	await _shot("dual-specialization/02-core-and-level")
+	if not _choose_fixture_card("artifact_acquire","artifact_id","cold_relic"):
+		return
+	main._open_upgrade_choices()
+	if not _choose_fixture_card("skill_level","skill_id","water_array"):
+		return
+	main._open_upgrade_choices()
+	await _shot("dual-specialization/03-evolution")
+	if not _choose_fixture_card("skill_evolution","element_id","water"):
+		return
+	main.elapsed_seconds=392
+	main.player.level=19
+	main.altar.completed=[true,true]
+	main.altar.materials["两仪合道符"]=1
+	for i in range(7):
+		var enemy: Node2D=ENEMY.new()
+		enemy.setup(["walker","armored","jumper"][i%3])
+		enemy.manor=main.manor
+		enemy.position=main.player.position+Vector2(90+float(i%3)*64,float(i/3-1)*70+float(i%2)*15)
+		enemy.z_as_relative=false
+		enemy.z_index=main.manor.depth(enemy.position.y+30)
+		enemy.max_hp=600
+		enemy.hp=600
+		main.add_child(enemy)
+		main.enemies.append(enemy)
+	await _shot("dual-specialization/04-two-ready")
+	var key:=InputEventKey.new()
+	key.pressed=true
+	key.keycode=KEY_2
+	main._input(key)
+	main.secondary_ultimate.tick(1.1)
+	await _shot("dual-specialization/05-secondary-cast")
+	main.secondary_ultimate.tick(10.0)
+	main.secondary_ultimate.tick(25.0)
+	await _shot("dual-specialization/06-independent-charge")
+	main.state="paused"
+	await _shot("dual-specialization/07-pause-ledger")
+	main.queue_free()
+	await process_frame
 
 
 func _capture_b3_navigation() -> void:

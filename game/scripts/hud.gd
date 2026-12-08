@@ -210,6 +210,8 @@ func reference_action_at(screen_position: Vector2) -> String:
 		return "blink"
 	if main_ref!=null and is_instance_valid(main_ref.ultimate) and not main_ref.ultimate.element.is_empty() and screen_position.distance_to(touch["ultimate_center"])<=float(touch["ultimate_hit_radius"]):
 		return "ultimate"
+	if main_ref!=null and is_instance_valid(main_ref.secondary_ultimate) and not main_ref.secondary_ultimate.element.is_empty() and screen_position.distance_to(touch["ultimate_secondary_center"])<=float(touch["ultimate_hit_radius"]):
+		return "ultimate_secondary"
 	return ""
 
 
@@ -1126,20 +1128,23 @@ func _draw_reference_controls(view: Vector2, unit: float) -> void:
 	_ink_blink_action(l["blink_center"],l["blink_radius"],blink_cd,main_ref.player.BLINK_COOLDOWN,unit)
 	if is_instance_valid(main_ref.ultimate) and not main_ref.ultimate.element.is_empty():
 		_draw_ultimate_action(l["ultimate_center"],l["ultimate_radius"],unit)
+	if is_instance_valid(main_ref.secondary_ultimate) and not main_ref.secondary_ultimate.element.is_empty():
+		var second=main_ref.secondary_ultimate
+		_draw_ultimate_slot(l["ultimate_secondary_center"],l["ultimate_radius"],unit,second.element,clampf(float(second.energy)/second.RECHARGE,0,1),second.active,"2",main_ref.ultimate.active)
 
 
 func _draw_ultimate_action(center: Vector2, radius: float, u: float) -> void:
 	var ult=main_ref.ultimate
-	_draw_ultimate_slot(center,radius,u,ult.element,clampf(float(ult.energy)/ult.RECHARGE,0,1),ult.active,"R")
+	_draw_ultimate_slot(center,radius,u,ult.element,clampf(float(ult.energy)/ult.RECHARGE,0,1),ult.active,"1",main_ref.secondary_ultimate.active)
 
 
 # Art comes from the approved single-element ultimate atlas, not a generated HUD mockup.
 # A key label is a parameter so 1/2/3 can be mapped without changing slot placement later.
-func _draw_ultimate_slot(center: Vector2, radius: float, u: float, element: String, ratio: float, casting: bool, key: String) -> void:
+func _draw_ultimate_slot(center: Vector2, radius: float, u: float, element: String, ratio: float, casting: bool, key: String, blocked: bool=false) -> void:
 	var ult=main_ref.ultimate
 	var definition: Dictionary=ult.DEFINITIONS[element]
 	var color: Color=definition["color"]
-	var ready: bool=ratio>=1 and not casting
+	var ready: bool=ratio>=1 and not casting and not blocked
 	draw_circle(center,radius,Color("#14201d"))
 	if ult.vfx.atlas!=null:
 		_draw_circular_texture(ult.vfx.atlas,center,radius-4*u,ULTIMATE_VFX.region(element))
@@ -1149,7 +1154,7 @@ func _draw_ultimate_slot(center: Vector2, radius: float, u: float, element: Stri
 	draw_arc(center,radius,-PI/2,-PI/2+TAU*ratio,64,color,3*u,true)
 	if ready:
 		draw_arc(center,radius+3*u,0,TAU,64,Color(color,0.3+0.16*sin(ui_clock*4)),1.5*u,true)
-	var label: String="释放中" if casting else ("就绪" if ready else "%d%%"%floori(ratio*100))
+	var label: String="释放中" if casting else ("就绪" if ready else ("待释放" if blocked and ratio>=1 else "%d%%"%floori(ratio*100)))
 	var status:=Rect2(center+Vector2(-radius,radius-20*u),Vector2(radius*2,20*u))
 	draw_rect(status,Color("#091210",0.77))
 	_center_text_outline(status,label,maxi(9,roundi(12*u)),INK_BONE,1)
@@ -1233,8 +1238,8 @@ func reference_tooltip_at(position: Vector2) -> String:
 		return "active"
 	if action == "blink":
 		return "blink"
-	if action == "ultimate":
-		return "ultimate"
+	if action in ["ultimate","ultimate_secondary"]:
+		return action
 	var layout := _reference_hud_layout(get_viewport_rect().size)
 	var cells: Array = layout["slot_cells"]
 	var ids := _equipped_skill_ids()
@@ -1308,9 +1313,10 @@ func tooltip_details(key: String) -> Dictionary:
 	if key == "blink":
 		var cd: float = main_ref.player.blink_cooldown
 		return {"name":"闪身", "level":"通用道术", "detail":"向当前移动方向闪身，短时无敌。", "stat":"%s · Shift 使用" % ("就绪" if cd <= 0.0 else "冷却剩余 %.1f 秒" % cd)}
-	if key == "ultimate" and is_instance_valid(main_ref.ultimate) and not main_ref.ultimate.element.is_empty():
-		var ult=main_ref.ultimate
-		return {"name":ult.definition()["name"],"level":"独立终极奥义","detail":ult.definition()["detail"],"stat":"蓄能 %d%% · R 使用"%floori(ult.energy/ult.RECHARGE*100)}
+	if key in ["ultimate","ultimate_secondary"]:
+		var ult=main_ref.secondary_ultimate if key=="ultimate_secondary" else main_ref.ultimate
+		if is_instance_valid(ult) and not ult.element.is_empty():
+			return {"name":ult.definition()["name"],"level":"辅修独立奥义" if key=="ultimate_secondary" else "主修独立奥义","detail":ult.definition()["detail"],"stat":"蓄能 %d%% · %s 使用"%[floori(ult.energy/ult.RECHARGE*100),"2" if key=="ultimate_secondary" else "1"]}
 	if key == "active":
 		var lvl: int = main_ref.active_skill_level
 		var ready_text := "就绪" if main_ref.active_skill_cooldown <= 0.0 else "冷却剩余 %.1f 秒" % main_ref.active_skill_cooldown
@@ -1339,7 +1345,9 @@ func tooltip_details(key: String) -> Dictionary:
 		var stat := "基础冷却 %.2f 秒" % float(def.get("cooldown", 0.0))
 		if not branch_name.is_empty():
 			stat += " · " + branch_name
-		return {"name":name, "level":"Lv%d · 自动技能" % int(data.get("level", 1)), "detail":description, "stat":stat}
+		var element: String=main_ref._element_for_skill(skill_id)
+		var role: String=" · 主修" if element==main_ref.primary_element else (" · 辅修" if element==main_ref.secondary_element else "")
+		return {"name":name, "level":"Lv%d · 自动技能%s" % [int(data.get("level", 1)),role], "detail":description, "stat":stat}
 	return {}
 
 
@@ -1364,7 +1372,7 @@ func _draw_reference_tooltip(view: Vector2) -> void:
 		anchor = Vector2(slots.get_center().x - size.x * 0.5, slots.position.y - size.y - 8.0 * unit)
 	else:
 		var touch := _touch_layout(view)
-		var center: Vector2 = touch["skill_center"] if key == "active" else (touch["blink_center"] if key == "blink" else (touch["ultimate_center"] if key == "ultimate" else touch["heal_center"]))
+		var center: Vector2 = touch["skill_center"] if key == "active" else (touch["blink_center"] if key == "blink" else (touch["ultimate_center"] if key == "ultimate" else (touch["ultimate_secondary_center"] if key=="ultimate_secondary" else touch["heal_center"])))
 		anchor = Vector2(center.x - size.x * 0.5, center.y - size.y - 57.0 * unit)
 	anchor.x = clampf(anchor.x, 5.0 * unit, maxf(5.0 * unit, view.x - size.x - 5.0 * unit))
 	anchor.y = clampf(anchor.y, 5.0 * unit, maxf(5.0 * unit, view.y - size.y - 5.0 * unit))
@@ -1720,7 +1728,8 @@ func _card_tag(card: Dictionary) -> String:
 	match str(card.get("kind","")):
 		"skill_acquire": return "新术法"
 		"skill_level": return "立道突破" if str(card.get("name","")).begins_with("立道突破") else "术法精进"
-		"skill_evolution": return "终极进化"
+		"skill_evolution": return "辅修进化" if str(card.get("element_id",""))==main_ref.secondary_element else "终极进化"
+		"secondary_breakthrough": return "辅修突破"
 		"skill_branch": return "关键分支"
 		"branch_required_info": return "分支提示"
 		"element_cultivation": return "元素修炼"
@@ -1769,7 +1778,7 @@ func _draw_lingfu_card(rect: Rect2,card: Dictionary,index: int,u: float,alpha: f
 	var kind:=str(card.get("kind",""))
 	var icon_id:=str(card.get("icon",card_id))
 	var locked:=kind=="branch_required_info"
-	var evolved:=kind=="skill_evolution"
+	var evolved:=kind in ["skill_evolution","secondary_breakthrough"]
 	var accent:=Color("#756d5e") if locked else _skill_selection_accent(icon_id,card_id)
 	var glow:=card_hover[index]
 	if card_action=="select" and index==card_pending_index:
@@ -1843,6 +1852,10 @@ func _draw_level_up(view: Vector2) -> void:
 	var rare: bool=main_ref.altar!=null and main_ref.altar.reward_pending>=0
 	_center_text_outline(title_rect,"法坛净化完成" if rare else "修为精进",maxi(14,roundi(27*u)),Color("#edd5a3",alpha),1)
 	var subtitle: String=("获得"+main_ref.altar.MATERIALS[main_ref.altar.reward_pending]+" · 三选一") if rare else "择一道法 · 战斗暂停"
+	if not rare and not main_ref.secondary_element.is_empty():
+		subtitle="主修%s · 辅修%s · 战斗暂停"%[main_ref._element_name(main_ref.primary_element),main_ref._element_name(main_ref.secondary_element)]
+	elif not rare and main_ref.level_cards.any(func(card): return card.get("kind")=="secondary_breakthrough"):
+		subtitle="合道残印 ×1 · 可择辅修 · 战斗暂停"
 	_center_text(Rect2(panel.position+Vector2(0,35)*u,Vector2(panel.size.x,22*u)),subtitle,maxi(8,roundi(12*u)),Color("#c1ad86",alpha))
 	var reroll: Rect2=layout["reroll"]
 	var available: bool=main_ref.can_reroll_level_cards() and card_action=="" and card_age>=CARD_ENTER_TIME+2.0*CARD_STAGGER
@@ -2446,8 +2459,7 @@ func end_panel_rect(view: Vector2) -> Rect2:
 	return Rect2((view-size)*0.5,size)
 
 
-# Layout reservations only. Slots 2 and 3 are not drawn or actionable until
-# their future secondary/fusion gameplay has been implemented and approved.
+# Slots 1/2 are drawn only after unlock; slot 3 stays reserved for fusion.
 func _ultimate_slot_layout(view: Vector2) -> Array[Vector2]:
 	var u:=minf(view.x/1280.0,view.y/720.0)
 	return [Vector2(view.x-250*u,view.y-275*u),Vector2(view.x-160*u,view.y-275*u),Vector2(view.x-70*u,view.y-275*u)]
@@ -2464,7 +2476,7 @@ func _touch_layout(view: Vector2) -> Dictionary:
 		"joystick_move_radius":49*u, "heal_center":heal, "heal_radius":42*u, "heal_hit_radius":45*u,
 		"skill_center":skill, "skill_radius":45*u, "skill_hit_radius":48*u,
 		"blink_center":Vector2(view.x-61*u,view.y-186*u), "blink_radius":30*u, "blink_hit_radius":33*u,
-		"ultimate_center":ultimate_slots[0], "ultimate_radius":36*u, "ultimate_hit_radius":39*u}
+		"ultimate_center":ultimate_slots[0], "ultimate_secondary_center":ultimate_slots[1], "ultimate_radius":36*u, "ultimate_hit_radius":39*u}
 
 
 func _draw_touch_controls(view: Vector2) -> void:
@@ -2729,7 +2741,7 @@ func _ledger_entries(view: Vector2) -> Array[Dictionary]:
 	var i := 0
 	for id in main_ref.ELEMENT_DEFS:
 		var level: int = main_ref.element_cultivation_levels.get(id,0)
-		if level>0 or id==main_ref.primary_element:
+		if level>0 or id==main_ref.primary_element or id==main_ref.secondary_element:
 			var pos := Vector2(176+i*76,444)
 			entries.append({"rect":Rect2(p.position+pos*u,Vector2(68,44)*u),"icon":"cultivation_"+id,"label":"%s Lv%d"%[main_ref.ELEMENT_DEFS[id]["name"],level],"key":"element:"+id})
 			i+=1
@@ -2754,7 +2766,7 @@ func _ledger_detail(key: String) -> Dictionary:
 		return {"name":item["name"],"level":"Lv%d"%main_ref.artifacts[id].get("level",1),"detail":main_ref._artifact_description(id),"stat":main_ref._artifact_category(id)}
 	if key.begins_with("element:"):
 		var item: Dictionary = main_ref.ELEMENT_DEFS[id]
-		return {"name":item["cultivation_name"],"level":"Lv%d"%main_ref.element_cultivation_levels[id],"detail":item["cultivation_desc"],"stat":"主修" if main_ref.primary_element==id else ""}
+		return {"name":item["cultivation_name"],"level":"Lv%d"%main_ref.element_cultivation_levels[id],"detail":item["cultivation_desc"],"stat":"主修" if main_ref.primary_element==id else ("辅修" if main_ref.secondary_element==id else "")}
 	return tooltip_details(key)
 
 
@@ -2795,6 +2807,14 @@ func _draw_ledger(view: Vector2, result: bool) -> void:
 		draw_rect(seal,INK_RED)
 		_center_text(seal,"镇魔",maxi(8,roundi(12*u)),INK_BONE)
 		_center_text(Rect2(p.position+Vector2(620,22)*u,Vector2(340,45)*u),"游戏暂停  ·  "+_format_time(main_ref.elapsed_seconds),maxi(11,roundi(19*u)),INK_BONE)
+		if not main_ref.secondary_element.is_empty():
+			_center_text(Rect2(p.position+Vector2(290,22)*u,Vector2(320,45)*u),"主修%s · 辅修%s"%[main_ref._element_name(main_ref.primary_element),main_ref._element_name(main_ref.secondary_element)],maxi(9,roundi(16*u)),accent)
+		var materials: Array[String]=[]
+		for id in main_ref.altar.MATERIALS:
+			if int(main_ref.altar.materials.get(id,0))>0:
+				materials.append("%s ×%d"%[id,main_ref.altar.materials[id]])
+		if not materials.is_empty():
+			_text(p.position+Vector2(38,80)*u," · ".join(materials),maxi(9,roundi(13*u)),Color("#e6c77e"))
 		for item in [["自动术法",130],["主动道术",214],["通用强化",296],["法宝",380],["元素修炼",445]]:
 			_ledger_label(Rect2(p.position+Vector2(30,item[1])*u,Vector2(120,26)*u),item[0],u)
 		for y in [90,196,276,360,438,490]:
