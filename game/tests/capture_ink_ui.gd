@@ -500,6 +500,10 @@ func _capture_altar_and_elites() -> void:
 	main.damage_numbers.tick(0.24)
 	await _shot("altar-elites/04-second-boss")
 	main.altar.tick(16)
+	# Deterministically display the real universal reward in a non-metal build.
+	main.skills={"fire_talisman":{"level":3,"branch":"flame","evolved":""},"earth_formation":{"level":3,"branch":"mountain","evolved":""}}
+	var rare_pool: Array[Dictionary]=main.altar._reward_cards(1)
+	main.level_cards.assign([rare_pool[3],rare_pool[1],rare_pool[0]])
 	await _shot("altar-elites/05-second-reward")
 	main._select_upgrade(0)
 	main.state="victory"

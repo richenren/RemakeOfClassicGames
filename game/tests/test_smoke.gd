@@ -55,6 +55,7 @@ func _run_tests() -> void:
 	await _test_ultimate_runtime()
 	await _test_water_forward_ultimate()
 	await _test_altar_elites_and_damage()
+	await _test_universal_altar_damage_reward()
 	await _test_altar_navigation_and_results()
 	await _test_dual_specialization()
 	await _test_fusion_framework()
@@ -575,6 +576,49 @@ func _test_altar_navigation_and_results() -> void:
 	main.queue_free()
 	await process_frame
 
+
+func _test_universal_altar_damage_reward() -> void:
+	var main: Variant=MAIN_SCENE.instantiate()
+	root.add_child(main)
+	main.set_process(false)
+	main.merit_save_path=""
+	for enemy in main.enemies: enemy.queue_free()
+	main.enemies.clear()
+	main.skills={"fire_talisman":{"level":3,"branch":"flame","evolved":""},"earth_formation":{"level":3,"branch":"mountain","evolved":""}}
+	main.player.xp_to_next=10000
+	main.player.position=Vector2(1200,800)
+	var enemy: Variant=ENEMY_SCRIPT.new()
+	enemy.setup("walker")
+	enemy.position=main.player.position+Vector2(70,0)
+	main.add_child(enemy)
+	main.enemies.append(enemy)
+	var initial_damage: float=main.player.damage
+	var fire_damage: float=main._skill_damage("fire_talisman",15.0)
+	var earth_damage: float=main._skill_damage("earth_formation",21.0)
+	var metal_damage: float=main._skill_damage("copper_coin_sword",17.0)
+	for i in range(2):
+		var pool: Array[Dictionary]=main.altar._reward_cards(i)
+		var card: Dictionary=pool[3]
+		_check(pool.size()==4 and card.get("reward")=="damage","保持法坛四选三通用奖励池")
+		_check(card.get("icon")=="basic_talisman" and card.get("desc").contains("基础符箓") and card.get("desc").contains("通用") and card.get("desc").contains(str(30+20*i)) and not card.get("desc").contains("铜钱"),"镇邪精华图文明确自带普攻、不误导为金系 "+str(i))
+		for character in str(card.get("desc")):
+			_check(main.hud.INK_FONT.has_char(character.unicode_at(0)),"镇邪精华文案字形 "+character)
+		main.altar._complete(i)
+		_check(main.level_cards.size()==3 and not main.can_reroll_level_cards(),"实际法坛奖励仍为不可刷新三选一")
+		# Use the same production pool in the deterministic test if shuffle omitted damage.
+		if not main.level_cards.has(card):
+			main.level_cards[0]=card
+		var index: int=main.level_cards.find(card)
+		var before: float=main.player.damage
+		main._select_upgrade(index)
+		_check(is_equal_approx(main.player.damage,before+3+2*i) and not main.skills.has("copper_coin_sword"),"无金系时镇邪精华实际增加通用普攻 "+str(i))
+		_check(not main.altar.claim(card),"镇邪精华不可重复领取")
+		main._auto_attack()
+		_check(not main.projectiles.is_empty() and main.projectiles.back().skill_id=="basic_talisman" and is_equal_approx(main.projectiles.back().damage,main.player.damage),"真实基础符箓投射物采用奖励后伤害")
+		_check(is_equal_approx(main._skill_damage("fire_talisman",15.0),fire_damage) and is_equal_approx(main._skill_damage("earth_formation",21.0),earth_damage) and is_equal_approx(main._skill_damage("copper_coin_sword",17.0),metal_damage),"不修改六系独立术法伤害")
+	_check(is_equal_approx(main.player.damage,initial_damage+8),"两坛内核合计增加8，界面增加80")
+	main.queue_free()
+	await process_frame
 
 func _test_altar_elites_and_damage() -> void:
 	var main: Variant=MAIN_SCENE.instantiate()

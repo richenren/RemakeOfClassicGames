@@ -33,6 +33,7 @@ const HUD_PAUSE_FRAME: Texture2D = preload("res://assets/sprites/hud_reference/p
 
 const ULTIMATE_VFX = preload("res://scripts/ultimate_vfx.gd")
 const COMBAT_DISPLAY = preload("res://scripts/combat_display.gd")
+const PROJECTILE_ART = preload("res://scripts/projectile.gd")
 const INK_FONT: Font = preload("res://assets/sprites/ui_ink/zhenmo_ink_ui.otf")
 const ARTIFACT_CULTIVATION_ICON_ATLAS: Texture2D = preload("res://assets/sprites/ui_ink/artifact_cultivation_icons.webp")
 const ARTIFACT_CULTIVATION_ICON_IDS := [
@@ -2188,7 +2189,14 @@ func _draw_skill_card_illustration(art_rect: Rect2, icon_id: String, accent: Col
 	var wood_icon:=_wood_icon_for(icon_id)
 	var modulate_art:=Color(1,1,1,alpha)
 	var supplement := _artifact_cultivation_icon_region(icon_id)
-	if supplement.has_area():
+	if icon_id=="basic_talisman":
+		# Reuse the actual universal projectile silhouette, not an elemental skill icon.
+		var profile:=PROJECTILE_ART.visual_profile_for_skill(icon_id)
+		var scale_factor:=minf(image_rect.size.x,image_rect.size.y)*0.76/22.0
+		draw_set_transform(image_rect.get_center(), -0.22, Vector2.ONE*scale_factor)
+		PROJECTILE_ART.draw_basic_talisman(self, profile["primary"], profile["core"], alpha)
+		draw_set_transform(Vector2.ZERO,0.0,Vector2.ONE)
+	elif supplement.has_area():
 		var side:=minf(image_rect.size.x,image_rect.size.y)
 		draw_texture_rect_region(ARTIFACT_CULTIVATION_ICON_ATLAS,Rect2(image_rect.get_center()-Vector2.ONE*side*0.5,Vector2.ONE*side),supplement,modulate_art,false,true)
 	elif _ink_icon_region(icon_id).has_area():

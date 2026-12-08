@@ -331,11 +331,16 @@ func _draw() -> void:
 			# No rotation wobble or wide glow; the blade silhouette stays legible.
 			draw_texture_rect(METAL_SWORD_TEXTURE, Rect2(-METAL_SWORD_DRAW_SIZE * 0.5, METAL_SWORD_DRAW_SIZE), false)
 		_:
-			draw_circle(Vector2.ZERO, 11.0, Color(primary.r, primary.g, primary.b, 0.28))
-			draw_rect(Rect2(-5.5, -11.0, 11.0, 22.0), Color("#f2d8a0"))
-			draw_rect(Rect2(-5.5, -11.0, 11.0, 22.0), primary, false, 1.7)
-			draw_line(Vector2(0.0, -5.5), Vector2(0.0, 5.5), Color("#a6322b"), 1.4, true)
-			draw_line(Vector2(-2.0, -2.0), Vector2(2.0, 1.0), Color("#a6322b"), 1.0, true)
-			draw_circle(Vector2.ZERO, 1.6, core)
+			draw_basic_talisman(self, primary, core)
 
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+# Shared existing basic-attack artwork; no metal or fire skill art.
+static func draw_basic_talisman(canvas: CanvasItem, primary: Color, core: Color, alpha: float = 1.0) -> void:
+	canvas.draw_circle(Vector2.ZERO, 11.0, Color(primary.r, primary.g, primary.b, 0.28 * alpha))
+	canvas.draw_rect(Rect2(-5.5, -11.0, 11.0, 22.0), Color("#f2d8a0", alpha))
+	canvas.draw_rect(Rect2(-5.5, -11.0, 11.0, 22.0), Color(primary, primary.a * alpha), false, 1.7)
+	canvas.draw_line(Vector2(0.0, -5.5), Vector2(0.0, 5.5), Color("#a6322b", alpha), 1.4, true)
+	canvas.draw_line(Vector2(-2.0, -2.0), Vector2(2.0, 1.0), Color("#a6322b", alpha), 1.0, true)
+	canvas.draw_circle(Vector2.ZERO, 1.6, Color(core, core.a * alpha))

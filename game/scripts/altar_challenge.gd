@@ -62,17 +62,20 @@ func _complete(i: int) -> void:
 	main_ref.player.gain_xp(XP[i])
 	# Independent pool, not build-weighted. Full-stock healing is delivered as
 	# a nearby collectible, not wasted or granted beyond capacity.
-	var cards: Array[Dictionary]=[
-		{"id":"altar_heal_%d"%i,"kind":"altar_reward","reward":"heal","name":"回春灵丹","desc":"获得%d枚回春丹，满库存时留在地面。"% (i+1),"icon":"heal"},
-		{"id":"altar_xp_%d"%i,"kind":"altar_reward","reward":"xp","name":"凝神精华","desc":"额外获得%d点灵气。"% (18+12*i),"icon":"spirit_gain"},
-		{"id":"altar_hp_%d"%i,"kind":"altar_reward","reward":"hp","name":"固元精华","desc":"本局生命上限增加%d，并恢复等量生命。"% COMBAT_DISPLAY.amount(12+8*i),"icon":"vitality"},
-		{"id":"altar_damage_%d"%i,"kind":"altar_reward","reward":"damage","name":"镇邪精华","desc":"本局铜钱普攻伤害增加%d。"% COMBAT_DISPLAY.amount(3+2*i),"icon":"copper_coin_sword"}
-	]
+	var cards:=_reward_cards(i)
 	cards.shuffle()
 	main_ref.level_cards.assign(cards.slice(0,3))
 	main_ref.state="level_up"
 	main_ref.joystick_touch_id=-1
 	main_ref.player.mobile_move=Vector2.ZERO
+
+func _reward_cards(i: int) -> Array[Dictionary]:
+	return [
+		{"id":"altar_heal_%d"%i,"kind":"altar_reward","reward":"heal","name":"回春灵丹","desc":"获得%d枚回春丹，满库存时留在地面。"% (i+1),"icon":"heal"},
+		{"id":"altar_xp_%d"%i,"kind":"altar_reward","reward":"xp","name":"凝神精华","desc":"额外获得%d点灵气。"% (18+12*i),"icon":"spirit_gain"},
+		{"id":"altar_hp_%d"%i,"kind":"altar_reward","reward":"hp","name":"固元精华","desc":"本局生命上限增加%d，并恢复等量生命。"% COMBAT_DISPLAY.amount(12+8*i),"icon":"vitality"},
+		{"id":"altar_damage_%d"%i,"kind":"altar_reward","reward":"damage","name":"镇邪精华","desc":"本局基础符箓普攻伤害增加%d，所有构筑通用。"% COMBAT_DISPLAY.amount(3+2*i),"icon":"basic_talisman"}
+	]
 
 func claim(card: Dictionary) -> bool:
 	if reward_pending<0 or main_ref.state!="level_up" or card.get("kind")!="altar_reward" or not main_ref.level_cards.has(card):
