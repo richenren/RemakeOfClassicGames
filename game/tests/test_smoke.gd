@@ -2974,7 +2974,7 @@ func _test_combat_visuals(main: Variant) -> void:
 	var water_cells: PackedVector2Array = main._ground_effect_cells("water")
 	var earth_cells: PackedVector2Array = main._ground_effect_cells("earth")
 	var water_vfx = main.FIRE_WATER_VFX_SCRIPT
-	_check(water_cells.is_empty() and water_vfx.WATER_FIELD.get_size() == Vector2(512, 512), "寒潮使用独立旋涡流体材质而非平面8帧水域")
+	_check(water_cells.is_empty() and water_vfx.BASIC_WATER_FLOW.get_size() == Vector2(1952, 976) and water_vfx.WATER_FIELD.get_size() == Vector2(512, 512), "寒潮Flow图集与进阶独立旋涡素材均可加载")
 	var water_rect: Rect2 = water_vfx.water_field_rect(Vector2(102.0, 211.0), 85.0)
 	var ice_rect: Rect2 = water_vfx.water_field_rect(water_rect.get_center(), 85.0, true)
 	_check(water_rect.get_center().is_equal_approx(Vector2(102.0, 211.0)) and ice_rect.get_center().is_equal_approx(water_rect.get_center()) and ice_rect.size.x < water_rect.size.x, "旋涡和冰晶共用真实伤害中心")
@@ -3034,12 +3034,35 @@ func _test_combat_visuals(main: Variant) -> void:
 	var slot_b: Sprite2D = ground._water_slots[1]
 	var ice_a: Sprite2D = slot_a.get_meta("ice")
 	var ice_b: Sprite2D = slot_b.get_meta("ice")
-	_check(slot_a.visible and slot_b.visible and not ice_a.visible and ice_b.visible and slot_a.position == Vector2(90, 100) and slot_b.position == Vector2(240, 200), "普通与冰魄旋涡可同时显示且冰晶仅进阶分支可见")
-	_check(slot_a.material != slot_b.material and is_equal_approx(float(slot_a.material.get_shader_parameter("age")), 0.3) and float(slot_b.material.get_shader_parameter("frozen")) == 1.0, "每个旋涡具有独立流速时间和进阶色调")
+	_check(slot_a.visible and slot_b.visible and not ice_a.visible and ice_b.visible and slot_a.position == Vector2(90, 100) and slot_b.position == Vector2(240, 200), "普通Flow和冰魄旋涡可同时显示且冰晶仅进阶分支可见")
+	_check(slot_a.material == main.manor.ground_mask_material and slot_a.texture == water_vfx.BASIC_WATER_FLOW and slot_a.region_enabled and slot_a.region_rect == water_vfx.basic_flow_region(water_vfx.basic_flow_frame_index(0.3/1.15)) and not slot_b.region_enabled and slot_b.texture == water_vfx.WATER_FIELD and is_equal_approx(float(slot_b.material.get_shader_parameter("age")), 0.3) and float(slot_b.material.get_shader_parameter("frozen")) == 1.0, "基础Flow正确帧及建筑遮罩，进阶保留独立流速和色调")
 	main._tick_skill_effects(1.2)
 	_check(not slot_a.visible and not slot_b.visible and not ice_b.visible, "持续水系过期后隐藏所有水流与冰晶")
 	main._spawn_skill_effect("water_field", Vector2(330, 420), 85.0, 1.15)
-	_check(ground._water_slots[0] == slot_a and slot_a.position == Vector2(330, 420) and not ice_a.visible, "旋涡池复用且无旧特效残留")
+	_check(ground._water_slots[0] == slot_a and slot_a.position == Vector2(330, 420) and not ice_a.visible, "水域池复用且无旧特效残留")
+	# Reuse the same slot for ice, then basic again: no stale region, mask or opacity.
+	main.skill_effects.clear()
+	main._spawn_skill_effect("ice_field", Vector2(330, 420), 85.0, 1.15)
+	_check(ground._water_slots[0] == slot_a and not slot_a.region_enabled and ice_a.visible and slot_a.texture == water_vfx.WATER_FIELD and slot_a.material == slot_a.get_meta("vortex_material"), "基础槽切回冰魄时无Flow区域或材质残留")
+	main.skill_effects.clear()
+	main._spawn_skill_effect("water_field", Vector2(330, 420), 85.0, 1.15)
+	main._tick_skill_effects(1.08)
+	_check(slot_a.region_enabled and not ice_a.visible and slot_a.modulate.a < 0.3 and slot_a.material == main.manor.ground_mask_material, "复用基础槽渐隐只影响视觉，冰晶关闭")
+	_check(water_vfx.basic_flow_frame_index(0.0) == 0 and water_vfx.basic_flow_frame_index(1.0) == 31 and water_vfx.basic_flow_alpha(0.5) == 1.0 and water_vfx.basic_flow_alpha(1.0) == 0.0, "基础Flow单次顺播0至31帧，末段自然渐隐")
+	var water_atlas: Image = water_vfx.BASIC_WATER_FLOW.get_image()
+	for i in range(32):
+		var region: Rect2 = water_vfx.basic_flow_region(i)
+		var frame: Image = water_atlas.get_region(Rect2i(region))
+		var safe := Rect2(Vector2.ZERO, water_vfx.BASIC_WATER_FLOW.get_size()).encloses(region)
+		var opaque := 0
+		for y in range(0, 240, 4):
+			for x in range(0, 240, 4):
+				var px := frame.get_pixel(x,y)
+				var r := Vector2(x-119.5,y-119.5).length()*2.48/240.0
+				if px.a > 0.06:
+					opaque += 1
+					safe = safe and r <= 1.24 and px.r <= px.g + 0.10 and not (px.r > px.g + 0.07 and px.b > px.g + 0.10)
+		_check(safe and opaque > 10, "基础Flow帧%d有效、无明显品红残留及越界像素" % i)
 	main.skill_effects = effects_before
 	main._queue_element_vfx_redraw()
 	var terrain = main.EARTH_THUNDER_VFX_SCRIPT
@@ -3093,14 +3116,14 @@ func _test_combat_visuals(main: Variant) -> void:
 	for effect in main.skill_effects:
 		if str(effect.get("kind", "")) == "water_splash":
 			saw_water_splash = true
-	_check(saw_water_splash, "水球命中后显示独立水花溅射特效")
+	_check(not saw_water_splash, "水球命中后Flow包含起手爆发，不叠加旧基础水花")
 	var saw_water_field := false
 	var water_field_duration := 0.0
 	for effect in main.skill_effects:
 		if str(effect.get("kind", "")) == "water_field":
 			saw_water_field = true
 			water_field_duration = float(effect.get("duration", 0.0))
-	_check(saw_water_field, "寒潮命中后留下独立的持续旋涡流动视觉")
+	_check(saw_water_field, "寒潮命中后留下独立的Flow爆发及消散视觉")
 	_check(is_equal_approx(water_field_duration, main.WATER_FIELD_VISUAL_DURATION), "水域残留时长由独立视觉参数控制")
 	var hp_after_water_impact: float = temp_enemy.hp
 	main._tick_skill_effects(main.WATER_FIELD_VISUAL_DURATION)

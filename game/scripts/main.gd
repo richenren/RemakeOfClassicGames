@@ -2319,7 +2319,7 @@ func _resolve_projectile_hit(projectile) -> void:
 			var splash_radius := float(projectile.splash_radius) if float(projectile.splash_radius) > 0.0 else 85.0
 			var slow_duration := float(projectile.slow_duration) if float(projectile.slow_duration) > 0.0 else 1.2
 			var frozen := bool(projectile.applies_freeze)
-			_apply_area_damage(target.position, splash_radius, damage, "water_splash", slow_duration, bool(projectile.applies_wet), 0.0, not frozen)
+			_apply_area_damage(target.position, splash_radius, damage, "water_splash", slow_duration, bool(projectile.applies_wet), 0.0, false)
 			if frozen:
 				for splash_target in enemies:
 					if not is_instance_valid(splash_target) or splash_target.hp <= 0.0:
@@ -2331,7 +2331,7 @@ func _resolve_projectile_hit(projectile) -> void:
 					_spawn_skill_effect("cold_relic", target.position, splash_radius * 0.68, 0.34)
 			if _cultivation_level("water") > 0:
 				_spawn_cultivation_feedback("water", target.position, 24.0)
-			# A short-lived visual-only vortex clarifies the impact without adding damage ticks.
+			# Flow burst (basic) or ice vortex (evolved): visual only, no extra damage ticks.
 			_spawn_skill_effect("ice_field" if frozen else "water_field", target.position, splash_radius, WATER_FIELD_VISUAL_DURATION)
 		"copper_coin_sword":
 			var hit_damage := damage
