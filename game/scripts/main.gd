@@ -2326,12 +2326,11 @@ func _resolve_projectile_hit(projectile) -> void:
 						continue
 					if splash_target.position.distance_to(target.position) <= splash_radius:
 						splash_target.apply_freeze(0.55)
-				_spawn_skill_effect("ice_splash", target.position, splash_radius, 0.38)
 				if _artifact_level("cold_relic") > 0:
 					_spawn_skill_effect("cold_relic", target.position, splash_radius * 0.68, 0.34)
 			if _cultivation_level("water") > 0:
 				_spawn_cultivation_feedback("water", target.position, 24.0)
-			# Flow burst (basic) or ice vortex (evolved): visual only, no extra damage ticks.
+			# Flow burst (basic) or ice formation (evolved): visual only, no extra damage ticks.
 			_spawn_skill_effect("ice_field" if frozen else "water_field", target.position, splash_radius, WATER_FIELD_VISUAL_DURATION)
 		"copper_coin_sword":
 			var hit_damage := damage

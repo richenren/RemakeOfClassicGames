@@ -139,13 +139,13 @@ jobs:
           if grep -E "SCRIPT ERROR|Parse Error|ERROR:|Failed loading resource" /tmp/godot-fire-ultimate-render.log; then exit 1; fi
           test "$(find "$RUNNER_TEMP/ink-ui/fire-ultimate" -name '*.png' | wc -l)" -eq 10
 
-      - name: Capture basic water Flow under Mesa
+      - name: Capture basic and evolved water Flow under Mesa
         shell: bash
         run: |
           set -o pipefail
           timeout 90s xvfb-run -a -s "-screen 0 1280x720x24" godot --path game --rendering-method gl_compatibility --audio-driver Dummy --resolution 1280x720 --script res://tests/test_water_flow.gd -- "$RUNNER_TEMP/ink-ui/water-flow" 2>&1 | tee /tmp/godot-water-flow-render.log
           if grep -E "SCRIPT ERROR|Parse Error|ERROR:|Failed loading resource" /tmp/godot-water-flow-render.log; then exit 1; fi
-          test "$(find "$RUNNER_TEMP/ink-ui/water-flow" -name '*.png' | wc -l)" -eq 6
+          test "$(find "$RUNNER_TEMP/ink-ui/water-flow" -name '*.png' | wc -l)" -eq 12
 
       - name: Upload actual UI viewport captures
         if: success()
