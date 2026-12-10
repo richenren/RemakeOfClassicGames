@@ -71,7 +71,7 @@ jobs:
           if grep -E "SCRIPT ERROR|ERROR:|FAIL:" /tmp/godot-fire-ultimate-stress.log; then exit 1; fi
           grep "FIRE ULTIMATE STRESS finished" /tmp/godot-fire-ultimate-stress.log
 
-      - name: Bounded mixed Flow water and ice lifecycle stress
+      - name: Bounded mixed shallow water and frost lifecycle stress
         shell: bash
         run: |
           set -o pipefail
@@ -147,7 +147,7 @@ jobs:
           if grep -E "SCRIPT ERROR|Parse Error|ERROR:|Failed loading resource" /tmp/godot-fire-ultimate-render.log; then exit 1; fi
           test "$(find "$RUNNER_TEMP/ink-ui/fire-ultimate" -name '*.png' | wc -l)" -eq 10
 
-      - name: Capture basic and evolved water Flow under Mesa
+      - name: Capture shallow water and frost under Mesa
         shell: bash
         run: |
           set -o pipefail

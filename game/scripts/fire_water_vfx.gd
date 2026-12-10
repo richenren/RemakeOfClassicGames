@@ -4,28 +4,22 @@ const GROUND_AREA = preload("res://scripts/ground_area_vfx.gd")
 
 const FIRE_HIT: Texture2D = preload("res://assets/sprites/fire_hit_frames_v2.png")
 const WATER_HIT: Texture2D = preload("res://assets/sprites/water_hit_frames.png")
-const BASIC_WATER_FLOW: Texture2D = preload("res://assets/sprites/water_basic_flow_frames.png")
-const BASIC_FLOW_FRAME_SIZE := Vector2(240, 240)
-const BASIC_FLOW_PITCH := 244
-const BASIC_FLOW_COUNT := 32
-const BASIC_FLOW_COLUMNS := 8
-const ICE_EVOLVED_FLOW: Texture2D = preload("res://assets/sprites/ice_evolved_flow_frames.png")
-const ICE_FORM_END := 0.30 / 1.15
-const ICE_SHATTER_START := 0.80 / 1.15
-const ICE_FADE_START := 0.98 / 1.15
+const WATER_SURFACE: Texture2D = preload("res://assets/sprites/water_ground_rime.png")
+const WATER_SURFACE_SHADER = preload("res://shaders/water_ground_surface.gdshader")
+const MANOR_GROUND: Texture2D = preload("res://assets/sprites/ruined_manor/ground.webp")
 const STEAM: Texture2D = preload("res://assets/sprites/steam_hit_frames.png")
 const ICE_STATUS: Texture2D = preload("res://assets/sprites/ice_status_frames.png")
 const BURN_STATUS: Texture2D = preload("res://assets/sprites/burn_status_frames.png")
 const FRAME_SIZE := Vector2(192.0, 192.0)
 const FRAME_COUNT := 8
 const STATUS_FPS := 12.0
-# Art padding gives both Flow effects irregular tips near the damage radius.
-const WATER_FIELD_DIAMETER := 2.48
+# Ground-only art; taper around the true hit radius.
+const WATER_FIELD_DIAMETER := 2.2
 
 var main_ref
 var ground_layer := false
-# Reuse one sprite per simultaneous field and one shared world-mask material.
-# No particles or material instances allocated per frame; cap matches effect list.
+# Reuse one sprite and one independent shader material per allocated slot.
+# No per-frame allocation, screen copy or particle nodes; cap matches effect list.
 var _water_slots: Array[Sprite2D] = []
 const MAX_WATER_FIELDS := 80
 
@@ -42,33 +36,15 @@ static func water_field_rect(center: Vector2, radius: float) -> Rect2:
 	var size := Vector2.ONE * radius * WATER_FIELD_DIAMETER
 	return Rect2(center - size * 0.5, size)
 
-static func basic_flow_frame_index(progress: float) -> int:
-	return clampi(int(clampf(progress, 0.0, 1.0) * BASIC_FLOW_COUNT), 0, BASIC_FLOW_COUNT - 1)
-
-static func basic_flow_region(index: int) -> Rect2:
-	return Rect2(Vector2(index % BASIC_FLOW_COLUMNS, floori(float(index) / BASIC_FLOW_COLUMNS)) * BASIC_FLOW_PITCH + Vector2(2, 2), BASIC_FLOW_FRAME_SIZE)
-
-static func basic_flow_alpha(progress: float) -> float:
-	# Retain the initial explosive frame and fade only during the last quarter.
-	return (1.0 - smoothstep(0.77, 1.0, progress))
-
-static func ice_flow_frame_index(progress: float) -> int:
-	var p := clampf(progress, 0.0, 1.0)
-	# Source segments: 0–2s, 2.21–5.5s, 5.58–6.17s.
-	if p < ICE_FORM_END:
-		return mini(9, int(p / ICE_FORM_END * 10.0))
-	if p < ICE_SHATTER_START:
-		return 10 + mini(12, int((p - ICE_FORM_END) / (ICE_SHATTER_START - ICE_FORM_END) * 13.0))
-	return 23 + mini(8, int((p - ICE_SHATTER_START) / (1.0 - ICE_SHATTER_START) * 9.0))
-
-static func ice_flow_alpha(progress: float) -> float:
-	return 1.0 - smoothstep(ICE_FADE_START, 1.0, progress)
-
 func _new_water_slot() -> Sprite2D:
 	var sprite := Sprite2D.new()
 	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	sprite.region_enabled = true
-	sprite.region_filter_clip_enabled = true
+	sprite.texture = WATER_SURFACE
+	var material := ShaderMaterial.new()
+	material.shader = WATER_SURFACE_SHADER
+	material.set_shader_parameter("walkable_mask", main_ref.manor.walkable_mask)
+	material.set_shader_parameter("stone_ground", MANOR_GROUND)
+	sprite.material = material
 	add_child(sprite)
 	_water_slots.append(sprite)
 	return sprite
@@ -92,11 +68,10 @@ func sync_water_fields() -> void:
 		var sprite: Sprite2D = _water_slots[used] if used < _water_slots.size() else _new_water_slot()
 		used += 1
 		sprite.position = center
-		sprite.texture = ICE_EVOLVED_FLOW if evolved else BASIC_WATER_FLOW
-		sprite.region_rect = basic_flow_region(ice_flow_frame_index(progress) if evolved else basic_flow_frame_index(progress))
-		sprite.scale = water_field_rect(center, radius).size / BASIC_FLOW_FRAME_SIZE
-		sprite.modulate = Color(1, 1, 1, ice_flow_alpha(progress) if evolved else basic_flow_alpha(progress))
-		sprite.material = main_ref.manor.ground_mask_material if is_instance_valid(main_ref.manor) else null
+		sprite.scale = water_field_rect(center, radius).size / WATER_SURFACE.get_size()
+		var material: ShaderMaterial = sprite.material
+		material.set_shader_parameter("frozen", evolved)
+		material.set_shader_parameter("progress", progress)
 		sprite.show()
 	for i in range(used, _water_slots.size()):
 		_water_slots[i].hide()
@@ -135,6 +110,10 @@ func _draw() -> void:
 		var progress := clampf(1.0 - float(effect.get("time", 0.0)) / duration, 0.0, 1.0)
 		var alpha := 1.0 - smoothstep(0.8, 1.0, progress)
 		if ground_layer:
+			if kind in ["cold_relic", "cultivation_water"]:
+				# Restrained ground-bound feedback; no duplicate fountain/crystal burst.
+				var size := Vector2.ONE * radius * (0.95 if kind == "cold_relic" else 1.15)
+				draw_texture_rect(WATER_SURFACE, Rect2(center-size*0.5,size), false, Color(0.65,0.82,0.85,alpha*0.3))
 			if kind in ["fire", "steam"] and effect.has("area_center"):
 				var area_center: Vector2 = effect["area_center"]
 				var tint := Color("#b9c4bd") if kind == "steam" else Color("#e68a36")
@@ -152,6 +131,3 @@ func _draw() -> void:
 					_atlas(STEAM, center, Vector2.ONE * radius * 1.9, progress, alpha * 0.8)
 				"cultivation_fire", "talisman_seal":
 					_atlas(FIRE_HIT, center, Vector2.ONE * radius * 1.35, progress, alpha * 0.65)
-				"cultivation_water", "cold_relic":
-					var texture := ICE_STATUS if kind == "cold_relic" else WATER_HIT
-					_atlas(texture, center, Vector2.ONE * radius * 1.45, progress, alpha * 0.7)

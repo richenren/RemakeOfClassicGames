@@ -648,10 +648,10 @@ func _draw() -> void:
 		var center := status_center + Vector2(0.0, sprite_size.y * 0.14)
 		draw_texture_rect_region(FIRE_WATER_STATUS.BURN_STATUS, Rect2(center - size * 0.5, size), FIRE_WATER_STATUS.frame_region(FIRE_WATER_STATUS.status_frame(animation_time)), Color(1.0, 1.0, 1.0, minf(0.92, burn_timer * 4.0)), false, true)
 	if freeze_timer > 0.0:
-		var size := Vector2(sprite_size.x * 1.08, sprite_size.y * 0.60)
-		var center := status_center + Vector2(0.0, sprite_size.y * 0.29)
+		var size := Vector2(sprite_size.x * 0.84, sprite_size.y * 0.27)
+		var center := status_center + Vector2(0.0, sprite_size.y * 0.40)
 		var phase := 1.0 - clampf(freeze_timer / 0.55, 0.0, 1.0)
-		draw_texture_rect_region(FIRE_WATER_STATUS.ICE_STATUS, Rect2(center - size * 0.5, size), FIRE_WATER_STATUS.frame_region(FIRE_WATER_STATUS.frame_index(phase)), Color(1, 1, 1, minf(0.94, freeze_timer * 6.0)), false, true)
+		draw_texture_rect_region(FIRE_WATER_STATUS.ICE_STATUS, Rect2(center - size * 0.5, size), FIRE_WATER_STATUS.frame_region(FIRE_WATER_STATUS.frame_index(phase)), Color(1, 1, 1, minf(0.66, freeze_timer * 6.0)), false, true)
 
 	if hit_flash > 0.0:
 		draw_arc(Vector2(0.0, 8.0), collision_radius + 3.0, 0.0, TAU, 28, Color(1.0, 0.82, 0.66, hit_flash * 3.0), 1.4)

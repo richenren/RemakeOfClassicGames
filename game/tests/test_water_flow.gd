@@ -56,6 +56,9 @@ func _run() -> void:
 		if not _verify(main.skill_effects.size() == 80 and ground._water_slots.size() == 80 and ground.get_child_count() == 80, "bounded one-sprite water pool and skill effect cap"): return
 		_reset()
 		var count: int = ground.get_child_count()
+		var materials: Array[ShaderMaterial] = []
+		for slot in ground._water_slots:
+			materials.append(slot.material)
 		for cycle in range(200):
 			for i in range(8):
 				main._spawn_skill_effect("water_field" if (i+cycle)%2==0 else "ice_field", center + Vector2(i*12,0), 85.0, 1.15)
@@ -65,10 +68,9 @@ func _run() -> void:
 					var slot: Sprite2D = ground._water_slots[i]
 					var basic := (i+cycle)%2==0
 					var progress := tick*1.14/15.0/1.15
-					var frame := WATER.basic_flow_frame_index(progress) if basic else WATER.ice_flow_frame_index(progress)
-					var alpha := WATER.basic_flow_alpha(progress) if basic else WATER.ice_flow_alpha(progress)
-					if not _verify(slot.visible and slot.region_enabled and slot.texture == (WATER.BASIC_WATER_FLOW if basic else WATER.ICE_EVOLVED_FLOW), "mixed slot texture reset"): return
-					if not _verify(slot.material == main.manor.ground_mask_material and slot.region_rect == WATER.basic_flow_region(frame) and is_equal_approx(slot.modulate.a,alpha), "both atlas timelines and ground mask"): return
+					var mat: ShaderMaterial = slot.material
+					if not _verify(slot.visible and not slot.region_enabled and slot.texture == WATER.WATER_SURFACE, "mixed slot texture reset"): return
+					if not _verify(mat == materials[i] and mat.shader == WATER.WATER_SURFACE_SHADER and mat.get_shader_parameter("walkable_mask") == main.manor.walkable_mask and bool(mat.get_shader_parameter("frozen")) == not basic and is_equal_approx(float(mat.get_shader_parameter("progress")),progress), "both surface timelines and ground mask"): return
 			main._tick_skill_effects(1.2)
 			if not _verify(main.skill_effects.is_empty() and ground.get_child_count() == count and ground._water_slots.size() == 80, "expiry and stable bounded nodes"): return
 			for slot in ground._water_slots:
@@ -97,7 +99,7 @@ func _run() -> void:
 		_age(age)
 		await _shot("water-%03d"%roundi(age*100))
 	_reset()
-	# Real frozen actor status is independent of the ground ice Flow.
+	# Real frozen actor status is independent of the shallow frost surface.
 	main._spawn_skill_effect("ice_field",center,110.0,1.15)
 	for age in [0.12,0.38,0.72,0.93,1.09]:
 		for e in main.enemies:

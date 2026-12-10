@@ -2985,65 +2985,45 @@ func _test_combat_visuals(main: Variant) -> void:
 	var water_cells: PackedVector2Array = main._ground_effect_cells("water")
 	var earth_cells: PackedVector2Array = main._ground_effect_cells("earth")
 	var water_vfx = main.FIRE_WATER_VFX_SCRIPT
-	_check(water_cells.is_empty() and water_vfx.BASIC_WATER_FLOW.get_size() == Vector2(1952, 976) and water_vfx.ICE_EVOLVED_FLOW.get_size() == Vector2(1952, 976), "寒潮和冰魄独立Flow图集均可加载")
+	_check(water_cells.is_empty() and water_vfx.WATER_SURFACE.get_size()==Vector2(512,512),"寒潮与冰魄共用高分辨率地表纹理")
 	var water_rect: Rect2 = water_vfx.water_field_rect(Vector2(102.0, 211.0), 85.0)
-	_check(water_rect.get_center().is_equal_approx(Vector2(102.0, 211.0)) and is_equal_approx(water_rect.size.x,85.0*2.48), "两种水系Flow共用真实伤害中心及范围映射")
-	_check(water_vfx.ice_flow_frame_index(0.0) == 0 and water_vfx.ice_flow_frame_index(0.30/1.15) == 10 and water_vfx.ice_flow_frame_index(0.80/1.15) == 23 and water_vfx.ice_flow_frame_index(1.0) == 31, "冰魄0.30秒形成、0.80秒碎裂，原生命周期内顺播")
-	_check(water_vfx.ice_flow_alpha(0.8/1.15) == 1.0 and water_vfx.ice_flow_alpha(1.0) == 0.0, "冰魄末段渐隐且冰封维持期间不透明度稳定")
-	var ice_atlas: Image = water_vfx.ICE_EVOLVED_FLOW.get_image()
-	var ice_coverage: Array[int] = []
-	for i in range(32):
-		var region: Rect2 = water_vfx.basic_flow_region(i)
-		var frame := ice_atlas.get_region(Rect2i(region))
-		var safe := Rect2(Vector2.ZERO, water_vfx.ICE_EVOLVED_FLOW.get_size()).encloses(region)
-		var opaque := 0
-		for y in range(0, 240, 4):
-			for x in range(0, 240, 4):
-				var px := frame.get_pixel(x,y)
-				var r := Vector2(x-119.5,y-119.5).length()*2.48/240.0
-				if px.a > 0.06:
-					opaque += 1
-					safe = safe and r <= 1.24 and px.r <= px.g + 0.10 and not (px.r > px.g + 0.07 and px.b > px.g + 0.10)
-		ice_coverage.append(opaque)
-		_check(safe and opaque > 10, "冰魄Flow帧%d有效、无明显品红残留及越界像素" % i)
-	_check(ice_coverage[9] > ice_coverage[0]*2 and ice_coverage[22] > ice_coverage[0]*2 and ice_coverage[31] > ice_coverage[22], "冰晶成长、稳定和真实碎裂扩展")
-	# Exercise real pooled material/sprite lifecycle with two simultaneous fields.
+	_check(water_rect.get_center().is_equal_approx(Vector2(102.0, 211.0)) and is_equal_approx(water_rect.size.x,85.0*2.2),"地表覆盖保持真实伤害中心及柔边余量")
+	var art: Image=water_vfx.WATER_SURFACE.get_image()
+	var opaque:=0
+	var clear:=0
+	for y in range(0,512,4):
+		for x in range(0,512,4):
+			var px:=art.get_pixel(x,y)
+			if px.a>0.5: opaque+=1
+			if px.a<0.05: clear+=1
+	_check(opaque>1000 and clear>1000 and art.get_pixel(0,0).a<0.01,"霜纹具有实体细节及自然透明空隙")
 	var ground = main.fire_water_ground_vfx_layer
 	var effects_before: Array[Dictionary] = main.skill_effects.duplicate(true)
 	main.skill_effects.clear()
-	main._spawn_skill_effect("water_field", Vector2(90, 100), 85.0, 1.15)
-	main._spawn_skill_effect("ice_field", Vector2(240, 200), 133.0, 1.15)
-	main._tick_skill_effects(0.3)
-	var slot_a: Sprite2D = ground._water_slots[0]
-	var slot_b: Sprite2D = ground._water_slots[1]
-	_check(slot_a.visible and slot_b.visible and slot_a.position == Vector2(90, 100) and slot_b.position == Vector2(240, 200), "两种Flow视觉共用有界对象池且锚点独立")
-	_check(slot_a.material == main.manor.ground_mask_material and slot_a.texture == water_vfx.BASIC_WATER_FLOW and slot_a.region_enabled and slot_a.region_rect == water_vfx.basic_flow_region(water_vfx.basic_flow_frame_index(0.3/1.15)) and slot_b.region_enabled and slot_b.texture == water_vfx.ICE_EVOLVED_FLOW and slot_b.region_rect == water_vfx.basic_flow_region(water_vfx.ice_flow_frame_index(0.3/1.15)) and slot_b.material == main.manor.ground_mask_material, "基础与进阶Flow正确帧、世界遮罩及单层渲染")
+	main._spawn_skill_effect("water_field", Vector2(90,100),85.0,1.15)
+	main._spawn_skill_effect("ice_field", Vector2(240,200),133.0,1.15)
+	main._tick_skill_effects(.3)
+	var slot_a: Sprite2D=ground._water_slots[0]
+	var slot_b: Sprite2D=ground._water_slots[1]
+	var mat_a: ShaderMaterial=slot_a.material
+	var mat_b: ShaderMaterial=slot_b.material
+	_check(slot_a.visible and slot_b.visible and slot_a.position==Vector2(90,100) and slot_b.position==Vector2(240,200),"浅水薄冰共用有界池及真实锚点")
+	_check(slot_a.texture==water_vfx.WATER_SURFACE and slot_b.texture==slot_a.texture and not slot_a.region_enabled and not slot_b.region_enabled,"同一静态纹理不再播放喷泉或巨型冰晶")
+	_check(mat_a!=mat_b and mat_a.shader==water_vfx.WATER_SURFACE_SHADER and mat_b.shader==mat_a.shader,"每槽独立参数且共用Shader")
+	_check(mat_a.get_shader_parameter("walkable_mask")==main.manor.walkable_mask and mat_b.get_shader_parameter("walkable_mask")==main.manor.walkable_mask and mat_a.get_shader_parameter("stone_ground")==water_vfx.MANOR_GROUND,"真实石砖纹理及建筑遮罩")
+	_check(not mat_a.get_shader_parameter("frozen") and mat_b.get_shader_parameter("frozen") and is_equal_approx(float(mat_a.get_shader_parameter("progress")),.3/1.15) and is_equal_approx(float(mat_b.get_shader_parameter("progress")),.3/1.15),"同一生命周期内水面与冰层独立进度")
+	_check(slot_a.scale.is_equal_approx(Vector2.ONE*85.0*2.2/512.0) and slot_b.scale.is_equal_approx(Vector2.ONE*133.0*2.2/512.0),"两种地表与各自半径一致")
 	main._tick_skill_effects(1.2)
-	_check(not slot_a.visible and not slot_b.visible, "持续水系过期后隐藏全部水域")
-	main._spawn_skill_effect("water_field", Vector2(330, 420), 85.0, 1.15)
-	_check(ground._water_slots[0] == slot_a and slot_a.position == Vector2(330, 420), "水域池复用且无旧特效残留")
+	_check(not slot_a.visible and not slot_b.visible,"持续水系过期隐藏全部水域")
+	main._spawn_skill_effect("water_field",Vector2(330,420),85.0,1.15)
+	_check(ground._water_slots[0]==slot_a and slot_a.material==mat_a and slot_a.position==Vector2(330,420),"复用水域槽及材质")
 	main.skill_effects.clear()
-	main._spawn_skill_effect("ice_field", Vector2(330, 420), 85.0, 1.15)
-	_check(ground._water_slots[0] == slot_a and slot_a.region_enabled and slot_a.texture == water_vfx.ICE_EVOLVED_FLOW and slot_a.region_rect == water_vfx.basic_flow_region(0) and slot_a.material == main.manor.ground_mask_material, "基础槽切回冰魄时无基础图集残留")
+	main._spawn_skill_effect("ice_field",Vector2(330,420),85.0,1.15)
+	_check(ground._water_slots[0]==slot_a and slot_a.material==mat_a and mat_a.get_shader_parameter("frozen") and is_zero_approx(float(mat_a.get_shader_parameter("progress"))),"基础槽切回冰魄清零旧参数")
 	main.skill_effects.clear()
-	main._spawn_skill_effect("water_field", Vector2(330, 420), 85.0, 1.15)
+	main._spawn_skill_effect("water_field",Vector2(330,420),85.0,1.15)
 	main._tick_skill_effects(1.08)
-	_check(slot_a.region_enabled and slot_a.texture == water_vfx.BASIC_WATER_FLOW and slot_a.modulate.a < 0.3 and slot_a.material == main.manor.ground_mask_material, "复用基础槽渐隐只影响视觉")
-	_check(water_vfx.basic_flow_frame_index(0.0) == 0 and water_vfx.basic_flow_frame_index(1.0) == 31 and water_vfx.basic_flow_alpha(0.5) == 1.0 and water_vfx.basic_flow_alpha(1.0) == 0.0, "基础Flow单次顺播0至31帧，末段自然渐隐")
-	var water_atlas: Image = water_vfx.BASIC_WATER_FLOW.get_image()
-	for i in range(32):
-		var region: Rect2 = water_vfx.basic_flow_region(i)
-		var frame: Image = water_atlas.get_region(Rect2i(region))
-		var safe := Rect2(Vector2.ZERO, water_vfx.BASIC_WATER_FLOW.get_size()).encloses(region)
-		var opaque := 0
-		for y in range(0, 240, 4):
-			for x in range(0, 240, 4):
-				var px := frame.get_pixel(x,y)
-				var r := Vector2(x-119.5,y-119.5).length()*2.48/240.0
-				if px.a > 0.06:
-					opaque += 1
-					safe = safe and r <= 1.24 and px.r <= px.g + 0.10 and not (px.r > px.g + 0.07 and px.b > px.g + 0.10)
-		_check(safe and opaque > 10, "基础Flow帧%d有效、无明显品红残留及越界像素" % i)
+	_check(not mat_a.get_shader_parameter("frozen") and float(mat_a.get_shader_parameter("progress"))>0.9,"复用基础槽进入Shader淡出阶段")
 	main.skill_effects = effects_before
 	main._queue_element_vfx_redraw()
 	var terrain = main.EARTH_THUNDER_VFX_SCRIPT
@@ -3379,7 +3359,7 @@ func _test_combat_visuals(main: Variant) -> void:
 	if not main.projectiles.is_empty():
 		main.projectiles[0].speed = 10000.0
 		main._tick_projectiles(0.1)
-	_check(temp_enemy.freeze_timer > 0.0 and _has_skill_effect(main, "ice_field") and _has_skill_effect(main, "cold_relic"), "冰魄阵实际冻结普通敌人并显示Flow冰晶水域与寒魄法器反馈")
+	_check(temp_enemy.freeze_timer > 0.0 and _has_skill_effect(main, "ice_field") and _has_skill_effect(main, "cold_relic"), "冰魄阵实际冻结普通敌人并显示薄冰水域与寒魄法器反馈")
 
 	for old_projectile in main.projectiles:
 		old_projectile.queue_free()

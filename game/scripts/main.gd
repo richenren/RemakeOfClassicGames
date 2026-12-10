@@ -2330,7 +2330,7 @@ func _resolve_projectile_hit(projectile) -> void:
 					_spawn_skill_effect("cold_relic", target.position, splash_radius * 0.68, 0.34)
 			if _cultivation_level("water") > 0:
 				_spawn_cultivation_feedback("water", target.position, 24.0)
-			# Flow burst (basic) or ice formation (evolved): visual only, no extra damage ticks.
+			# Shallow puddle (basic) or thin frost (evolved): visual only, no extra damage ticks.
 			_spawn_skill_effect("ice_field" if frozen else "water_field", target.position, splash_radius, WATER_FIELD_VISUAL_DURATION)
 		"copper_coin_sword":
 			var hit_damage := damage
