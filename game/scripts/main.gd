@@ -91,7 +91,10 @@ const CHAIN_HOP_RANGE := 150.0
 const MAX_CHAIN_DISTANCE_FROM_PLAYER := 520.0
 const SECONDARY_CHASE_RANGE := 180.0
 const WATER_FIELD_VISUAL_DURATION := 1.6
-const ICE_FIELD_VISUAL_DURATION := 1.15
+const ICE_FIELD_VISUAL_DURATION := 2.25
+const ICE_FIELD_SLOW_DURATION := 2.25
+const ICE_FIELD_SLOW_MULTIPLIER := 0.40
+const ICE_FIELD_FREEZE_DURATION := 0.55
 const WATER_BASE_SLOW_DURATION := 1.6
 const WATER_BASE_SLOW_MULTIPLIER := 0.50
 const WATER_FIELD_SCAN_INTERVAL := 0.10
@@ -159,7 +162,7 @@ const SKILL_BRANCHES := {
 const ELEMENT_DEFS := {
 	"metal": {"name": "金", "skill_id": "copper_coin_sword", "cultivation_name": "剑意凝锋", "cultivation_desc": "铜钱剑伤害提高 8%，强化贯穿与剑气", "icon": "cultivation_metal", "artifact_id": "sword_manual", "evolution_id": "golden_sword_array", "evolution_name": "金锋剑阵", "evolution_desc": "铜钱剑命中后追加两段金色剑气，斩击附近敌人", "effect": "slash"},
 	"wood": {"name": "木", "skill_id": "peachwood_sword", "cultivation_name": "青木回生", "cultivation_desc": "击杀敌人时恢复少量生命，每级提高恢复量", "icon": "cultivation_wood", "artifact_id": "body_jade", "evolution_id": "greenwood_guardian", "evolution_name": "万藤锁魂", "evolution_desc": "多个根点萌生粗壮青藤，同时缠绕多名敌人", "effect": "wood"},
-	"water": {"name": "水", "skill_id": "water_array", "cultivation_name": "清泉回元", "cultivation_desc": "每秒恢复少量生命；专精时可继续强化续航", "icon": "cultivation_water", "artifact_id": "cold_relic", "evolution_id": "ice_array", "evolution_name": "冰魄阵", "evolution_desc": "水阵进化为冰魄阵，强化范围减速与短暂冻结", "effect": "water"},
+	"water": {"name": "水", "skill_id": "water_array", "cultivation_name": "清泉回元", "cultivation_desc": "每秒恢复少量生命；专精时可继续强化续航", "icon": "cultivation_water", "artifact_id": "cold_relic", "evolution_id": "ice_array", "evolution_name": "冰魄阵", "evolution_desc": "冰域持续2.25秒，普通敌人减速60%并短暂冻结，入域生效", "effect": "water"},
 	"fire": {"name": "火", "skill_id": "fire_talisman", "cultivation_name": "余烬续燃", "cultivation_desc": "延长火焰区域并提高灼烧伤害", "icon": "cultivation_fire", "artifact_id": "talisman_scroll", "evolution_id": "heavenfire_array", "evolution_name": "焚天符阵", "evolution_desc": "火符命中后留下持续燃烧的火场，强化范围压制", "effect": "fire"},
 	"earth": {"name": "土", "skill_id": "earth_formation", "cultivation_name": "地脉回响", "cultivation_desc": "扩大地刺覆盖范围并强化击退", "icon": "cultivation_earth", "artifact_id": "formation_manual", "evolution_id": "earth_seal", "evolution_name": "镇岳神印", "evolution_desc": "地刺进化为多格岩刺与地裂震波，强化压制与击退", "effect": "earth"},
 	"thunder": {"name": "雷", "skill_id": "thunder_talisman", "cultivation_name": "引雷蓄势", "cultivation_desc": "雷符连锁伤害提高，水系湿润目标更易传导", "icon": "cultivation_thunder", "artifact_id": "thunder_seal", "evolution_id": "five_thunder", "evolution_name": "五雷敕令", "evolution_desc": "雷击爆发与连锁清场强化，传导目标数仍有上限", "effect": "lightning"}
@@ -2042,7 +2045,7 @@ func _cast_auto_skill(skill_id: String, target) -> void:
 				slow_duration *= 1.0 + float(cold_relic_level) * 0.12
 			if evolved == "ice_array":
 				water_radius += 12.0
-				slow_duration = 2.25
+				slow_duration = ICE_FIELD_SLOW_DURATION
 			var water_orb = _spawn_skill_projectile(target, skill_id, damage)
 			water_orb.splash_radius = water_radius
 			water_orb.slow_duration = slow_duration
@@ -2325,28 +2328,27 @@ func _resolve_projectile_hit(projectile) -> void:
 				_spawn_cultivation_feedback("fire", target.position, 24.0)
 		"water_array":
 			var splash_radius := float(projectile.splash_radius) if float(projectile.splash_radius) > 0.0 else 85.0
-			var slow_duration := float(projectile.slow_duration) if float(projectile.slow_duration) > 0.0 else WATER_BASE_SLOW_DURATION
 			var frozen := bool(projectile.applies_freeze)
+			var slow_duration := float(projectile.slow_duration) if float(projectile.slow_duration) > 0.0 else (ICE_FIELD_SLOW_DURATION if frozen else WATER_BASE_SLOW_DURATION)
 			var water_contacts: Dictionary = {}
-			_apply_area_damage(target.position, splash_radius, damage, "water_splash", slow_duration, bool(projectile.applies_wet), 0.0, false, 0.68 if frozen else WATER_BASE_SLOW_MULTIPLIER, null if frozen else water_contacts)
+			_apply_area_damage(target.position, splash_radius, damage, "water_splash", slow_duration, bool(projectile.applies_wet), 0.0, false, ICE_FIELD_SLOW_MULTIPLIER if frozen else WATER_BASE_SLOW_MULTIPLIER, water_contacts)
 			if frozen:
 				for splash_target in enemies:
 					if not is_instance_valid(splash_target) or splash_target.hp <= 0.0:
 						continue
 					if splash_target.position.distance_to(target.position) <= splash_radius:
-						splash_target.apply_freeze(0.55)
+						splash_target.apply_freeze(ICE_FIELD_FREEZE_DURATION)
 				if _artifact_level("cold_relic") > 0:
 					_spawn_skill_effect("cold_relic", target.position, splash_radius * 0.68, 0.34)
 			if _cultivation_level("water") > 0:
 				_spawn_cultivation_feedback("water", target.position, 24.0)
-			# Basic puddle shares its gameplay lifetime with the visual; initial contacts
-			# already received slow, and subsequent entrants receive slow only once per cast.
+			# Both fields share their gameplay lifetime with the visual. Initial contacts
+			# already received their status; later entrants receive it once per cast.
 			_spawn_skill_effect("ice_field" if frozen else "water_field", target.position, splash_radius, ICE_FIELD_VISUAL_DURATION if frozen else WATER_FIELD_VISUAL_DURATION)
-			if not frozen:
-				var field: Dictionary = skill_effects.back()
-				field["water_slow_duration"] = slow_duration
-				field["water_contacts"] = water_contacts
-				field["water_scan_timer"] = WATER_FIELD_SCAN_INTERVAL
+			var field: Dictionary = skill_effects.back()
+			field["water_slow_duration"] = slow_duration
+			field["water_contacts"] = water_contacts
+			field["water_scan_timer"] = WATER_FIELD_SCAN_INTERVAL
 		"copper_coin_sword":
 			var hit_damage := damage
 			if branch == "pierce" and int(projectile.pierce_hit_count) > 1:
@@ -2505,7 +2507,7 @@ func _spawn_fire_zone(center: Vector2, skill_level: int, evolved_burst: bool = f
 		_spawn_skill_effect("fire", center, 34.0, 0.36)
 
 
-# Slow-only entry checks share the visual dictionary, so expiry, eviction,
+# Status-only entry checks share the visual dictionary, so expiry, eviction,
 # evolution retirement and scene teardown remove the gameplay area as well.
 func _tick_water_field_contacts(effect: Dictionary, delta: float) -> void:
 	if state != "playing" or not effect.has("water_contacts"):
@@ -2523,6 +2525,7 @@ func _tick_water_field_contacts(effect: Dictionary, delta: float) -> void:
 				contacts.erase(id)
 	var center: Vector2 = effect["position"]
 	var radius_squared := pow(float(effect["radius"]), 2.0)
+	var frozen := str(effect["kind"]) == "ice_field"
 	for enemy in enemies:
 		if not is_instance_valid(enemy) or enemy.hp <= 0.0:
 			continue
@@ -2532,7 +2535,9 @@ func _tick_water_field_contacts(effect: Dictionary, delta: float) -> void:
 		if contacts.size() >= MAX_WATER_FIELD_CONTACTS:
 			break
 		contacts[id] = true
-		enemy.apply_slow(float(effect["water_slow_duration"]), WATER_BASE_SLOW_MULTIPLIER)
+		enemy.apply_slow(float(effect["water_slow_duration"]), ICE_FIELD_SLOW_MULTIPLIER if frozen else WATER_BASE_SLOW_MULTIPLIER)
+		if frozen:
+			enemy.apply_freeze(ICE_FIELD_FREEZE_DURATION)
 
 
 func _tick_skill_effects(delta: float) -> void:
@@ -2543,7 +2548,7 @@ func _tick_skill_effects(delta: float) -> void:
 		if float(effect["time"]) <= 0.0:
 			skill_effects.remove_at(i)
 		else:
-			if str(effect.get("kind", "")) == "water_field":
+			if str(effect.get("kind", "")) in ["water_field", "ice_field"]:
 				_tick_water_field_contacts(effect, delta)
 			skill_effects[i] = effect
 	if had_effects or not skill_effects.is_empty():

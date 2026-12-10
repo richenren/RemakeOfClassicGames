@@ -154,8 +154,68 @@ func _test_water_control(center: Vector2) -> bool:
 	if not _verify(is_equal_approx(main.projectiles[0].slow_duration,2.25) and main.projectiles[0].applies_freeze, "evolved duration and freeze unchanged"): return false
 	main.projectiles[0].speed=10000.0
 	main._tick_projectiles(0.1)
-	if not _verify(is_equal_approx(e.slow_multiplier,0.68) and is_equal_approx(e.slow_timer,2.25) and is_equal_approx(e.freeze_timer,0.55), "actual ice impact unchanged"): return false
-	if not _verify(main.skill_effects.back()["kind"]=="ice_field" and not main.skill_effects.back().has("water_contacts") and is_equal_approx(float(main.skill_effects.back()["duration"]),1.15), "ice-only surface and timeline unchanged"): return false
+	if not _verify(is_equal_approx(e.slow_multiplier,0.40) and is_equal_approx(e.slow_timer,2.25) and is_equal_approx(e.freeze_timer,0.55), "actual ice impact 60% slow and freeze"): return false
+	if not _verify(main.skill_effects.back()["kind"]=="ice_field" and main.skill_effects.back().has("water_contacts") and is_equal_approx(float(main.skill_effects.back()["duration"]),2.25), "ice-only surface with active contact lifetime"): return false
+	# The original target is already recorded; late entrants still get control beyond the former 1.15s lifetime.
+	var ice: Dictionary=main.skill_effects.back()
+	var ice_center: Vector2=ice["position"]
+	var ice_radius: float=ice["radius"]
+	e.freeze_timer=0.1
+	e.slow_timer=0.3
+	main._tick_skill_effects(1.7)
+	if not _verify(is_equal_approx(e.freeze_timer,0.1) and is_equal_approx(e.slow_timer,0.3), "initial ice contact never refreshes"): return false
+	var newcomers: Array=[]
+	for kind in ["walker","armored","boss"]:
+		var entrant=ENEMY.new()
+		entrant.setup(kind)
+		if kind=="armored":
+			entrant.make_elite("tough")
+		entrant.position=ice_center+Vector2(ice_radius+1,0)
+		main.add_child(entrant)
+		main.enemies.append(entrant)
+		newcomers.append(entrant)
+	# Check outside first, then cross boundary with actual chase motion.
+	main._tick_skill_effects(0.1)
+	if not _verify(newcomers[0].slow_timer==0 and newcomers[1].slow_timer==0 and newcomers[2].slow_timer==0, "outside late ice radius unaffected"): return false
+	var entrant=newcomers[0]
+	entrant.velocity=Vector2.LEFT*entrant.move_speed
+	entrant.tick(0.1,ice_center,Vector2.ZERO)
+	newcomers[1].position=ice_center
+	newcomers[2].position=ice_center
+	var paused_time: float=ice["time"]
+	main.state="paused"
+	main._process(0.2)
+	if not _verify(entrant.freeze_timer==0 and is_equal_approx(float(ice["time"]),paused_time), "paused ice cannot freeze or expire"): return false
+	main.state="playing"
+	main._tick_skill_effects(0.1)
+	if not _verify(entrant.position.distance_to(ice_center)<ice_radius and entrant.slow_multiplier==0.40 and is_equal_approx(entrant.slow_timer,2.25) and is_equal_approx(entrant.freeze_timer,0.55) and entrant.hp==entrant.max_hp and entrant.wet_timer==0, "late ice entrant receives freeze and slow only"): return false
+	if not _verify(is_equal_approx(newcomers[1].freeze_timer,0.275) and is_equal_approx(newcomers[1].slow_timer,1.35) and newcomers[1].slow_multiplier==0.75, "late tough elite resistance retained"): return false
+	if not _verify(newcomers[2].freeze_timer==0 and is_equal_approx(newcomers[2].slow_timer,2.25*0.35) and newcomers[2].slow_multiplier==0.72, "late boss slow without hard freeze"): return false
+	entrant.tick(0.2,ice_center,Vector2.ZERO)
+	if not _verify(entrant.velocity.length()<0.01 and entrant.freeze_timer>0, "late entrant actually stops during freeze"): return false
+	var remaining_freeze: float=entrant.freeze_timer
+	var remaining_slow: float=entrant.slow_timer
+	entrant.position=ice_center+Vector2(ice_radius+1,0)
+	main._tick_skill_effects(0.1)
+	entrant.position=ice_center+Vector2(ice_radius-1,0)
+	main._tick_skill_effects(0.1)
+	if not _verify(is_equal_approx(entrant.freeze_timer,remaining_freeze) and is_equal_approx(entrant.slow_timer,remaining_slow), "same ice field cannot refresh after reentry"): return false
+	entrant.tick(0.6,ice_center,Vector2.ZERO)
+	if not _verify(entrant.freeze_timer==0 and is_equal_approx(entrant.velocity.length(),entrant.move_speed*0.40), "thaw resumes chase at 40% speed"): return false
+	remaining_slow=entrant.slow_timer
+	main._tick_skill_effects(0.1)
+	if not _verify(entrant.freeze_timer==0 and is_equal_approx(entrant.slow_timer,remaining_slow), "thawed enemy in remaining field not frozen again"): return false
+	var expired_entrant=ENEMY.new()
+	expired_entrant.setup("walker")
+	expired_entrant.position=ice_center
+	main.add_child(expired_entrant)
+	main.enemies.append(expired_entrant)
+	newcomers.append(expired_entrant)
+	main._tick_skill_effects(0.2)
+	if not _verify(expired_entrant.freeze_timer==0 and expired_entrant.slow_timer==0 and main.skill_effects.is_empty(), "expired ice cannot freeze a new entrant"): return false
+	for ice_newcomer in newcomers:
+		main.enemies.erase(ice_newcomer)
+		ice_newcomer.queue_free()
 	main.enemies.erase(e)
 	e.queue_free()
 	main.skills["water_array"]={"level":1,"branch":"","evolved":""}
@@ -164,8 +224,9 @@ func _test_water_control(center: Vector2) -> bool:
 	print("WATER CONTROL: actual cast, ordinary movement x0.5, recovery, resistance, cold branch and ice verified")
 	return true
 
-func _test_water_zone_density(center: Vector2) -> bool:
-	# Two actual casts at distinct centers, full ordinary roster enters late.
+func _test_water_zone_density(center: Vector2, evolved: bool = false) -> bool:
+	# Two actual overlapping casts, full ordinary roster enters late.
+	main.skills["water_array"]={"level":5 if evolved else 1,"branch":"cold" if evolved else "","evolved":"ice_array" if evolved else ""}
 	var roster: Array = []
 	for i in range(main.MAX_ENEMIES-main.enemies.size()):
 		var e=ENEMY.new()
@@ -183,18 +244,21 @@ func _test_water_zone_density(center: Vector2) -> bool:
 		main.projectiles[0].speed=10000.0
 		main._tick_projectiles(0.1)
 	var fields: Array = main.skill_effects.filter(func(f): return f.has("water_contacts"))
-	if not _verify(fields.size()==2 and is_equal_approx(roster[0].slow_multiplier,0.5), "two real overlapping casts do not multiply slow"): return false
+	if not _verify(fields.size()==2 and is_equal_approx(roster[0].slow_multiplier,0.40 if evolved else 0.5), "two real overlapping casts do not multiply slow"): return false
 	for i in range(1,roster.size()):
 		roster[i].position=center+Vector2(i%17,i%11)
 	main._tick_skill_effects(0.1)
 	for i in range(1,roster.size()):
 		var e=roster[i]
-		if not _verify(is_equal_approx(e.slow_multiplier,0.5) and is_equal_approx(e.slow_timer,1.6) and e.hp==1000 and e.wet_timer==0, "dense late entrants slowed once, no damage or wet"): return false
+		if not _verify(is_equal_approx(e.slow_multiplier,0.40 if evolved else 0.5) and is_equal_approx(e.slow_timer,2.25 if evolved else 1.6) and is_equal_approx(e.freeze_timer,0.55 if evolved else 0.0) and e.hp==1000 and e.wet_timer==0, "dense late entrants controlled once, no damage or wet"): return false
 	for field in fields:
 		if not _verify(field["water_contacts"].size()>=roster.size() and field["water_contacts"].size()<=main.MAX_WATER_FIELD_CONTACTS, "contact IDs bounded under overlap"): return false
-	# An actual species evolution retires the underlying effect dict; no orphan control.
+	# Evolution retirement removes basic fields only; expiry removes evolved fields.
 	main._retire_base_skill("water_array")
-	if not _verify(main.skill_effects.filter(func(f): return f.has("water_contacts")).is_empty(), "evolution retires all base ground status"): return false
+	if evolved:
+		if not _verify(main.skill_effects.filter(func(f): return f.has("water_contacts")).size()==2, "base retirement preserves evolved ice fields"): return false
+		main._tick_skill_effects(2.3)
+	if not _verify(main.skill_effects.filter(func(f): return f.has("water_contacts")).is_empty(), "ground control cleaned after retirement or expiry"): return false
 	var last=roster.back()
 	last.slow_timer=0
 	last.slow_multiplier=1.0
@@ -221,8 +285,11 @@ func _run() -> void:
 	main.elapsed_seconds = 70
 	var ground = main.fire_water_ground_vfx_layer
 	if "--test" in args:
+		if not _verify(is_equal_approx(WATER.surface_progress(0.38,2.25,true),0.38/1.15) and is_equal_approx(WATER.surface_progress(1.8,2.25,true),0.78) and is_equal_approx(WATER.surface_progress(2.17,2.25,true),1.0-0.08/1.15), "ice original formation/fade and extended steady plateau"): return
 		if not _test_water_control(center): return
 		if not _test_water_zone_density(center): return
+		if not _test_water_zone_density(center, true): return
+		main.skills["water_array"]={"level":1,"branch":"","evolved":""}
 		# Exercise the actual bounded pool maximum, then repeatedly alternate
 		# basic/evolved on the same slots, including time/region/material changes.
 		for i in range(81):
@@ -243,15 +310,15 @@ func _run() -> void:
 					var slot: Sprite2D = ground._water_slots[i]
 					var basic := (i+cycle)%2==0
 					var duration: float=main.WATER_FIELD_VISUAL_DURATION if basic else main.ICE_FIELD_VISUAL_DURATION
-					var progress := tick*1.14/15.0/duration
+					var progress := WATER.surface_progress(tick*1.14/15.0,duration,not basic)
 					var mat: ShaderMaterial = slot.material
 					if not _verify(slot.visible and not slot.region_enabled and slot.texture == WATER.WATER_SURFACE, "mixed slot texture reset"): return
 					if not _verify(mat == materials[i] and mat.shader == WATER.WATER_SURFACE_SHADER and mat.get_shader_parameter("walkable_mask") == main.manor.walkable_mask and bool(mat.get_shader_parameter("frozen")) == not basic and is_equal_approx(float(mat.get_shader_parameter("progress")),progress), "both surface timelines and ground mask"): return
-			_age(1.45)
+			_age(1.8)
 			for i in range(8):
 				var slot: Sprite2D=ground._water_slots[i]
-				if not _verify(slot.visible==(i<4) and (i>=4 or not bool(slot.material.get_shader_parameter("frozen"))), "short ice lifetime expires before extended basic puddle"): return
-			main._tick_skill_effects(1.7)
+				if not _verify(slot.visible==(i<4) and (i>=4 or bool(slot.material.get_shader_parameter("frozen"))), "basic expires before extended ice"): return
+			main._tick_skill_effects(2.3)
 			if not _verify(main.skill_effects.is_empty() and ground.get_child_count() == count and ground._water_slots.size() == 80, "expiry and stable bounded nodes"): return
 			for slot in ground._water_slots:
 				if not _verify(not slot.visible, "expired slot or ice remains"): return
@@ -285,16 +352,19 @@ func _run() -> void:
 	if not _verify(a.get_region(water_crop).get_data()==b.get_region(water_crop).get_data(), "steady shallow surface is pixel-identical across time"): return
 	_reset()
 	# Real frozen actor status is independent of the shallow frost surface.
-	main._spawn_skill_effect("ice_field",center,110.0,1.15)
-	for age in [0.12,0.38,0.72,0.93,1.09]:
+	main._spawn_skill_effect("ice_field",center,110.0,main.ICE_FIELD_VISUAL_DURATION)
+	for age in [0.12,0.38,1.05,1.85,2.17]:
 		for e in main.enemies:
 			e.freeze_timer = maxf(0.0, 0.55-age)
 			e.queue_redraw()
 		_age(age)
 		await _shot("ice-%03d"%roundi(age*100))
+	a=Image.load_from_file(out.path_join("ice-105.png"))
+	b=Image.load_from_file(out.path_join("ice-185.png"))
+	if not _verify(a.get_region(water_crop).get_data()==b.get_region(water_crop).get_data(), "extended thin ice stable plateau is pixel-identical"): return
 	_reset()
 	main._spawn_skill_effect("water_field",center+Vector2(-70,0),85.0,main.WATER_FIELD_VISUAL_DURATION)
-	main._spawn_skill_effect("ice_field",center+Vector2(68,0),85.0,1.15)
+	main._spawn_skill_effect("ice_field",center+Vector2(68,0),85.0,main.ICE_FIELD_VISUAL_DURATION)
 	_age(0.75)
 	await _shot("mixed-water-ice")
 	_reset()
@@ -308,7 +378,7 @@ func _run() -> void:
 	_age(0.86)
 	await _shot("water-wall")
 	_reset()
-	main._spawn_skill_effect("ice_field",boundary,110.0,1.15)
+	main._spawn_skill_effect("ice_field",boundary,110.0,main.ICE_FIELD_VISUAL_DURATION)
 	_age(0.72)
 	await _shot("ice-wall")
 	_reset()

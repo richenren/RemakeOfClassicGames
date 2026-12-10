@@ -15,6 +15,8 @@ const FRAME_COUNT := 8
 const STATUS_FPS := 12.0
 # Ground-only art; taper around the true hit radius.
 const WATER_FIELD_DIAMETER := 2.2
+const ICE_ORIGINAL_VISUAL_DURATION := 1.15
+const ICE_FADE_START := 0.78
 
 var main_ref
 var ground_layer := false
@@ -35,6 +37,17 @@ static func status_frame(age: float) -> int:
 static func water_field_rect(center: Vector2, radius: float) -> Rect2:
 	var size := Vector2.ONE * radius * WATER_FIELD_DIAMETER
 	return Rect2(center - size * 0.5, size)
+
+# Extend only the stable thin-ice stage, retaining the approved formation
+# and fade timing in absolute seconds. Basic puddles keep their own timeline.
+static func surface_progress(age: float, duration: float, evolved: bool) -> float:
+	if not evolved or duration <= ICE_ORIGINAL_VISUAL_DURATION:
+		return clampf(age / duration, 0.0, 1.0)
+	var fade_duration := ICE_ORIGINAL_VISUAL_DURATION * (1.0 - ICE_FADE_START)
+	if age >= duration - fade_duration:
+		return clampf(1.0 - (duration - age) / ICE_ORIGINAL_VISUAL_DURATION, ICE_FADE_START, 1.0)
+	return minf(age / ICE_ORIGINAL_VISUAL_DURATION, ICE_FADE_START)
+
 
 func _new_water_slot() -> Sprite2D:
 	var sprite := Sprite2D.new()
@@ -71,7 +84,7 @@ func sync_water_fields() -> void:
 		sprite.scale = water_field_rect(center, radius).size / WATER_SURFACE.get_size()
 		var material: ShaderMaterial = sprite.material
 		material.set_shader_parameter("frozen", evolved)
-		material.set_shader_parameter("progress", progress)
+		material.set_shader_parameter("progress", surface_progress(age, duration, evolved))
 		sprite.show()
 	for i in range(used, _water_slots.size()):
 		_water_slots[i].hide()
