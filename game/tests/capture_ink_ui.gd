@@ -20,6 +20,10 @@ func _capture() -> void:
 		push_error("Cannot create screenshot directory: "+absolute)
 		quit(1)
 		return
+	if "--water-ultimate-only" in args:
+		await _capture_forward_frost()
+		quit(0)
+		return
 	if "--production-only" in args:
 		await _capture_production_fusions()
 		quit(0)
@@ -646,9 +650,26 @@ func _capture_forward_frost() -> void:
 			if frame.save_png(folder.path_join("phase-%02d.png"%i))!=OK:
 				quit(1)
 				return
+	# East station footprint: both quads must use the true manor mask.
+	for e in main.enemies:
+		e.queue_free()
+	main.enemies.clear()
+	main.player.position=Vector2(1750,720)
+	main.player.facing=Vector2.RIGHT
+	main.player.z_index=main.manor.depth(750)
+	main.gameplay_camera.position=Vector2(1880,740)
+	main.gameplay_camera.force_update_scroll()
+	main.ultimate.energy=main.ultimate.RECHARGE
+	if not main.ultimate.cast():
+		push_error("Failed C2 wall cast")
+		quit(1)
+		return
+	main.ultimate.tick(1.2)
+	await _shot("ice-ultimate/wall")
+	main.ultimate.cancel()
 	main.queue_free()
 	await process_frame
-	print("Saved 33 actual forward frost viewport frames and 5 phase captures")
+	print("Saved 33 actual forward frost viewport frames and 6 phase/wall captures")
 
 
 func _shot(name: String) -> void:

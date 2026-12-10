@@ -79,6 +79,14 @@ jobs:
           if grep -E "SCRIPT ERROR|ERROR:|FAIL:" /tmp/godot-water-flow-stress.log; then exit 1; fi
           grep "WATER FLOW STRESS finished" /tmp/godot-water-flow-stress.log
 
+      - name: Bounded water ultimate lifecycle stress
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 90s godot --headless --path game --script res://tests/test_water_ultimate.gd 2>&1 | tee /tmp/godot-water-ultimate-stress.log
+          if grep -E "SCRIPT ERROR|ERROR:|FAIL:" /tmp/godot-water-ultimate-stress.log; then exit 1; fi
+          grep "WATER ULTIMATE STRESS finished" /tmp/godot-water-ultimate-stress.log
+
       - name: Boot the main scene
         shell: bash
         run: |
@@ -113,7 +121,7 @@ jobs:
           test "$(find "$RUNNER_TEMP/ink-ui/fire-actors" -name '*.png' | wc -l)" -eq 3
           test "$(find "$RUNNER_TEMP/ink-ui/ultimates" -name '*.png' | wc -l)" -eq 20
           test "$(find "$RUNNER_TEMP/ink-ui/ice-ultimate" -name '*.jpg' | wc -l)" -eq 33
-          test "$(find "$RUNNER_TEMP/ink-ui/ice-ultimate" -name '*.png' | wc -l)" -eq 5
+          test "$(find "$RUNNER_TEMP/ink-ui/ice-ultimate" -name '*.png' | wc -l)" -eq 6
           test "$(find "$RUNNER_TEMP/ink-ui/altar-elites" -name '*.png' | wc -l)" -eq 6
           test "$(find "$RUNNER_TEMP/ink-ui/feedback-refine" -name '*.png' | wc -l)" -eq 4
           test "$(find "$RUNNER_TEMP/ink-ui/artifact-eligibility" -name '*.png' | wc -l)" -eq 1

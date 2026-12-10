@@ -6,10 +6,10 @@ const RECHARGE := 60.0
 const KILL_ENERGY := 0.4
 const BOSS_DAMAGE_CAP := 0.10
 const MAX_TARGETS := 16
-# Preserve old forward-most reach (75 + 260), but no rearward footprint.
+# C2: fixed-origin forward rectangle, approximately old sector area.
 # One shared authoritative front drives both contacts and the shader.
-const WATER_REACH := 335.0
-const WATER_HALF_ANGLE := deg_to_rad(46.0)
+const WATER_REACH := 340.0
+const WATER_HALF_WIDTH := 120.0
 const WATER_GATHER_END := 0.18
 const WATER_FULL_TIME := 1.2
 const WATER_CONTACT_END := 1.25
@@ -75,6 +75,7 @@ func sync_unlock() -> void:
 		_ensure_vfx()
 	if is_instance_valid(vfx):
 		vfx.prepare_fire(id=="fire")
+		vfx.prepare_water(id=="water")
 
 func ready_to_cast() -> bool:
 	return not element.is_empty() and energy>=RECHARGE and not active and not main_ref.ultimate_coordinator.blocked(self) and main_ref.state=="playing" and main_ref.player.hp>0.0
@@ -203,10 +204,8 @@ func water_contains(at: Vector2, reach: float) -> bool:
 	if reach<=0.0:
 		return false
 	var relative:=at-origin
-	var d2:=relative.length_squared()
 	var along:=relative.dot(direction)
-	# A finite 92-degree sector, not a translated disc or infinite cone.
-	return along>0.0 and d2<=reach*reach and along*along>=d2*pow(cos(WATER_HALF_ANGLE),2.0)
+	return along>0.0 and along<=minf(reach,WATER_REACH) and absf(relative.cross(direction))<=WATER_HALF_WIDTH
 
 func _water_contact(t: float) -> void:
 	var reach:=water_front_reach(t)

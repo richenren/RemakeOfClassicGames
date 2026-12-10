@@ -3,16 +3,19 @@ extends Node2D
 ## root/rock sprites use their own appropriate layers. No gameplay in draw.
 const ART_PATH := "res://assets/sprites/ultimate/ultimate_vfx.webp"
 const CELL := 256
-const WATER_FROST: Texture2D = preload("res://assets/sprites/ultimate/water_forward_frost.webp")
+const WATER_FROST: Texture2D = preload("res://assets/sprites/ultimate/water_ultimate_residual.png")
 const WATER_SHADER = preload("res://shaders/ultimate_forward_frost.gdshader")
-const WATER_FIELD_SIZE := Vector2(350,500)
-const WATER_ANCHOR_UV := Vector2(0.017,0.522)
-# Fixed polar roots: differing radii, angles and heights, never a moving wave.
+const WATER_FIELD_SIZE := Vector2(360,260)
+const WATER_TILE := Vector2(320,232)
+const WATER_PITCH := Vector2(324,236)
+const WATER_ANCHOR := Vector2(8,130)
+const WATER_FLOW_FRAMES := 24
+# Local Cartesian roots (longitudinal, transverse, size); no dense crystal carpet.
 const FROST_CRYSTALS := [
-	Vector3(58,-11,29),Vector3(93,23,36),Vector3(119,-34,42),
-	Vector3(141,8,32),Vector3(173,35,46),Vector3(186,-17,39),
-	Vector3(222,-37,54),Vector3(235,14,43),Vector3(258,32,53),
-	Vector3(285,-6,44),Vector3(310,-28,54),Vector3(316,21,56)
+	Vector3(42,-70,31),Vector3(70,46,40),Vector3(105,-18,35),
+	Vector3(132,88,43),Vector3(165,-83,48),Vector3(194,20,38),
+	Vector3(231,-37,44),Vector3(254,77,47),Vector3(285,-88,43),
+	Vector3(309,14,50)
 ]
 const IDS := ["metal","wood","water","fire","earth","thunder"]
 # Five fixed pages: 190 contiguous frames, 38/page, 2px gutters.
@@ -37,6 +40,9 @@ var props: Array[Sprite2D]=[]
 var atlas: Texture2D
 var frost: Sprite2D
 var frost_material: ShaderMaterial
+var water_flow: Sprite2D
+var water_flow_material: ShaderMaterial
+var water_flow_frame := -1
 
 func _ready() -> void:
 	atlas=load(ART_PATH) as Texture2D
@@ -46,25 +52,16 @@ func _ready() -> void:
 	ground.material=controller.main_ref.manor.ground_mask_material
 	add_child(ground)
 	ground.draw.connect(_draw_ground)
-	# A single reusable quad, with a shader-owned radial reveal. The ice texture
-	# never translates or scales during the cast.
-	frost=Sprite2D.new()
+	# Two fixed, reused ground quads crossfade; shader uses world coordinates,
+	# so atlas UVs cannot move the cast footprint.
+	frost=_new_water_sprite()
 	frost.texture=WATER_FROST
-	frost.centered=false
-	frost.offset=-WATER_FROST.get_size()*WATER_ANCHOR_UV
-	frost.scale=WATER_FIELD_SIZE/WATER_FROST.get_size()
-	frost.z_as_relative=false
-	frost.z_index=14
-	frost_material=ShaderMaterial.new()
-	frost_material.shader=WATER_SHADER
-	frost_material.set_shader_parameter("walkable_mask",controller.main_ref.manor.walkable_mask)
-	frost_material.set_shader_parameter("field_size",WATER_FIELD_SIZE)
-	frost_material.set_shader_parameter("anchor_uv",WATER_ANCHOR_UV)
-	frost_material.set_shader_parameter("sector_cos",cos(controller.WATER_HALF_ANGLE))
-	frost_material.set_shader_parameter("max_reach",controller.WATER_REACH)
-	frost.material=frost_material
-	frost.hide()
-	add_child(frost)
+	frost_material=frost.material
+	frost_material.set_shader_parameter("frozen_layer",true)
+	water_flow=_new_water_sprite()
+	water_flow.region_enabled=true
+	water_flow.region_filter_clip_enabled=true
+	water_flow_material=water_flow.material
 	aerial=Node2D.new()
 	aerial.z_as_relative=false
 	aerial.z_index=507
@@ -85,6 +82,44 @@ func _ready() -> void:
 	fire_ground.z_index=14
 	fire_ground.material=controller.main_ref.manor.ground_mask_material
 	fire_body=_new_fire_sprite()
+
+func _new_water_sprite() -> Sprite2D:
+	var sprite:=Sprite2D.new()
+	sprite.centered=false
+	sprite.offset=-WATER_ANCHOR*WATER_TILE/WATER_FIELD_SIZE
+	sprite.scale=WATER_FIELD_SIZE/WATER_TILE
+	sprite.z_as_relative=false
+	sprite.z_index=14
+	var mat:=ShaderMaterial.new()
+	mat.shader=WATER_SHADER
+	mat.set_shader_parameter("walkable_mask",controller.main_ref.manor.walkable_mask)
+	mat.set_shader_parameter("half_width",controller.WATER_HALF_WIDTH)
+	mat.set_shader_parameter("max_reach",controller.WATER_REACH)
+	sprite.material=mat
+	sprite.hide()
+	add_child(sprite)
+	return sprite
+
+func prepare_water(enabled: bool) -> void:
+	if enabled and water_flow.texture==null:
+		water_flow.texture=load("res://assets/sprites/ultimate/water_ultimate_flow.png") as Texture2D
+	elif not enabled:
+		water_flow.hide()
+		water_flow.texture=null
+		water_flow_frame=-1
+
+static func water_frame_at(t: float) -> int:
+	return clampi(floori((t-0.18)/1.02*WATER_FLOW_FRAMES),0,WATER_FLOW_FRAMES-1)
+
+func _water_layer(sprite: Sprite2D, mat: ShaderMaterial, reach: float, t: float, alpha: float) -> void:
+	sprite.position=controller.origin
+	sprite.rotation=controller.direction.angle()
+	mat.set_shader_parameter("cast_origin",controller.origin)
+	mat.set_shader_parameter("cast_direction",controller.direction)
+	mat.set_shader_parameter("front",reach)
+	mat.set_shader_parameter("age",t)
+	mat.set_shader_parameter("layer_alpha",alpha)
+	sprite.visible=alpha>0.001 and reach>0.0
 
 func _new_fire_sprite() -> Sprite2D:
 	var sprite:=Sprite2D.new()
@@ -162,6 +197,7 @@ func sync() -> void:
 	for prop in props:
 		prop.hide()
 	frost.hide()
+	water_flow.hide()
 	if not controller.active or controller.element!="fire":
 		fire_ground.hide()
 		fire_body.hide()
@@ -173,19 +209,23 @@ func sync() -> void:
 				_sync_fire(t)
 			"water":
 				var reach: float=controller.water_front_reach(t)
+				var handoff:=smoothstep(0.73,1.55,t)
+				var melt:=1.0-smoothstep(2.13,3.10,t)
 				if reach>0.0:
-					frost.position=controller.origin
-					frost.rotation=controller.direction.angle()
-					frost_material.set_shader_parameter("front",reach)
-					frost_material.set_shader_parameter("age",t)
-					frost.show()
+					_water_layer(frost,frost_material,reach,t,smoothstep(0.22,0.72,t)*(0.38+0.62*handoff)*melt)
+					if water_flow.texture!=null and handoff<1.0:
+						var frame:=water_frame_at(t)
+						if frame!=water_flow_frame:
+							water_flow_frame=frame
+							water_flow.region_rect=Rect2(Vector2(frame%6,frame/6)*WATER_PITCH+Vector2(2,2),WATER_TILE)
+						_water_layer(water_flow,water_flow_material,reach,t,(1.0-handoff)*smoothstep(0.18,0.32,t))
 				for i in range(FROST_CRYSTALS.size()):
 					var seed: Vector3=FROST_CRYSTALS[i]
-					var at: Vector2=controller.origin+controller.direction.rotated(deg_to_rad(seed.y))*seed.x
-					var onset: float=controller.WATER_GATHER_END+(controller.WATER_FULL_TIME-controller.WATER_GATHER_END)*seed.x/controller.WATER_REACH
-					var grow:=smoothstep(onset,onset+0.14,t)
-					var fade:=1-smoothstep(2.12,3.10,t)
-					_prop(i,"water",at,seed.z*maxf(0.1,grow),grow*fade*0.88,true)
+					var at: Vector2=controller.origin+controller.direction*seed.x+controller.direction.orthogonal()*seed.y
+					var onset: float=controller.WATER_GATHER_END+(controller.WATER_FULL_TIME-controller.WATER_GATHER_END)*seed.x/controller.WATER_REACH+0.13
+					var grow:=smoothstep(onset,onset+0.22,t)
+					var breakage:=smoothstep(2.10,2.56,t)
+					_prop(i,"water",at,seed.z*maxf(0.1,grow)*(1.0-0.45*breakage),grow*melt*0.84,true)
 			"wood":
 				for i in range(controller.anchors.size()):
 					var item: Dictionary=controller.anchors[i]
@@ -237,8 +277,18 @@ func _draw_ground() -> void:
 				ground.draw_set_transform(Vector2.ZERO)
 			if t>=2.1:
 				var shatter:=smoothstep(2.1,2.65,t)
+				var burst_alpha:=sin(clampf((t-2.1)/0.55,0.0,1.0)*PI)*0.65
+				for i in range(FROST_CRYSTALS.size()):
+					var seed: Vector3=FROST_CRYSTALS[i]
+					var root_at:=origin+dir*seed.x+dir.orthogonal()*seed.y
+					if not controller.main_ref.manor.is_free(root_at,0):
+						continue
+					for j in range(2):
+						var heading:=Vector2.from_angle(float(i)*1.7+float(j)*PI)
+						var at:=root_at+heading*(6.0+shatter*17.0)
+						_art(ground,"water",at,Vector2.ONE*(seed.z*0.42),burst_alpha,heading.angle(),true)
 				for at in controller.water_shatters:
-					_art(ground,"water",at,Vector2.ONE*(64+55*shatter),(1-smoothstep(2.12,3.04,t))*0.8,0,true)
+					_art(ground,"water",at,Vector2.ONE*(38+22*shatter),(1-smoothstep(2.12,2.78,t))*0.66,0,true)
 		"earth":
 			for i in range(3):
 				var p: float=(t-[0.45,1.1,1.75][i])/0.95
@@ -292,7 +342,7 @@ func _draw_aerial() -> void:
 			if t>=2.1 and t<2.52:
 				var p:=clampf((t-2.1)/0.42,0,1)
 				for at in controller.water_shatters:
-					_art(aerial,"water",at-Vector2(0,10+20*p),Vector2.ONE*(46+28*p),sin(p*PI)*0.38,0,true)
+					_art(aerial,"water",at-Vector2(0,10+20*p),Vector2.ONE*(32+15*p),sin(p*PI)*0.34,0,true)
 		"thunder":
 			for strike in controller.strikes:
 				var p: float=(t-float(strike["time"]))/0.37

@@ -1156,7 +1156,7 @@ func _test_water_forward_ultimate() -> void:
 	_check(u.cast() and u.origin==origin and u.direction==Vector2.RIGHT,"冰封施法原点及方向锁定")
 	var victims: Array=[]
 	# Spawn after cast, avoiding target selection changing the test heading.
-	for relative in [Vector2(50,0),Vector2(180,65),Vector2(290,0),Vector2(-50,0),Vector2(70,150),Vector2(350,0),Vector2(70,30)]:
+	for relative in [Vector2(50,0),Vector2(180,65),Vector2(290,0),Vector2(-50,0),Vector2(70,150),Vector2(350,0),Vector2(70,30),Vector2(60,112)]:
 		var enemy: Variant=ENEMY_SCRIPT.new()
 		enemy.setup("walker")
 		enemy.manor=main.manor
@@ -1169,15 +1169,23 @@ func _test_water_forward_ultimate() -> void:
 	var frost: Sprite2D=u.vfx.frost
 	var material: ShaderMaterial=u.vfx.frost_material
 	var art: Image=u.vfx.WATER_FROST.get_image()
-	_check(art.get_size()==Vector2i(768,512) and art.get_pixel(0,0).a<0.01 and art.get_used_rect().has_area(),"独立冰封透明原画尺寸与Alpha正确")
+	var flow: Sprite2D=u.vfx.water_flow
+	var flow_art: Image=flow.texture.get_image()
+	_check(art.get_size()==Vector2i(320,232) and art.get_pixel(0,0).a<0.01 and art.get_used_rect().has_area(),"C2冰封残霜透明原画尺寸与Alpha正确")
+	_check(flow_art.get_size()==Vector2i(1944,944) and flow.region_enabled and flow.region_filter_clip_enabled,"寒潮24帧图集区域正确")
+	for i in range(24):
+		var cell:=Rect2i((i%6)*324+2,(i/6)*236+2,320,232)
+		_check(flow_art.get_region(cell).get_used_rect().has_area(),"寒潮帧有效 "+str(i))
+	_check(u.vfx.water_frame_at(0.18)==0 and u.vfx.water_frame_at(1.2)==23 and u.vfx.water_frame_at(3.1)==23,"寒潮图集顺播不循环")
 	_check(frost.z_index<main.manor.depth(0) and material.get_shader_parameter("walkable_mask")==main.manor.walkable_mask,"冰封地表低于演员且使用真实建筑遮罩")
 	u.tick(0.12)
-	_check(not frost.visible and u.affected.is_empty(),"聚气阶段无地表范围、无提前冻结")
+	_check(not frost.visible and not flow.visible and u.affected.is_empty(),"聚气阶段无地表范围、无提前冻结")
 	u.tick(0.28)
 	var fixed_scale:=frost.scale
 	var fixed_position:=frost.position
+	_check(flow.visible and flow.position==origin and flow.rotation==0.0 and flow.material.get_shader_parameter("walkable_mask")==main.manor.walkable_mask,"寒潮与残霜共享固定锚点及地表遮罩")
 	_check(frost.visible and frost.position==origin and absf(float(material.get_shader_parameter("front"))-u.water_front_reach(0.4))<0.01,"地表与真实前缘共用连续扩散参数")
-	_check(victims[0].freeze_timer>0 and victims[1].hp==600 and victims[2].hp==600,"近处先冻结，远处尚未受到伤害")
+	_check(victims[0].freeze_timer>0 and victims[7].freeze_timer>0 and victims[1].hp==600 and victims[2].hp==600,"近处先冻结，远处尚未受到伤害")
 	var first_hp: float=victims[0].hp
 	main.player.position+=Vector2(-85,90)
 	main.player.facing=Vector2.LEFT
@@ -1185,7 +1193,7 @@ func _test_water_forward_ultimate() -> void:
 	_check(victims[1].freeze_timer>0 and victims[2].hp==600 and victims[0].hp==first_hp,"冰封前缘向前及两侧增长，每目标仅初次命中")
 	_check(frost.position==fixed_position and frost.scale==fixed_scale and frost.rotation==0.0,"移动主角不拖动、不放大、不旋转已冻结区域")
 	u.tick(0.42)
-	_check(victims[2].freeze_timer>0 and u.affected.size()==4 and is_equal_approx(float(material.get_shader_parameter("front")),u.WATER_REACH),"冰封最终覆盖前向合法扇区")
+	_check(victims[2].freeze_timer>0 and u.affected.size()==5 and is_equal_approx(float(material.get_shader_parameter("front")),u.WATER_REACH),"冰封最终覆盖前向合法矩形")
 	_check(victims[3].hp==600 and victims[4].hp==600 and victims[5].hp==600,"后方、侧方、超过最大半径的敌人保持原血量")
 	var crystal: Sprite2D=u.vfx.props[0]
 	_check(crystal.visible and crystal.z_index>=main.manor.depth(0) and crystal.region_rect==u.vfx.region("water",true),"冰晶在独立根点生长并参与真实深度排序")
@@ -1195,14 +1203,17 @@ func _test_water_forward_ultimate() -> void:
 	_check(is_equal_approx(u.age,1.25) and crystal.position==crystal_at and is_equal_approx(float(material.get_shader_parameter("age")),1.25),"暂停锁定冰封时间和晶簇位置")
 	main.state="playing"
 	u.tick(0.9)
-	_check(victims[0].hp<first_hp and victims[3].hp==600 and u.water_shatters.size()==4,"碎冰终结只结算已冻结的前方敌人，原伤害不重复")
+	_check(not flow.visible and frost.visible and u.vfx.FROST_CRYSTALS.size()==10,"交接结束只保留残霜和有界冰晶")
+	_check(victims[0].hp<first_hp and victims[3].hp==600 and u.water_shatters.size()==5,"碎冰终结只结算已冻结的前方敌人，原伤害不重复")
 	u.tick(2.0)
-	_check(not u.active and not frost.visible and not crystal.visible and u.water_shatters.is_empty(),"冰封结束复用节点隐藏且清理命中缓存")
-	# Diagonal orientation uses the same sector; boundary is finite and excludes rear.
+	_check(not u.active and not frost.visible and not flow.visible and not crystal.visible and u.water_shatters.is_empty(),"冰封结束复用节点隐藏且清理命中缓存")
+	# Diagonal orientation uses the same rectangle; boundary is finite and excludes rear.
 	u.origin=origin
 	u.direction=Vector2(1,-1).normalized()
 	_check(u.water_contains(origin+u.direction*300,u.WATER_REACH) and not u.water_contains(origin-u.direction*60,u.WATER_REACH) and not u.water_contains(origin+u.direction.orthogonal()*100,u.WATER_REACH),"斜向几何前缘及排除后方一致")
-	_check(u.water_front_reach(0.2)<u.water_front_reach(0.4) and u.water_front_reach(0.4)<u.water_front_reach(0.8) and u.water_front_reach(1.2)==u.WATER_REACH,"前缘半径逐帧单调增长并在1.2秒封顶")
+	_check(u.water_contains(origin+u.direction*339+u.direction.orthogonal()*119,u.WATER_REACH) and not u.water_contains(origin+u.direction*341,u.WATER_REACH) and not u.water_contains(origin+u.direction*80+u.direction.orthogonal()*121,u.WATER_REACH),"斜向矩形四角及侧边界")
+	_check(not u.water_contains(origin+u.direction*100,90.0),"连续前缘不提前命中")
+	_check(u.water_front_reach(0.2)<u.water_front_reach(0.4) and u.water_front_reach(0.4)<u.water_front_reach(0.8) and u.water_front_reach(1.2)==u.WATER_REACH,"前缘长度逐帧单调增长并在1.2秒封顶")
 	main.queue_free()
 	await process_frame
 
