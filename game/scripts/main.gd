@@ -90,7 +90,10 @@ const AUTO_SKILL_PROJECTILE_MAX_RANGE := 540.0
 const CHAIN_HOP_RANGE := 150.0
 const MAX_CHAIN_DISTANCE_FROM_PLAYER := 520.0
 const SECONDARY_CHASE_RANGE := 180.0
-const WATER_FIELD_VISUAL_DURATION := 1.15
+const WATER_FIELD_VISUAL_DURATION := 1.6
+const ICE_FIELD_VISUAL_DURATION := 1.15
+const WATER_BASE_SLOW_DURATION := 1.6
+const WATER_BASE_SLOW_MULTIPLIER := 0.50
 const MAX_AUTO_SKILL_SLOTS := 4
 const MAX_ARTIFACT_SLOTS := 3
 # Three shared refreshes per stage, never per level-up popup.
@@ -103,7 +106,7 @@ const AUTO_SKILL_DEFS := {
 	"thunder_talisman": {"name": "雷符", "desc": "雷符爆发，可对附近尸群传导", "upgrade_desc": "雷符伤害提升，传导更强", "damage": 22.0, "cooldown": 2.15},
 	"copper_coin_sword": {"name": "铜钱剑", "desc": "御使铜钱剑追击敌人，强化贯穿或回旋", "upgrade_desc": "铜钱剑伤害与出手频率提升", "damage": 17.0, "cooldown": 1.8},
 	"peachwood_sword": {"name": "青藤缚邪", "desc": "召唤青藤追踪并缠绕邪祟，造成两段伤害", "upgrade_desc": "提升青藤伤害与缠绕时长", "damage": 16.0, "cooldown": 1.9},
-	"water_array": {"name": "寒潮阵", "desc": "寒潮席卷指定区域，造成伤害并持续减速", "upgrade_desc": "扩大寒潮阵范围，强化冰霜伤害与减速", "damage": 10.0, "cooldown": 3.0},
+	"water_array": {"name": "寒潮阵", "desc": "命中形成浅水滩，造成范围伤害并使普通敌人减速50%，基础1.6秒", "upgrade_desc": "扩大寒潮阵范围，强化冰霜伤害与减速", "damage": 10.0, "cooldown": 3.0},
 	"earth_formation": {"name": "地刺", "desc": "目标脚下地面裂开，岩刺突起造成范围伤害与击退", "upgrade_desc": "地刺覆盖范围与岩刺伤害提升", "damage": 21.0, "cooldown": 2.8}
 }
 
@@ -2026,7 +2029,7 @@ func _cast_auto_skill(skill_id: String, target) -> void:
 			_cast_wood_vines(target, damage, skill_level, branch, evolved == "greenwood_guardian")
 		"water_array":
 			var water_radius := 76.0 + float(skill_level) * 9.0
-			var slow_duration := 1.2 + float(skill_level - 1) * 0.12
+			var slow_duration := WATER_BASE_SLOW_DURATION + float(skill_level - 1) * 0.12
 			if branch == "tide":
 				water_radius += 34.0
 			if branch == "cold":
@@ -2235,7 +2238,7 @@ func _tick_pending_area_attacks(delta: float) -> void:
 		else:
 			pending_area_attacks[i] = attack
 
-func _apply_area_damage(center: Vector2, radius: float, damage: float, effect_kind: String, slow_duration: float = 0.0, apply_wet: bool = false, knockback: float = 0.0, spawn_base_impact: bool = true) -> void:
+func _apply_area_damage(center: Vector2, radius: float, damage: float, effect_kind: String, slow_duration: float = 0.0, apply_wet: bool = false, knockback: float = 0.0, spawn_base_impact: bool = true, slow_multiplier: float = 0.68) -> void:
 	var earth_contacts := PackedVector2Array()
 	for enemy in enemies:
 		if not is_instance_valid(enemy) or enemy.hp <= 0.0:
@@ -2247,7 +2250,7 @@ func _apply_area_damage(center: Vector2, radius: float, damage: float, effect_ki
 		if effect_kind == "earth" and enemy.hp < hp_before and earth_contacts.size() < EARTH_THUNDER_VFX_SCRIPT.MAX_EARTH_HIT_SPRITES:
 			earth_contacts.append(_metal_hit_center(enemy))
 		if slow_duration > 0.0:
-			enemy.apply_slow(slow_duration, 0.68)
+			enemy.apply_slow(slow_duration, slow_multiplier)
 		if apply_wet:
 			if enemy.burn_timer > 0.0:
 				enemy.burn_timer = 0.0
@@ -2317,9 +2320,9 @@ func _resolve_projectile_hit(projectile) -> void:
 				_spawn_cultivation_feedback("fire", target.position, 24.0)
 		"water_array":
 			var splash_radius := float(projectile.splash_radius) if float(projectile.splash_radius) > 0.0 else 85.0
-			var slow_duration := float(projectile.slow_duration) if float(projectile.slow_duration) > 0.0 else 1.2
+			var slow_duration := float(projectile.slow_duration) if float(projectile.slow_duration) > 0.0 else WATER_BASE_SLOW_DURATION
 			var frozen := bool(projectile.applies_freeze)
-			_apply_area_damage(target.position, splash_radius, damage, "water_splash", slow_duration, bool(projectile.applies_wet), 0.0, false)
+			_apply_area_damage(target.position, splash_radius, damage, "water_splash", slow_duration, bool(projectile.applies_wet), 0.0, false, 0.68 if frozen else WATER_BASE_SLOW_MULTIPLIER)
 			if frozen:
 				for splash_target in enemies:
 					if not is_instance_valid(splash_target) or splash_target.hp <= 0.0:
@@ -2331,7 +2334,7 @@ func _resolve_projectile_hit(projectile) -> void:
 			if _cultivation_level("water") > 0:
 				_spawn_cultivation_feedback("water", target.position, 24.0)
 			# Shallow puddle (basic) or thin frost (evolved): visual only, no extra damage ticks.
-			_spawn_skill_effect("ice_field" if frozen else "water_field", target.position, splash_radius, WATER_FIELD_VISUAL_DURATION)
+			_spawn_skill_effect("ice_field" if frozen else "water_field", target.position, splash_radius, ICE_FIELD_VISUAL_DURATION if frozen else WATER_FIELD_VISUAL_DURATION)
 		"copper_coin_sword":
 			var hit_damage := damage
 			if branch == "pierce" and int(projectile.pierce_hit_count) > 1:

@@ -3077,14 +3077,14 @@ func _test_combat_visuals(main: Variant) -> void:
 	for effect in main.skill_effects:
 		if str(effect.get("kind", "")) == "water_splash":
 			saw_water_splash = true
-	_check(not saw_water_splash, "水球命中后Flow包含起手爆发，不叠加旧基础水花")
+	_check(not saw_water_splash, "浅水滩不叠加旧基础水花")
 	var saw_water_field := false
 	var water_field_duration := 0.0
 	for effect in main.skill_effects:
 		if str(effect.get("kind", "")) == "water_field":
 			saw_water_field = true
 			water_field_duration = float(effect.get("duration", 0.0))
-	_check(saw_water_field, "寒潮命中后留下独立的Flow爆发及消散视觉")
+	_check(saw_water_field, "寒潮命中后留下独立浅水滩视觉")
 	_check(is_equal_approx(water_field_duration, main.WATER_FIELD_VISUAL_DURATION), "水域残留时长由独立视觉参数控制")
 	var hp_after_water_impact: float = temp_enemy.hp
 	main._tick_skill_effects(main.WATER_FIELD_VISUAL_DURATION)
