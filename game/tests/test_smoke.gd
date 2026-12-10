@@ -3088,7 +3088,7 @@ func _test_combat_visuals(main: Variant) -> void:
 	_check(is_equal_approx(water_field_duration, main.WATER_FIELD_VISUAL_DURATION), "水域残留时长由独立视觉参数控制")
 	var hp_after_water_impact: float = temp_enemy.hp
 	main._tick_skill_effects(main.WATER_FIELD_VISUAL_DURATION)
-	_check(is_equal_approx(temp_enemy.hp, hp_after_water_impact), "持续水域残留只负责视觉，不追加伤害结算")
+	_check(is_equal_approx(temp_enemy.hp, hp_after_water_impact), "持续水域不追加伤害结算")
 	for old_projectile in main.projectiles:
 		old_projectile.queue_free()
 	main.projectiles.clear()

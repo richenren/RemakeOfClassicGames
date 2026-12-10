@@ -71,9 +71,53 @@ func _test_water_control(center: Vector2) -> bool:
 	if not _verify(is_equal_approx(targets[3].slow_timer,0.96) and is_equal_approx(targets[3].slow_multiplier,0.75), "tough elite resistance retained"): return false
 	if not _verify(is_equal_approx(targets[4].slow_timer,0.56) and is_equal_approx(targets[4].slow_multiplier,0.72) and targets[4].freeze_timer==0, "boss resistance retained"): return false
 	if not _verify(targets[5].slow_timer==0 and targets[5].wet_timer==0 and targets[5].hp==targets[5].max_hp, "outside hit radius unaffected"): return false
+	# Enemy outside at cast time crosses the boundary through real chase movement.
+	var field_center: Vector2=main.skill_effects.back()["position"]
+	var late=targets[5]
+	late.position=field_center+Vector2(86,0)
+	var late_hp: float=late.hp
+	late.velocity=Vector2.LEFT*late.move_speed
+	late.tick(0.1,field_center,Vector2.ZERO)
+	if not _verify(late.position.distance_to(field_center)<85.0 and late.slow_timer==0, "actual enemy crosses into surviving puddle"): return false
+	# The initial target is already recorded; standing in the same puddle does not refresh it.
+	targets[0].position=field_center
 	var hp: float=targets[0].hp
-	main._tick_skill_effects(0.8)
-	if not _verify(targets[0].hp==hp and targets[0].slow_timer==0, "visual-only puddle never reapplies damage/slow"): return false
+	main._tick_skill_effects(0.1)
+	if not _verify(late.slow_multiplier==0.5 and is_equal_approx(late.slow_timer,1.6) and late.hp==late_hp and late.wet_timer==0 and late.freeze_timer==0, "late entry receives slow only"): return false
+	if not _verify(targets[0].hp==hp and targets[0].slow_timer==0, "initial contact must not receive a duplicate slow or damage"): return false
+	late.tick(0.2, field_center, Vector2.ZERO)
+	var remaining: float=late.slow_timer
+	if not _verify(is_equal_approx(late.velocity.length(),late.move_speed*0.5), "late entrant chases at half speed"): return false
+	main._tick_skill_effects(0.2)
+	if not _verify(is_equal_approx(late.slow_timer,remaining), "standing in water never refreshes same cast"): return false
+	late.position=field_center+Vector2(90,0)
+	main._tick_skill_effects(0.1)
+	late.position=field_center
+	main._tick_skill_effects(0.1)
+	if not _verify(is_equal_approx(late.slow_timer,remaining) and late.hp==late_hp, "reentry into same cast never refreshes or damages"): return false
+	var newcomer=ENEMY.new()
+	newcomer.setup("walker")
+	newcomer.position=field_center+Vector2(85,0)
+	main.add_child(newcomer)
+	main.enemies.append(newcomer)
+	targets.append(newcomer)
+	# Pause must freeze field time and not apply a new contact.
+	var field_time: float=main.skill_effects.back()["time"]
+	main.state="paused"
+	main._process(0.2)
+	if not _verify(newcomer.slow_timer==0 and is_equal_approx(float(main.skill_effects.back()["time"]),field_time), "paused field does not scan or age"): return false
+	main.state="playing"
+	main._tick_skill_effects(0.1)
+	if not _verify(is_equal_approx(newcomer.slow_timer,1.6) and newcomer.hp==newcomer.max_hp, "new spawn at exact radius is slowed on resume"): return false
+	var expired=ENEMY.new()
+	expired.setup("walker")
+	expired.position=field_center+Vector2(86,0)
+	main.add_child(expired)
+	main.enemies.append(expired)
+	targets.append(expired)
+	expired.position=field_center
+	main._tick_skill_effects(2.0)
+	if not _verify(expired.slow_timer==0 and main.skill_effects.is_empty(), "expired field cannot apply late slow"): return false
 	_reset()
 	for e in targets:
 		main.enemies.erase(e)
@@ -84,26 +128,82 @@ func _test_water_control(center: Vector2) -> bool:
 	var e=ENEMY.new()
 	e.setup("walker")
 	e.position=center
+	e.hp=1000
+	e.max_hp=1000
 	main.add_child(e)
 	main.enemies.append(e)
 	main._cast_auto_skill("water_array",e)
 	if not _verify(is_equal_approx(main.projectiles[0].slow_duration,1.84*1.7*1.12), "cold branch and relic duration multipliers"): return false
-	for projectile in main.projectiles:
-		projectile.queue_free()
-	main.projectiles.clear()
+	main.projectiles[0].speed=10000.0
+	main._tick_projectiles(0.1)
+	var branch_field: Dictionary=main.skill_effects.back()
+	var branch_late=ENEMY.new()
+	branch_late.setup("walker")
+	branch_late.position=branch_field["position"]
+	main.add_child(branch_late)
+	main.enemies.append(branch_late)
+	main._tick_skill_effects(0.1)
+	if not _verify(is_equal_approx(branch_late.slow_timer,1.84*1.7*1.12) and branch_late.slow_multiplier==0.5, "late entry inherits branch and relic duration snapshot"): return false
+	main.enemies.erase(branch_late)
+	branch_late.queue_free()
+	e.slow_timer=0.0
+	e.slow_multiplier=1.0
+	_reset()
 	main.skills["water_array"]={"level":5,"branch":"cold","evolved":"ice_array"}
 	main._cast_auto_skill("water_array",e)
 	if not _verify(is_equal_approx(main.projectiles[0].slow_duration,2.25) and main.projectiles[0].applies_freeze, "evolved duration and freeze unchanged"): return false
 	main.projectiles[0].speed=10000.0
 	main._tick_projectiles(0.1)
 	if not _verify(is_equal_approx(e.slow_multiplier,0.68) and is_equal_approx(e.slow_timer,2.25) and is_equal_approx(e.freeze_timer,0.55), "actual ice impact unchanged"): return false
-	if not _verify(main.skill_effects.back()["kind"]=="ice_field" and is_equal_approx(float(main.skill_effects.back()["duration"]),1.15), "ice-only surface and timeline unchanged"): return false
+	if not _verify(main.skill_effects.back()["kind"]=="ice_field" and not main.skill_effects.back().has("water_contacts") and is_equal_approx(float(main.skill_effects.back()["duration"]),1.15), "ice-only surface and timeline unchanged"): return false
 	main.enemies.erase(e)
 	e.queue_free()
 	main.skills["water_array"]={"level":1,"branch":"","evolved":""}
 	main.artifacts.clear()
 	_reset()
 	print("WATER CONTROL: actual cast, ordinary movement x0.5, recovery, resistance, cold branch and ice verified")
+	return true
+
+func _test_water_zone_density(center: Vector2) -> bool:
+	# Two actual casts at distinct centers, full ordinary roster enters late.
+	var roster: Array = []
+	for i in range(main.MAX_ENEMIES-main.enemies.size()):
+		var e=ENEMY.new()
+		e.setup("walker")
+		e.hp=1000
+		e.max_hp=1000
+		e.position=center+Vector2(160+i%8, i%5)
+		main.add_child(e)
+		main.enemies.append(e)
+		roster.append(e)
+	roster[0].position=center
+	# First and second casts overlap; the same target must not stack speed factors.
+	for i in range(2):
+		main._cast_auto_skill("water_array",roster[0])
+		main.projectiles[0].speed=10000.0
+		main._tick_projectiles(0.1)
+	var fields: Array = main.skill_effects.filter(func(f): return f.has("water_contacts"))
+	if not _verify(fields.size()==2 and is_equal_approx(roster[0].slow_multiplier,0.5), "two real overlapping casts do not multiply slow"): return false
+	for i in range(1,roster.size()):
+		roster[i].position=center+Vector2(i%17,i%11)
+	main._tick_skill_effects(0.1)
+	for i in range(1,roster.size()):
+		var e=roster[i]
+		if not _verify(is_equal_approx(e.slow_multiplier,0.5) and is_equal_approx(e.slow_timer,1.6) and e.hp==1000 and e.wet_timer==0, "dense late entrants slowed once, no damage or wet"): return false
+	for field in fields:
+		if not _verify(field["water_contacts"].size()>=roster.size() and field["water_contacts"].size()<=main.MAX_WATER_FIELD_CONTACTS, "contact IDs bounded under overlap"): return false
+	# An actual species evolution retires the underlying effect dict; no orphan control.
+	main._retire_base_skill("water_array")
+	if not _verify(main.skill_effects.filter(func(f): return f.has("water_contacts")).is_empty(), "evolution retires all base ground status"): return false
+	var last=roster.back()
+	last.slow_timer=0
+	last.slow_multiplier=1.0
+	main._tick_skill_effects(0.2)
+	if not _verify(last.slow_timer==0 and last.slow_multiplier==1, "retired puddles cannot refresh slow"): return false
+	for e in roster:
+		main.enemies.erase(e)
+		e.queue_free()
+	_reset()
 	return true
 
 func _run() -> void:
@@ -122,6 +222,7 @@ func _run() -> void:
 	var ground = main.fire_water_ground_vfx_layer
 	if "--test" in args:
 		if not _test_water_control(center): return
+		if not _test_water_zone_density(center): return
 		# Exercise the actual bounded pool maximum, then repeatedly alternate
 		# basic/evolved on the same slots, including time/region/material changes.
 		for i in range(81):

@@ -94,6 +94,9 @@ const WATER_FIELD_VISUAL_DURATION := 1.6
 const ICE_FIELD_VISUAL_DURATION := 1.15
 const WATER_BASE_SLOW_DURATION := 1.6
 const WATER_BASE_SLOW_MULTIPLIER := 0.50
+const WATER_FIELD_SCAN_INTERVAL := 0.10
+# At most two full enemy rosters per short-lived field; stale IDs are pruned.
+const MAX_WATER_FIELD_CONTACTS := MAX_ENEMIES * 2
 const MAX_AUTO_SKILL_SLOTS := 4
 const MAX_ARTIFACT_SLOTS := 3
 # Three shared refreshes per stage, never per level-up popup.
@@ -106,7 +109,7 @@ const AUTO_SKILL_DEFS := {
 	"thunder_talisman": {"name": "雷符", "desc": "雷符爆发，可对附近尸群传导", "upgrade_desc": "雷符伤害提升，传导更强", "damage": 22.0, "cooldown": 2.15},
 	"copper_coin_sword": {"name": "铜钱剑", "desc": "御使铜钱剑追击敌人，强化贯穿或回旋", "upgrade_desc": "铜钱剑伤害与出手频率提升", "damage": 17.0, "cooldown": 1.8},
 	"peachwood_sword": {"name": "青藤缚邪", "desc": "召唤青藤追踪并缠绕邪祟，造成两段伤害", "upgrade_desc": "提升青藤伤害与缠绕时长", "damage": 16.0, "cooldown": 1.9},
-	"water_array": {"name": "寒潮阵", "desc": "命中形成浅水滩，造成范围伤害并使普通敌人减速50%，基础1.6秒", "upgrade_desc": "扩大寒潮阵范围，强化冰霜伤害与减速", "damage": 10.0, "cooldown": 3.0},
+	"water_array": {"name": "寒潮阵", "desc": "命中造成范围伤害，水滩内普通敌人减速50%，基础1.6秒", "upgrade_desc": "扩大寒潮阵范围，强化冰霜伤害与减速", "damage": 10.0, "cooldown": 3.0},
 	"earth_formation": {"name": "地刺", "desc": "目标脚下地面裂开，岩刺突起造成范围伤害与击退", "upgrade_desc": "地刺覆盖范围与岩刺伤害提升", "damage": 21.0, "cooldown": 2.8}
 }
 
@@ -2238,13 +2241,15 @@ func _tick_pending_area_attacks(delta: float) -> void:
 		else:
 			pending_area_attacks[i] = attack
 
-func _apply_area_damage(center: Vector2, radius: float, damage: float, effect_kind: String, slow_duration: float = 0.0, apply_wet: bool = false, knockback: float = 0.0, spawn_base_impact: bool = true, slow_multiplier: float = 0.68) -> void:
+func _apply_area_damage(center: Vector2, radius: float, damage: float, effect_kind: String, slow_duration: float = 0.0, apply_wet: bool = false, knockback: float = 0.0, spawn_base_impact: bool = true, slow_multiplier: float = 0.68, water_contacts: Variant = null) -> void:
 	var earth_contacts := PackedVector2Array()
 	for enemy in enemies:
 		if not is_instance_valid(enemy) or enemy.hp <= 0.0:
 			continue
 		if enemy.position.distance_to(center) > radius:
 			continue
+		if water_contacts != null and water_contacts.size() < MAX_WATER_FIELD_CONTACTS:
+			water_contacts[enemy.get_instance_id()] = true
 		var hp_before: float = enemy.hp
 		enemy.take_damage(damage)
 		if effect_kind == "earth" and enemy.hp < hp_before and earth_contacts.size() < EARTH_THUNDER_VFX_SCRIPT.MAX_EARTH_HIT_SPRITES:
@@ -2322,7 +2327,8 @@ func _resolve_projectile_hit(projectile) -> void:
 			var splash_radius := float(projectile.splash_radius) if float(projectile.splash_radius) > 0.0 else 85.0
 			var slow_duration := float(projectile.slow_duration) if float(projectile.slow_duration) > 0.0 else WATER_BASE_SLOW_DURATION
 			var frozen := bool(projectile.applies_freeze)
-			_apply_area_damage(target.position, splash_radius, damage, "water_splash", slow_duration, bool(projectile.applies_wet), 0.0, false, 0.68 if frozen else WATER_BASE_SLOW_MULTIPLIER)
+			var water_contacts: Dictionary = {}
+			_apply_area_damage(target.position, splash_radius, damage, "water_splash", slow_duration, bool(projectile.applies_wet), 0.0, false, 0.68 if frozen else WATER_BASE_SLOW_MULTIPLIER, null if frozen else water_contacts)
 			if frozen:
 				for splash_target in enemies:
 					if not is_instance_valid(splash_target) or splash_target.hp <= 0.0:
@@ -2333,8 +2339,14 @@ func _resolve_projectile_hit(projectile) -> void:
 					_spawn_skill_effect("cold_relic", target.position, splash_radius * 0.68, 0.34)
 			if _cultivation_level("water") > 0:
 				_spawn_cultivation_feedback("water", target.position, 24.0)
-			# Shallow puddle (basic) or thin frost (evolved): visual only, no extra damage ticks.
+			# Basic puddle shares its gameplay lifetime with the visual; initial contacts
+			# already received slow, and subsequent entrants receive slow only once per cast.
 			_spawn_skill_effect("ice_field" if frozen else "water_field", target.position, splash_radius, ICE_FIELD_VISUAL_DURATION if frozen else WATER_FIELD_VISUAL_DURATION)
+			if not frozen:
+				var field: Dictionary = skill_effects.back()
+				field["water_slow_duration"] = slow_duration
+				field["water_contacts"] = water_contacts
+				field["water_scan_timer"] = WATER_FIELD_SCAN_INTERVAL
 		"copper_coin_sword":
 			var hit_damage := damage
 			if branch == "pierce" and int(projectile.pierce_hit_count) > 1:
@@ -2493,6 +2505,36 @@ func _spawn_fire_zone(center: Vector2, skill_level: int, evolved_burst: bool = f
 		_spawn_skill_effect("fire", center, 34.0, 0.36)
 
 
+# Slow-only entry checks share the visual dictionary, so expiry, eviction,
+# evolution retirement and scene teardown remove the gameplay area as well.
+func _tick_water_field_contacts(effect: Dictionary, delta: float) -> void:
+	if state != "playing" or not effect.has("water_contacts"):
+		return
+	var timer := float(effect["water_scan_timer"]) - delta
+	effect["water_scan_timer"] = timer
+	if timer > 0.0:
+		return
+	# No catch-up loop on a long frame: one bounded scan suffices.
+	effect["water_scan_timer"] = WATER_FIELD_SCAN_INTERVAL
+	var contacts: Dictionary = effect["water_contacts"]
+	if contacts.size() >= MAX_WATER_FIELD_CONTACTS:
+		for id in contacts.keys():
+			if not is_instance_id_valid(id):
+				contacts.erase(id)
+	var center: Vector2 = effect["position"]
+	var radius_squared := pow(float(effect["radius"]), 2.0)
+	for enemy in enemies:
+		if not is_instance_valid(enemy) or enemy.hp <= 0.0:
+			continue
+		var id: int = enemy.get_instance_id()
+		if contacts.has(id) or enemy.position.distance_squared_to(center) > radius_squared:
+			continue
+		if contacts.size() >= MAX_WATER_FIELD_CONTACTS:
+			break
+		contacts[id] = true
+		enemy.apply_slow(float(effect["water_slow_duration"]), WATER_BASE_SLOW_MULTIPLIER)
+
+
 func _tick_skill_effects(delta: float) -> void:
 	var had_effects := not skill_effects.is_empty()
 	for i in range(skill_effects.size() - 1, -1, -1):
@@ -2501,6 +2543,8 @@ func _tick_skill_effects(delta: float) -> void:
 		if float(effect["time"]) <= 0.0:
 			skill_effects.remove_at(i)
 		else:
+			if str(effect.get("kind", "")) == "water_field":
+				_tick_water_field_contacts(effect, delta)
 			skill_effects[i] = effect
 	if had_effects or not skill_effects.is_empty():
 		queue_redraw()
