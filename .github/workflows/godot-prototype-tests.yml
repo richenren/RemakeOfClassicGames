@@ -1,0 +1,163 @@
+name: Godot prototype tests
+
+on:
+  push:
+    branches:
+      - feat/godot-playable-prototype-v0.1
+  pull_request:
+    paths:
+      - "game/**"
+      - ".github/workflows/godot-prototype-tests.yml"
+  workflow_dispatch:
+
+jobs:
+  godot-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Godot 4.5.1
+        uses: chickensoft-games/setup-godot@v2
+        with:
+          version: 4.5.1
+          use-dotnet: false
+          include-templates: false
+
+      - name: Import project and check script parsing
+        shell: bash
+        run: |
+          set -o pipefail
+          godot --headless --editor --path game --quit 2>&1 | tee /tmp/godot-import.log
+          if grep -E "SCRIPT ERROR|Parse Error|ERROR:|Failed loading resource" /tmp/godot-import.log; then
+            echo "Godot import reported an error."
+            exit 1
+          fi
+
+      - name: Run gameplay smoke tests
+        shell: bash
+        run: |
+          set -o pipefail
+          godot --headless --path game --script res://tests/test_smoke.gd 2>&1 | tee /tmp/godot-tests.log
+          if grep -E "SCRIPT ERROR|Parse Error|ERROR:|FAIL:" /tmp/godot-tests.log; then
+            echo "Godot gameplay tests reported a failure."
+            exit 1
+          fi
+          grep "测试汇总：" /tmp/godot-tests.log
+
+      - name: Bounded fusion lifecycle stress
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 90s godot --headless --path game --script res://tests/test_fusion_pool_stress.gd 2>&1 | tee /tmp/godot-fusion-stress.log
+          if grep -E "SCRIPT ERROR|ERROR:|FAIL:" /tmp/godot-fusion-stress.log; then exit 1; fi
+          grep "STRESS finished" /tmp/godot-fusion-stress.log
+
+      - name: Bounded mixed Flow fire lifecycle stress
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 90s godot --headless --path game --script res://tests/test_fire_flow.gd -- --test 2>&1 | tee /tmp/godot-fire-flow-stress.log
+          if grep -E "SCRIPT ERROR|ERROR:|FAIL:" /tmp/godot-fire-flow-stress.log; then exit 1; fi
+          grep "stable slots=4" /tmp/godot-fire-flow-stress.log
+          grep "EVOLUTION REPLACEMENT FIRE 200 cycles" /tmp/godot-fire-flow-stress.log
+
+      - name: Bounded fire ultimate lifecycle and pull stress
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 90s godot --headless --path game --script res://tests/test_fire_ultimate.gd -- --test 2>&1 | tee /tmp/godot-fire-ultimate-stress.log
+          if grep -E "SCRIPT ERROR|ERROR:|FAIL:" /tmp/godot-fire-ultimate-stress.log; then exit 1; fi
+          grep "FIRE ULTIMATE STRESS finished" /tmp/godot-fire-ultimate-stress.log
+
+      - name: Bounded mixed shallow water and frost lifecycle stress
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 90s godot --headless --path game --script res://tests/test_water_flow.gd -- --test 2>&1 | tee /tmp/godot-water-flow-stress.log
+          if grep -E "SCRIPT ERROR|ERROR:|FAIL:" /tmp/godot-water-flow-stress.log; then exit 1; fi
+          grep "WATER FLOW STRESS finished" /tmp/godot-water-flow-stress.log
+
+      - name: Bounded water ultimate lifecycle stress
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 90s godot --headless --path game --script res://tests/test_water_ultimate.gd 2>&1 | tee /tmp/godot-water-ultimate-stress.log
+          if grep -E "SCRIPT ERROR|ERROR:|FAIL:" /tmp/godot-water-ultimate-stress.log; then exit 1; fi
+          grep "WATER ULTIMATE STRESS finished" /tmp/godot-water-ultimate-stress.log
+
+      - name: Boot the main scene
+        shell: bash
+        run: |
+          set -o pipefail
+          godot --headless --path game --quit-after 5 2>&1 | tee /tmp/godot-boot.log
+          if grep -E "SCRIPT ERROR|Parse Error|ERROR:|Failed loading resource" /tmp/godot-boot.log; then
+            echo "Main scene startup reported an error."
+            exit 1
+          fi
+
+      - name: Capture UI states and kill animation under Mesa (real viewport)
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/ink-ui"
+          xvfb-run -a -s "-screen 0 1280x720x24" godot --path game --rendering-method gl_compatibility --audio-driver Dummy --resolution 1280x720 --script res://tests/capture_ink_ui.gd -- "$RUNNER_TEMP/ink-ui" 2>&1 | tee /tmp/godot-ink-render.log
+          if grep -E "SCRIPT ERROR|Parse Error|ERROR:|Failed loading resource" /tmp/godot-ink-render.log; then
+            exit 1
+          fi
+          test "$(find "$RUNNER_TEMP/ink-ui" -maxdepth 1 -name '*.png' | wc -l)" -eq 6
+          test "$(find "$RUNNER_TEMP/ink-ui/kill-pulse" -name '*.png' | wc -l)" -eq 21
+          test "$(find "$RUNNER_TEMP/ink-ui/health-pulse" -name '*.png' | wc -l)" -eq 24
+          test "$(find "$RUNNER_TEMP/ink-ui/hud-edges" -name '*.png' | wc -l)" -eq 3
+          test "$(find "$RUNNER_TEMP/ink-ui/blink" -name '*.png' | wc -l)" -eq 3
+          test "$(find "$RUNNER_TEMP/ink-ui/manor" -name '*.png' | wc -l)" -eq 3
+          test "$(find "$RUNNER_TEMP/ink-ui/refinements" -name '*.png' | wc -l)" -eq 3
+          test "$(find "$RUNNER_TEMP/ink-ui/lingfu" -name '*.jpg' | wc -l)" -eq 30
+          test "$(find "$RUNNER_TEMP/ink-ui/lingfu" -name '*.png' | wc -l)" -eq 1
+          test "$(find "$RUNNER_TEMP/ink-ui/boss-warning" -name '*.jpg' | wc -l)" -eq 26
+          test "$(find "$RUNNER_TEMP/ink-ui/blink" -name '*.jpg' | wc -l)" -eq 14
+          test "$(find "$RUNNER_TEMP/ink-ui/supplement-depth" -name '*.png' | wc -l)" -eq 9
+          test "$(find "$RUNNER_TEMP/ink-ui/fire-actors" -name '*.png' | wc -l)" -eq 3
+          test "$(find "$RUNNER_TEMP/ink-ui/ultimates" -name '*.png' | wc -l)" -eq 20
+          test "$(find "$RUNNER_TEMP/ink-ui/ice-ultimate" -name '*.jpg' | wc -l)" -eq 33
+          test "$(find "$RUNNER_TEMP/ink-ui/ice-ultimate" -name '*.png' | wc -l)" -eq 6
+          test "$(find "$RUNNER_TEMP/ink-ui/altar-elites" -name '*.png' | wc -l)" -eq 6
+          test "$(find "$RUNNER_TEMP/ink-ui/feedback-refine" -name '*.png' | wc -l)" -eq 4
+          test "$(find "$RUNNER_TEMP/ink-ui/artifact-eligibility" -name '*.png' | wc -l)" -eq 1
+          test "$(find "$RUNNER_TEMP/ink-ui/clock-hud" -name '*.png' | wc -l)" -eq 4
+          test "$(find "$RUNNER_TEMP/ink-ui/altar-b3" -name '*.png' | wc -l)" -eq 5
+          test "$(find "$RUNNER_TEMP/ink-ui/dual-specialization" -name '*.png' | wc -l)" -eq 7
+          test "$(find "$RUNNER_TEMP/ink-ui/fusion-framework-fixture" -name '*.png' | wc -l)" -eq 7
+          test "$(find "$RUNNER_TEMP/ink-ui/fusion-production" -name '*.png' | wc -l)" -eq 21
+
+      - name: Capture Flow fire fields and evolution replacement under Mesa
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 90s xvfb-run -a -s "-screen 0 1280x720x24" godot --path game --rendering-method gl_compatibility --audio-driver Dummy --resolution 1280x720 --script res://tests/test_fire_flow.gd -- "$RUNNER_TEMP/ink-ui/fire-flow" 2>&1 | tee /tmp/godot-fire-flow-render.log
+          if grep -E "SCRIPT ERROR|Parse Error|ERROR:|Failed loading resource" /tmp/godot-fire-flow-render.log; then exit 1; fi
+          test "$(find "$RUNNER_TEMP/ink-ui/fire-flow" -name '*.png' | wc -l)" -eq 17
+
+      - name: Capture fire ultimate under Mesa
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 90s xvfb-run -a -s "-screen 0 1280x720x24" godot --path game --rendering-method gl_compatibility --audio-driver Dummy --resolution 1280x720 --script res://tests/test_fire_ultimate.gd -- "$RUNNER_TEMP/ink-ui/fire-ultimate" 2>&1 | tee /tmp/godot-fire-ultimate-render.log
+          if grep -E "SCRIPT ERROR|Parse Error|ERROR:|Failed loading resource" /tmp/godot-fire-ultimate-render.log; then exit 1; fi
+          test "$(find "$RUNNER_TEMP/ink-ui/fire-ultimate" -name '*.png' | wc -l)" -eq 10
+
+      - name: Capture shallow water and frost under Mesa
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 90s xvfb-run -a -s "-screen 0 1280x720x24" godot --path game --rendering-method gl_compatibility --audio-driver Dummy --resolution 1280x720 --script res://tests/test_water_flow.gd -- "$RUNNER_TEMP/ink-ui/water-flow" 2>&1 | tee /tmp/godot-water-flow-render.log
+          if grep -E "SCRIPT ERROR|Parse Error|ERROR:|Failed loading resource" /tmp/godot-water-flow-render.log; then exit 1; fi
+          test "$(find "$RUNNER_TEMP/ink-ui/water-flow" -name '*.png' | wc -l)" -eq 12
+
+      - name: Upload actual UI viewport captures
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ink-ui-viewport
+          path: ${{ runner.temp }}/ink-ui/

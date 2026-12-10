@@ -1,0 +1,7 @@
+# Local sprite-gen environment
+/.venv-sprite-gen/
+
+# Local sprite-gen smoke test and example outputs
+/art_poc/sprite-gen-smoke/
+/art_poc/item_[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]/
+/art_poc/walker-front-v01/

@@ -1,0 +1,58 @@
+{
+  "holds": [
+    {
+      "figure": "figure0",
+      "from": 9,
+      "to": 9,
+      "reason": "Intentional mature branch restraint; fixed foot anchor and subtle breathing before wither."
+    },
+    {
+      "figure": "figure1",
+      "from": 9,
+      "to": 10,
+      "reason": "Intentional mature branch restraint; fixed foot anchor and subtle breathing before wither."
+    },
+    {
+      "figure": "figure1",
+      "from": 15,
+      "to": 15,
+      "reason": "Intentional mature branch restraint; fixed foot anchor and subtle breathing before wither."
+    },
+    {
+      "figure": "figure2",
+      "from": 10,
+      "to": 11,
+      "reason": "Intentional mature branch restraint; fixed foot anchor and subtle breathing before wither."
+    },
+    {
+      "figure": "figure2",
+      "from": 16,
+      "to": 16,
+      "reason": "Intentional mature branch restraint; fixed foot anchor and subtle breathing before wither."
+    },
+    {
+      "figure": "figure3",
+      "from": 10,
+      "to": 12,
+      "reason": "Intentional mature branch restraint; fixed foot anchor and subtle breathing before wither."
+    },
+    {
+      "figure": "figure3",
+      "from": 18,
+      "to": 18,
+      "reason": "Intentional mature branch restraint; fixed foot anchor and subtle breathing before wither."
+    },
+    {
+      "figure": "figure4",
+      "from": 11,
+      "to": 13,
+      "reason": "Intentional mature branch restraint; fixed foot anchor and subtle breathing before wither."
+    },
+    {
+      "figure": "figure4",
+      "from": 21,
+      "to": 21,
+      "reason": "Intentional mature branch restraint; fixed foot anchor and subtle breathing before wither."
+    }
+  ]
+}
